@@ -1,0 +1,96 @@
+{
+  "format_version": 1,
+  "id": "toy-brennmoor",
+  "version": "1",
+  "sources": [
+    {"id": "src-valve-manual", "title": "Zorvex-7 relief valve service manual (fictional)", "licence": "Apache-2.0"},
+    {"id": "src-station-handbook", "title": "Brennmoor pumping station handbook (fictional)", "licence": "Apache-2.0"},
+    {"id": "src-supplier-sheet", "title": "Supplier data sheets (fictional)", "licence": "Apache-2.0"}
+  ],
+  "entities": [
+    {"id": "e-zorvex7", "type": "valve", "name": "Zorvex-7 relief valve"},
+    {"id": "e-kaltra", "type": "company", "name": "Kaltra Fluidics"},
+    {"id": "e-varnhollow", "type": "city", "name": "Varnhollow"},
+    {"id": "e-pump-p2", "type": "pump", "name": "Pump P2"},
+    {"id": "e-station", "type": "facility", "name": "Brennmoor pumping station"},
+    {"id": "e-seal-k40", "type": "part", "name": "K-40 seal kit"},
+    {"id": "e-ostrel", "type": "company", "name": "Ostrel Parts"},
+    {"id": "e-ps4", "type": "sensor", "name": "PS-4 pressure sensor"}
+  ],
+  "facts": [
+    {"id": "f-zorvex7-open", "subject": "e-zorvex7", "predicate": "opening pressure", "value": "42 kPa", "sources": ["src-valve-manual"]},
+    {"id": "f-zorvex7-close", "subject": "e-zorvex7", "predicate": "closing pressure", "value": "35 kPa", "sources": ["src-valve-manual"]},
+    {"id": "f-zorvex7-maker", "subject": "e-zorvex7", "predicate": "manufacturer", "object": "e-kaltra", "sources": ["src-valve-manual"]},
+    {"id": "f-zorvex7-seal", "subject": "e-zorvex7", "predicate": "seal kit", "object": "e-seal-k40", "sources": ["src-valve-manual"]},
+    {"id": "f-zorvex7-weight", "subject": "e-zorvex7", "predicate": "weight", "value": "3.8 kg", "sources": ["src-valve-manual"]},
+    {"id": "f-kaltra-founded", "subject": "e-kaltra", "predicate": "founding year", "value": "1987", "sources": ["src-supplier-sheet"]},
+    {"id": "f-kaltra-hq", "subject": "e-kaltra", "predicate": "headquarters city", "object": "e-varnhollow", "sources": ["src-supplier-sheet"]},
+    {"id": "f-varnhollow-country", "subject": "e-varnhollow", "predicate": "country", "value": "Estelland", "sources": ["src-supplier-sheet"]},
+    {"id": "f-varnhollow-river", "subject": "e-varnhollow", "predicate": "river", "value": "the Oskel", "sources": ["src-supplier-sheet"]},
+    {"id": "f-p2-flow", "subject": "e-pump-p2", "predicate": "rated flow", "value": "180 litres per minute", "sources": ["src-station-handbook"]},
+    {"id": "f-p2-max-inlet", "subject": "e-pump-p2", "predicate": "maximum inlet pressure", "value": "120 kPa", "sources": ["src-station-handbook"]},
+    {"id": "f-p2-relief", "subject": "e-pump-p2", "predicate": "relief valve", "object": "e-zorvex7", "sources": ["src-station-handbook"]},
+    {"id": "f-p2-sensor", "subject": "e-pump-p2", "predicate": "pressure sensor", "object": "e-ps4", "sources": ["src-station-handbook"]},
+    {"id": "f-p2-location", "subject": "e-pump-p2", "predicate": "location", "object": "e-station", "sources": ["src-station-handbook"]},
+    {"id": "f-station-year", "subject": "e-station", "predicate": "commissioning year", "value": "2011", "sources": ["src-station-handbook"]},
+    {"id": "f-station-operator", "subject": "e-station", "predicate": "operator", "value": "the Brennmoor Water Board", "sources": ["src-station-handbook"]},
+    {"id": "f-seal-interval", "subject": "e-seal-k40", "predicate": "replacement interval", "value": "18 months", "sources": ["src-valve-manual"]},
+    {"id": "f-seal-supplier", "subject": "e-seal-k40", "predicate": "supplier", "object": "e-ostrel", "sources": ["src-supplier-sheet"]},
+    {"id": "f-ostrel-hours", "subject": "e-ostrel", "predicate": "support hours", "value": "07:00 to 15:00 on weekdays", "sources": ["src-supplier-sheet"]},
+    {"id": "f-ostrel-founded", "subject": "e-ostrel", "predicate": "founding year", "value": "2004", "sources": ["src-supplier-sheet"]},
+    {"id": "f-ps4-range", "subject": "e-ps4", "predicate": "measurement range", "value": "0 to 160 kPa", "sources": ["src-supplier-sheet"]},
+    {"id": "f-ps4-calibration", "subject": "e-ps4", "predicate": "calibration interval", "value": "6 months", "sources": ["src-station-handbook"]}
+  ],
+  "procedures": [
+    {
+      "id": "p-replace-seal",
+      "name": "Replace the seal of the Zorvex-7 relief valve",
+      "subject": "e-zorvex7",
+      "preconditions": ["Pump P2 is stopped", "A K-40 seal kit is available"],
+      "sources": ["src-valve-manual"],
+      "steps": [
+        {"id": "p-replace-seal.s1", "text": "Close the inlet isolation valve."},
+        {"id": "p-replace-seal.s2", "text": "Read the PS-4 pressure sensor.", "next": [
+          {"to": "p-replace-seal.s3", "when": "the pressure is above 5 kPa"},
+          {"to": "p-replace-seal.s4", "when": "the pressure is 5 kPa or below"}
+        ]},
+        {"id": "p-replace-seal.s3", "text": "Open the bleed screw and vent until the pressure is below 5 kPa."},
+        {"id": "p-replace-seal.s4", "text": "Remove the four bonnet bolts and lift the bonnet."},
+        {"id": "p-replace-seal.s5", "text": "Replace the seal with the one from the K-40 seal kit."},
+        {"id": "p-replace-seal.s6", "text": "Refit the bonnet and torque the bolts to 25 N·m in a cross pattern."},
+        {"id": "p-replace-seal.s7", "text": "Reopen the inlet isolation valve and check the bonnet for leaks."}
+      ]
+    },
+    {
+      "id": "p-calibrate-ps4",
+      "name": "Calibrate the PS-4 pressure sensor",
+      "subject": "e-ps4",
+      "preconditions": ["Pump P2 is stopped"],
+      "sources": ["src-station-handbook"],
+      "steps": [
+        {"id": "p-calibrate-ps4.s1", "text": "Connect the reference gauge to the test port."},
+        {"id": "p-calibrate-ps4.s2", "text": "Apply 0 kPa and set the zero offset."},
+        {"id": "p-calibrate-ps4.s3", "text": "Apply 100 kPa and set the span."},
+        {"id": "p-calibrate-ps4.s4", "text": "Record both readings in the station log."}
+      ]
+    },
+    {
+      "id": "p-start-p2",
+      "name": "Start Pump P2",
+      "subject": "e-pump-p2",
+      "preconditions": ["The Zorvex-7 relief valve is installed"],
+      "sources": ["src-station-handbook"],
+      "steps": [
+        {"id": "p-start-p2.s1", "text": "Check that the inlet isolation valve is open."},
+        {"id": "p-start-p2.s2", "text": "Prime the pump casing until water flows from the vent."},
+        {"id": "p-start-p2.s3", "text": "Start the motor at 30 percent speed."},
+        {"id": "p-start-p2.s4", "text": "Ramp up to full speed over 60 seconds."},
+        {"id": "p-start-p2.s5", "text": "Confirm that the PS-4 reading stays below 120 kPa."}
+      ]
+    }
+  ],
+  "chunks": [
+    {"id": "c-valve-intro", "source": "src-valve-manual", "text": "The Zorvex-7 is a spring-loaded relief valve for clean-water service. It must be inspected every 6 months and its seal replaced every 18 months."},
+    {"id": "c-station-intro", "source": "src-station-handbook", "text": "The Brennmoor pumping station lifts water from the lower basin to the Varnhollow reservoir. Pump P2 is the duty pump; Pump P1 is the standby."}
+  ]
+}

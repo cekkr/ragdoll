@@ -27,30 +27,33 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 
 Exit criteria: a versioned dataset with train/validation/test splits, a validation report, and full provenance, produced by one reproducible command.
 
-- [ ] **Knowledge model.** Define what the KG holds: entities, typed relations, source documents/chunks, and procedures as ordered/branching step graphs with preconditions and outcomes; every node carries provenance.
-- [ ] **Record schema (versioned, shared).** Task types at minimum:
+- [x] **Knowledge model.** `ragdoll.knowledge`: sources (with licence), entities, facts (literal value or object entity), procedures as branching step graphs with preconditions, chunks; JSON format v1 with full validation; toy KG in `examples/toy-kg.json`. Step *outcomes* and fact validity dates (for stale/conflicting cases) are not modelled yet.
+- [x] **Record schema (versioned, shared).** `ragdoll.records` v1, JSONL, context stored as a subgraph; implemented: fact QA, multi-hop, procedure, unanswerable. Task types at minimum:
   - fact QA grounded in retrieved graph context;
   - multi-hop questions needing several graph queries;
   - procedure retrieval and step-by-step execution/explanation;
-  - query-generation traces (question → graph query → result → answer);
+  - query-generation traces (question → graph query → result → answer) — not yet: needs the phase 3 query language;
   - unanswerable/insufficient-context cases (the model must say so);
-  - conflicting or stale context cases.
-- [ ] **Graph-context serializer** shared by dataset generation and the engine, so training and inference prompts are identical.
+  - conflicting or stale context cases — not yet: needs source dates/versions in the KG.
+- [x] **Graph-context serializer** shared by dataset generation and the engine, so training and inference prompts are identical: `ragdoll.context` (`serialize_context`, `build_messages`), versioned, golden-tested.
+- [x] **Template builder from a KG** (`ragdoll.dataset.synthetic`): deterministic records per task type with seeded distractors and leakage-group splits; CLI `python -m ragdoll.dataset.build`.
 - [ ] **Chat-template parity check:** render a fixed set of conversations with the GGUF's embedded template (`GGUFModel.render_prompt`, a third-party repack) and with the base model's `transformers` template; diff them and pick one source of truth before training.
 - [ ] **Builders from existing datasets** (QA, multi-hop, procedural/how-to, tool-use corpora): import adapters with licence checks.
 - [ ] **Builders with teacher LLMs:** question/answer synthesis from KG subgraphs, paraphrasing, hard negatives, distractor context; prompts versioned in the repo; generation parameters recorded per record.
-- [ ] **Validation:** schema checks, exact and near-duplicate detection, cross-split leakage checks, answer-grounding checks (answer supported by provided context), teacher/LLM-as-judge grading with sampled human review, licence/terms filter.
-- [ ] **Dataset versioning and manifests** (hashes, counts per task type, sources, generator versions).
+- [ ] **Validation:** schema checks, exact and near-duplicate detection, cross-split leakage checks, answer-grounding checks (answer supported by provided context), teacher/LLM-as-judge grading with sampled human review, licence/terms filter. Done in `ragdoll.dataset.validate`: schema, licences, citation grounding, answer keys, procedure steps, group leakage, exact and MinHash near-duplicates, split coverage. Missing: LLM-as-judge and human review.
+- [x] **Dataset versioning and manifests** (hashes, counts per task type, sources, generator versions): `manifest.json` with a content-addressed `dataset_version`.
+- [ ] **Document → KG ingestion** for the first real domain (rule-based and LLM-assisted), feeding both datasets and the engine.
+- [ ] Records embed their context subgraph; measure file size at realistic distractor counts and switch to KG references + pinned KG version if needed.
 - [?] Domain(s) of the first knowledge base and its source documents.
 - [?] Teacher LLM(s), and whether their terms allow training on outputs.
-- [?] Dataset storage format (JSONL vs Parquet) and location outside git.
+- [x] Dataset storage format: JSONL in run directories under `runs/dataset/` (decided 2026-12-09).
 
 ## Phase 2 — Fine-tuning and evaluation (`ragdoll.finetune`)
 
 Exit criteria: a fine-tuned model that beats the recorded baselines on the held-out test split, with a reproducible run record and an exported GGUF.
 
-- [ ] **Evaluation harness first:** metrics for answer correctness, grounding/faithfulness, citation accuracy, procedure step accuracy/order, correct refusal on insufficient context, query-generation validity; run against the GGUF and HF backends.
-- [ ] **Baselines:** unmodified reference model without retrieval, and with naive retrieval, recorded per dataset version.
+- [ ] **Evaluation harness first:** metrics for answer correctness, grounding/faithfulness, citation accuracy, procedure step accuracy/order, correct refusal on insufficient context, query-generation validity; run against the GGUF and HF backends. Done: `ragdoll.finetune.evaluate` + `metrics` (answer keys, refusal, citation recall/precision/validity, step recall/order) on GGUF. Missing: LLM-as-judge faithfulness, query-generation validity, HF backend.
+- [ ] **Baselines:** unmodified reference model without retrieval, and with naive retrieval, recorded per dataset version. Recorded for the toy dataset (closed-book and gold-context modes; see AGENTS.md); naive retrieval needs the phase 3 engine.
 - [ ] **Supervised fine-tuning** with parameter-efficient adapters (LoRA/QLoRA) on the BF16 base (`--with-base`).
 - [ ] **Run records:** base model commit, dataset version, config, seed, library versions, metrics. `run.json` (`ragdoll.runs`) already covers config, seed, ragdoll/submodule commits, GGUF clone commit and library versions; add the base model commit, dataset version and metrics.
 - [ ] **Export:** merge adapter → convert to GGUF → quantize (Q4_K_M default) → re-run evaluation on the quantized model (quantization can erase small gains).
@@ -94,6 +97,9 @@ Record decisions here as they are made (date, decision, reason), and reflect the
 
 - 2026-12-09 — Reference model `Qwen/Qwen3.5-9B`; local inference uses the `Q4_K_M` GGUF from `unsloth/Qwen3.5-9B-GGUF` (no official Qwen GGUF exists). BF16 base is fetched only for fine-tuning. Reason: fits the 16 GB development machine.
 - 2026-12-09 — ragdoll repository converted from SHA-256 to SHA-1 objects so cheetah can be a git submodule (`thirds/cheetah`, branch `main`). General cheetah fixes and features may be committed directly on cheetah `main`.
+- 2026-12-09 — The KG model (`ragdoll.knowledge`), context serializer (`ragdoll.context`) and record schema (`ragdoll.records`) are shared top-level modules; records store their context as a subgraph and every part renders prompts through `ragdoll.context`. Reason: training/inference byte identity without coupling dataset and finetune.
+- 2026-12-09 — Datasets are JSONL files in `runs/dataset/<UTC>-<name>/` with a manifest; splits are assigned by hashing seed + leakage group (not stratified). Reason: no dependency, diffable, and a target never changes split as the KG grows.
+- 2026-12-09 — Template-generated data is a pipeline and floor check only; quality claims require a real domain and judged metrics.
 - 2026-12-09 — Run configs are TOML read with stdlib `tomllib` into frozen dataclasses with strict validation; every run writes to its own never-reused `runs/<kind>/<UTC>-<name>/` directory with a `run.json` provenance record. Reason: no extra dependency, typos fail loudly, provenance comes for free.
 - 2026-12-09 — GGUF inference goes through `ragdoll.backends.gguf.GGUFModel`, which renders prompts itself from the GGUF's chat template instead of using llama-cpp-python's chat-completion API. Reason: the exact prompt string must be inspectable (training/inference parity) and `enable_thinking` must be controllable per request.
 - 2026-12-09 — Keep Python 3.14 for the development venv: the `gguf` extra works on it and the `ml` extra resolves to binary wheels. Revisit if `ml` fails to install or load.

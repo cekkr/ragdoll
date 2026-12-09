@@ -2,7 +2,7 @@
 
 ragdoll builds a purpose-made retrieval-augmented generation (RAG) system: a relatively small large language model (LLM) is fine-tuned to answer questions and carry out multi-step procedures by querying a knowledge graph, instead of relying on what a large general model happens to memorize. The project is a Python package under [`src/`](src) split into three parts: **dataset** generation/validation, **fine-tuning** and evaluation, and the **engine** (graph store, graph queries, and the request interface that drives the resulting model).
 
-**Status: Phase 0 foundations.** The repository contains the package layout, the canonical path module, the environment/model/dependency setup script, a typed TOML run configuration with run-output directories and provenance records, a verified local GGUF inference backend with a smoke-test CLI, tests and a CI workflow. No dataset, training, retrieval or serving code exists yet; that work is `Planned` in [`ROADMAP.md`](ROADMAP.md).
+**Status: Phase 0 done (CI pending), Phases 1–2 started.** The repository contains the package layout, the canonical path module, the environment/model/dependency setup script, a typed TOML run configuration with run-output directories and provenance records, a verified local GGUF inference backend with a smoke-test CLI, the knowledge-graph model and file format, the shared graph-context serializer and prompt builder, the versioned dataset record schema, a template dataset builder with validation and manifests, and an evaluation harness with baseline metrics, plus tests and a CI workflow. There is no teacher-LLM builder, no training, no graph store or retrieval, and no serving yet; that work is `Planned` in [`ROADMAP.md`](ROADMAP.md).
 
 **This project is not:** a general chatbot, a wrapper around a hosted LLM API, a vector-store-only RAG demo, or a model-training framework. Teacher LLMs may help *generate data*; they are never the runtime answer path.
 
@@ -19,6 +19,11 @@ Vocabulary used below:
 - **Run config** — a TOML file (examples in [`configs/`](configs)) parsed by [`src/ragdoll/config.py`](src/ragdoll/config.py) into a frozen `RunConfig`; every runnable task takes one.
 - **Run directory** — `runs/<kind>/<UTC timestamp>-<name>/`, created once per run by [`src/ragdoll/runs.py`](src/ragdoll/runs.py), holding `run.json` (provenance) and the run's outputs. Never committed, never reused.
 - **Thinking mode** — the reference model's optional reasoning block (`<think>…</think>`) before its answer, switched per request by the chat template's `enable_thinking` flag.
+- **Context bundle** — what retrieval hands the model: a self-contained subgraph plus the order of its items (facts, procedures, chunks); `ragdoll.context.ContextBundle`.
+- **Record** — one supervised example (question, context bundle, reference answer, grading data, provenance); `ragdoll.records.Record`, stored as JSON Lines.
+- **Leakage group** — the target a record is about (a fact, a fact pair, a procedure). All records of one group land in the same split.
+- **Dataset directory** — a `kind = "dataset"` run directory holding `train/validation/test.jsonl`, `manifest.json` and `validation.json`.
+- **Closed-book / with-context** — the two evaluation modes: the question alone, or with the record's context.
 - **Model test** — a pytest test marked `model` that loads a real local model file; skipped unless pytest runs with `--run-model`.
 
 ## Read This First
@@ -27,7 +32,7 @@ Source-of-truth order (higher wins; report and resolve conflicts rather than sil
 
 1. [`LICENSE`](LICENSE) — Apache-2.0 for this repository. Model and dataset licences are separate (see *Data, Security, Privacy, and Compatibility Boundaries*).
 2. This file's *Essential Project Principles* and *Critical Implementation Contracts*.
-3. Tests in [`tests/`](tests) — executable contracts (paths/setup consistency, config, run records, GGUF backend).
+3. Tests in [`tests/`](tests) — executable contracts (paths/setup consistency, config, run records, GGUF backend, KG format, prompt golden text, record schema, dataset validation, metrics, dependency rules).
 4. Source in [`src/ragdoll/`](src/ragdoll), [`scripts/setup_env.sh`](scripts/setup_env.sh) and [`pyproject.toml`](pyproject.toml).
 5. [`README.md`](README.md) — short human-facing overview and quick start.
 6. [`ROADMAP.md`](ROADMAP.md) — planned work, open decisions, and phase exit criteria. A roadmap item does not prove a feature exists.
@@ -59,13 +64,13 @@ These are the initial design decisions for the project. Changing one requires an
 
 - `ragdoll.dataset` produces data files; `ragdoll.finetune` consumes those files and produces model artifacts (adapters, merged weights, eval reports); `ragdoll.engine` consumes model artifacts and the KG at runtime.
 - `ragdoll.engine` MUST NOT import `ragdoll.dataset` or `ragdoll.finetune`. `ragdoll.finetune` MUST NOT import `ragdoll.dataset` internals; it reads dataset files through a shared, versioned schema.
-- Anything shared by two or more parts (paths, record schemas, prompt/chat templates, graph-context serialization) lives in a top-level shared module (today: [`src/ragdoll/paths.py`](src/ragdoll/paths.py), [`src/ragdoll/config.py`](src/ragdoll/config.py), [`src/ragdoll/runs.py`](src/ragdoll/runs.py), [`src/ragdoll/backends/`](src/ragdoll/backends)), never copied between subpackages. Shared modules MUST NOT import `ragdoll.dataset`, `ragdoll.finetune` or `ragdoll.engine`.
+- Anything shared by two or more parts (paths, record schemas, prompt/chat templates, graph-context serialization) lives in a top-level shared module (today: [`paths.py`](src/ragdoll/paths.py), [`config.py`](src/ragdoll/config.py), [`runs.py`](src/ragdoll/runs.py), [`knowledge.py`](src/ragdoll/knowledge.py), [`context.py`](src/ragdoll/context.py), [`records.py`](src/ragdoll/records.py), [`backends/`](src/ragdoll/backends)), never copied between subpackages. Shared modules MUST NOT import `ragdoll.dataset`, `ragdoll.finetune` or `ragdoll.engine`. All three rules are enforced by [`tests/test_architecture.py`](tests/test_architecture.py).
 
 ### Train skills into the weights, keep facts in the graph
 
 - Fine-tuning teaches the model *how* to work: when and how to query the KG, how to use retrieved context, how to follow and report procedures, and when to say the context is insufficient.
 - Facts and procedures that change or must be auditable live in the KG and reach the model through retrieval. Training data MUST present them as retrieved context, not as answers the model is expected to recall without context.
-- The prompt format used to serialize graph context at training time MUST be byte-identical to the one the engine uses at inference. One shared serializer owns it (Planned).
+- The prompt format used to serialize graph context at training time MUST be byte-identical to the one the engine uses at inference. [`src/ragdoll/context.py`](src/ragdoll/context.py) owns it (`serialize_context`, `build_messages`); records store context as a subgraph, never as pre-rendered text, so both sides render through the same code.
 
 ### Evaluation before claims
 
@@ -94,6 +99,10 @@ These are the initial design decisions for the project. Changing one requires an
 - **GGUF models load only through `ragdoll.backends.gguf.GGUFModel`.** It renders prompts itself with the chat template embedded in the GGUF (`render_prompt`) and passes token ids to llama.cpp, so the exact prompt string is inspectable and `enable_thinking` is honoured. Do not call `llama_cpp.Llama` or `create_chat_completion` elsewhere. Enforced by [`tests/backends/test_gguf.py`](tests/backends/test_gguf.py) (model tests).
 - **Importing ragdoll stays light.** `import ragdoll`, `ragdoll.config`, `ragdoll.runs`, `ragdoll.backends.*` and `ragdoll.smoke` MUST NOT import llama-cpp, torch or transformers; backends import their library inside the loader. Enforced by `test_importing_backends_does_not_import_llama_cpp`.
 - **Run configs are strict.** Unknown keys, wrong types and invalid values raise `ConfigError`; relative paths resolve against the TOML file's directory. Add new settings as typed dataclass fields in [`src/ragdoll/config.py`](src/ragdoll/config.py) with validation in `__post_init__`, never as free-form dicts. Enforced by [`tests/test_config.py`](tests/test_config.py), which also loads every file in [`configs/`](configs).
+- **Prompt bytes are versioned.** Any change to the output of `serialize_context` bumps `CONTEXT_FORMAT_VERSION`; any change to `build_messages` or its system prompts bumps `PROMPT_FORMAT_VERSION`. The golden tests in [`tests/test_context.py`](tests/test_context.py) fail on any unversioned change. Dataset manifests record both versions and the evaluator refuses a dataset whose versions differ from the code's.
+- **Records are self-contained and strict.** A `Record` validates its own invariants (task type, split, answerability, citations within its context); `ragdoll.dataset.validate` adds dataset-level checks. Readers use `ragdoll.records.read_records`; nothing parses the JSONL by hand. Enforced by [`tests/test_records.py`](tests/test_records.py).
+- **Splits are assigned per leakage group by hashing the seed and group id** (`ragdoll.dataset.synthetic.assign_split`), so a target never crosses splits and keeps its split when the KG grows. Validation fails on group leaks and cross-split exact duplicates.
+- **KG ids are one namespace.** Sources, entities, facts, procedures, steps and chunks share ids matching `ID_RE`; citations in answers are `[id]`. Every fact, procedure and chunk cites a source with a licence. Enforced by `ragdoll.knowledge` validation and [`tests/test_knowledge.py`](tests/test_knowledge.py).
 - **Model tests never run by default and never download.** Mark them `@pytest.mark.model` and request the `reference_inference_config` fixture (it skips when llama-cpp or the GGUF is missing). Only one model per test module may be alive at a time: the 16 GB machine cannot hold two copies.
 
 ## Architecture and Data/Control Flow
@@ -113,7 +122,9 @@ request ──▶ ragdoll.engine interface ──▶ query planning ──▶ gr
 
 Current flow: [`scripts/setup_env.sh`](scripts/setup_env.sh) → creates `.venv/`, installs the package (editable) → initializes the cheetah submodule in `thirds/cheetah/` if not checked out → clones `unsloth/Qwen3.5-9B-GGUF` metadata into `thirds/Qwen3.5-9B-GGUF/` → downloads only `Qwen3.5-9B-Q4_K_M.gguf` → (`--with-base`) clones `Qwen/Qwen3.5-9B` into `thirds/Qwen3.5-9B/` with all weights. Python code finds those files through [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
 
-Run flow: `python -m ragdoll.smoke configs/gguf-smoke.toml` → `ragdoll.config.load_run_config` (strict TOML → `RunConfig`) → `ragdoll.backends.gguf.GGUFModel` (llama.cpp, Metal on macOS) → `ragdoll.runs.create_run_dir` (`runs/smoke/<UTC>-gguf-smoke/run.json`) → chat requests rendered with the GGUF chat template → `smoke.json` report. Future dataset, training, evaluation and engine commands follow the same config → run directory pattern.
+Dataset and evaluation flow: `examples/toy-kg.json` (KG JSON) → `python -m ragdoll.dataset.build configs/toy-dataset.toml` → `ragdoll.knowledge.load_kg` → `ragdoll.dataset.synthetic.generate_records` (records with `ContextBundle`s, split per leakage group) → `ragdoll.dataset.validate` → `runs/dataset/<UTC>-toy-dataset/` (`*.jsonl`, `manifest.json`, `validation.json`) → `python -m ragdoll.finetune.evaluate configs/toy-eval.toml` → `ragdoll.records.read_records` → `Record.prompt_messages` (`ragdoll.context.build_messages`) → `GGUFModel.chat` → `ragdoll.finetune.metrics.score_answer` → `runs/eval/<UTC>-toy-baseline/` (`predictions.jsonl`, `metrics.json`).
+
+Smoke flow: `python -m ragdoll.smoke configs/gguf-smoke.toml` → `ragdoll.config.load_run_config` (strict TOML → `RunConfig`) → `ragdoll.backends.gguf.GGUFModel` (llama.cpp, Metal on macOS) → `ragdoll.runs.create_run_dir` (`runs/smoke/<UTC>-gguf-smoke/run.json`) → chat requests rendered with the GGUF chat template → `smoke.json` report. Future dataset, training, evaluation and engine commands follow the same config → run directory pattern.
 
 Process and trust boundaries: huggingface.co (model download, setup only); github.com (cheetah clone/pull, setup only); the cheetah server (planned KG backend, a separate local process reached over TCP); teacher LLM providers (dataset generation only, Planned); everything else runs locally.
 
@@ -172,10 +183,12 @@ Typed run configuration. Owns the TOML format every runnable task reads.
 - **Key functions and subparts:**
   - `RunConfig` (frozen) — `name` (1–64 chars `[A-Za-z0-9._-]`, used in the run directory name), `kind` (one of `RUN_KINDS`: `smoke`, `dataset`, `finetune`, `eval`, `engine`), `seed`, `schema_version` (must equal `CONFIG_SCHEMA_VERSION` = 1), `inference`.
   - `InferenceConfig` (frozen) — `gguf_path` (`None` → reference model), `n_ctx` (8192), `n_gpu_layers` (-1 = all), `n_threads` (`None` = llama.cpp default), `max_tokens` (512), `temperature` (0.0 = greedy), `enable_thinking` (False); `resolved_gguf_path()`.
+  - `DatasetConfig` (frozen, `[dataset]`, required for `kind = "dataset"`) — `kg_path`, `allowed_licences` (required, non-empty), `task_types`, `distractors` (3), `validation_fraction` (0.15), `test_fraction` (0.25), `near_duplicate_threshold` (0.9).
+  - `EvalConfig` (frozen, `[eval]`, required for `kind = "eval"`) — exactly one of `dataset_dir` / `dataset_run` (latest dataset run with that name), `split` ("test"), `modes` (`EVAL_MODES` = `closed_book`, `with_context`), `limit`.
   - `load_run_config(path)` / `run_config_from_dict(data, base_dir=)` — strict loaders; errors are `ConfigError` prefixed with the file and key.
   - `config_to_dict(config)` — JSON-safe dict (paths as strings); round-trips through `run_config_from_dict` after dropping `None` values (TOML has no null).
-  - `_build` / `_coerce` — generic dataclass builder; supports `bool`, `int`, `float` (ints accepted), `str`, `Path`, `X | None` and nested dataclasses. A new field type needs a branch in `_coerce`.
-- **Called by / depends on:** `ragdoll.runs`, `ragdoll.backends.gguf`, `ragdoll.smoke`; depends on `ragdoll.paths` and stdlib `tomllib` only.
+  - `_build` / `_coerce` — generic dataclass builder; supports `bool`, `int`, `float` (ints accepted), `str`, `Path`, `tuple[X, ...]` (TOML arrays), `X | None` and nested dataclasses. A new field type needs a branch in `_coerce`.
+- **Called by / depends on:** `ragdoll.runs`, `ragdoll.backends.gguf`, `ragdoll.smoke`, `ragdoll.dataset.*`, `ragdoll.finetune.evaluate`; depends on `ragdoll.paths`, `ragdoll.records` (task types, splits) and stdlib `tomllib`.
 - **Tests:** [`tests/test_config.py`](tests/test_config.py).
 - **Common mistakes:** Adding a field without a default to a section (breaks every existing config). Accepting `bool` as `int` (`True` is an `int` in Python; the loader rejects it on purpose). Bumping `CONFIG_SCHEMA_VERSION` without a migration note in [`ROADMAP.md`](ROADMAP.md).
 
@@ -185,10 +198,49 @@ Run directories and their provenance record.
 
 - **Key functions and subparts:**
   - `create_run_dir(config, root=None, now=None)` — makes `<runs_dir>/<kind>/<YYYYmmddTHHMMSSZ>-<name>/` (UTC; `FileExistsError` on collision, never overwrites) and writes `run.json` (`RUN_RECORD_FILE`, layout version `RUN_RECORD_VERSION` = 1): `config`, `git` (`commit`, `dirty`, `submodules`), `model` (`gguf_path`, `exists`, `size_bytes`, `repo_commit`), `packages`, `ragdoll_version`, `python`, `platform`, `created_utc`.
+  - `latest_run(kind, name, root=None)` — newest run directory with exactly that name (used by `[eval] dataset_run`).
   - `git_state(repo)`, `parse_submodule_status(text)`, `model_state(gguf_path)`, `package_versions()` (`TRACKED_PACKAGES`, read with `importlib.metadata`, no imports), `write_json(path, data)` (sorted keys, indent 2).
-- **Called by / depends on:** `ragdoll.smoke`; future dataset/training/eval commands. Runs `git` as a subprocess (returns `None` values when git or the repo is missing).
+- **Called by / depends on:** `ragdoll.smoke`, `ragdoll.dataset.build`, `ragdoll.finetune.evaluate`. Runs `git` as a subprocess (returns `None` values when git or the repo is missing).
 - **Tests:** [`tests/test_runs.py`](tests/test_runs.py).
 - **Common mistakes:** `model_state` reports `repo_commit` only when the GGUF is *tracked* by the repo it sits in, so a file dropped into ragdoll's ignored `thirds/` is not attributed to ragdoll's commit. Stripping `git submodule status` output and then slicing off the flag character loses a hash digit — use `parse_submodule_status`. `model_state` does not hash the GGUF (5.7 GB); the clone commit plus size identify it.
+
+### [`src/ragdoll/knowledge.py`](src/ragdoll/knowledge.py)
+
+Knowledge-graph model and JSON file format (`KG_FORMAT_VERSION` = 1); the canonical exchange form between datasets and the engine, independent of the storage backend.
+
+- **Key functions and subparts:**
+  - Frozen dataclasses `Source` (id, title, licence, uri), `Entity` (id, type, name, sources), `Fact` (id, subject, predicate, exactly one of `value`/`object`, sources), `Procedure` (id, name, steps, sources, subject, preconditions), `Step` (id, text, next), `Transition` (to, when), `Chunk` (id, source, text), `KnowledgeGraph` (id, version, the node tuples).
+  - `KnowledgeGraph` validation in `__post_init__`: unique ids across all kinds (`ID_RE`), resolvable references, facts/procedures need sources, predicates are lower-case phrases, procedure step graphs are reachable from the first step, have an end, and never mix a branch with an unconditional transition.
+  - `node(id)`, `entity(id)`, `facts_about(entity)`, `procedure_of_step(step)`, `subgraph(item_ids)` (minimal valid graph with referenced entities and sources), `to_dict()` / `from_dict()`, `content_hash()` (SHA-256 of canonical JSON), `load_kg(path)`, `save_kg(kg, path)`.
+  - A step without `next` in JSON continues with the following step; `to_dict` omits such implicit transitions again.
+- **Called by / depends on:** `ragdoll.context`, `ragdoll.records`, `ragdoll.dataset.*`; stdlib only.
+- **Tests:** [`tests/test_knowledge.py`](tests/test_knowledge.py).
+- **Common mistakes:** Adding a node kind without adding it to `_validate`'s index (its ids then collide silently). Using `:` or `/` in ids (citations would not parse). Building context text by hand instead of through `ragdoll.context`.
+
+### [`src/ragdoll/context.py`](src/ragdoll/context.py)
+
+Shared graph-context serializer and prompt builder: the training/inference byte-identity contract.
+
+- **Key functions and subparts:**
+  - `ContextBundle(graph, items)` — items must be unique facts/procedures/chunks of `graph`; `from_graph(kg, ids)`, `citable_ids()` (items plus procedure steps), `to_dict` / `from_dict`.
+  - `serialize_context(bundle)` (`CONTEXT_FORMAT_VERSION` = 1) — one block per item: `[id] subject | predicate | value`, `[id] Procedure: name` with indented `[step-id] text` lines and explicit branch/jump/end lines, `[id] Excerpt from "<source title>": text`; empty bundle → `(no context)`.
+  - `build_messages(question, bundle | None)` (`PROMPT_FORMAT_VERSION` = 1) — `RAG_SYSTEM_PROMPT` + `Context:\n…\n\nQuestion: …`, or `NO_CONTEXT_SYSTEM_PROMPT` + `Question: …`.
+  - `NOT_IN_CONTEXT`, `DO_NOT_KNOW` — the exact refusal sentences; `cite(*ids)`, `extract_citations(text)`, `CITATION_RE`.
+- **Called by / depends on:** `ragdoll.records`, `ragdoll.dataset.*`, `ragdoll.finetune.*`; future engine context assembly. Depends on `ragdoll.knowledge`.
+- **Tests:** [`tests/test_context.py`](tests/test_context.py) (golden text).
+- **Common mistakes:** Editing the system prompt "just a little" without a version bump. Rendering context in the engine with anything but `serialize_context`.
+
+### [`src/ragdoll/records.py`](src/ragdoll/records.py)
+
+Versioned dataset record schema (`RECORD_SCHEMA_VERSION` = 1) and JSONL storage; the only way `ragdoll.finetune` reads datasets.
+
+- **Key functions and subparts:**
+  - `Record` — id, task_type (`TASK_TYPES`: `fact_qa`, `multi_hop`, `procedure`, `unanswerable`), split (`SPLITS`), group, question, answer, answerable, context (`ContextBundle | None`), provenance, citations, answer_keys, steps; self-validating; `prompt_messages(with_context=)`, `training_messages()`, `to_dict` / `from_dict` (strict keys).
+  - `Provenance` — generator, generator_version, source, licence, params (JSON values), teacher_model, prompt_version.
+  - `write_records`, `iter_records` / `read_records` (errors name file and line), `split_path(dir, split)`, `MANIFEST_FILE`.
+- **Called by / depends on:** `ragdoll.dataset.*`, `ragdoll.finetune.evaluate`, `ragdoll.config`. Depends on `ragdoll.context`, `ragdoll.knowledge`.
+- **Tests:** [`tests/test_records.py`](tests/test_records.py).
+- **Common mistakes:** Each record embeds its context subgraph (entities and sources included), so files grow with distractor count — fine at current sizes; revisit before large datasets (ROADMAP). `query_trace` and `conflicting` task types are not in the schema yet.
 
 ### [`src/ragdoll/backends/__init__.py`](src/ragdoll/backends/__init__.py), [`src/ragdoll/backends/gguf.py`](src/ragdoll/backends/gguf.py)
 
@@ -200,7 +252,7 @@ Model backends shared by evaluation (`ragdoll.finetune`) and the engine; one loa
   - `split_reasoning(raw, thinking=)` — splits `reasoning </think> answer`; truncated reasoning gives an empty answer.
   - `metadata`, `architecture`, `context_length`, `count_tokens(text)` (special tokens parsed, no BOS — the same tokenization `chat` uses).
   - `VERIFIED_ARCHITECTURES` (`{"qwen35"}`) — add an architecture only after the model tests pass on it.
-- **Called by / depends on:** `ragdoll.smoke`; future eval harness and engine. Depends on `ragdoll.config` and, at load time, `llama_cpp`.
+- **Called by / depends on:** `ragdoll.smoke`, `ragdoll.finetune.evaluate`; future engine. Depends on `ragdoll.config` and, at load time, `llama_cpp`.
 - **Tests:** [`tests/backends/test_gguf.py`](tests/backends/test_gguf.py) (pure tests plus model tests).
 - **Common mistakes:** Using `create_chat_completion` (cannot pass `enable_thinking`; hides the prompt). Expecting `metadata` to contain arrays — llama.cpp returns scalar keys only. Assuming the reference model thinks by default (see pitfall *Qwen3.5 thinking mode*).
 
@@ -210,19 +262,37 @@ CLI `python -m ragdoll.smoke [CONFIG] [--verbose]` (default config [`configs/ggu
 
 ### [`configs/`](configs)
 
-Tracked example run configs (TOML). [`configs/gguf-smoke.toml`](configs/gguf-smoke.toml) drives the smoke CLI. Every `*.toml` here is loaded by `test_configs_dir_examples_load`, so a config that drifts from the schema fails the tests.
+Tracked example run configs (TOML): [`gguf-smoke.toml`](configs/gguf-smoke.toml) (smoke CLI), [`toy-dataset.toml`](configs/toy-dataset.toml) (dataset build from the toy KG, seed 6 so every split has every task type), [`toy-eval.toml`](configs/toy-eval.toml) (reference-GGUF baseline on the latest `toy-dataset` run). Every `*.toml` here is loaded by `test_configs_dir_examples_load`, so a config that drifts from the schema fails the tests.
 
 ### [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 
 GitHub Actions on every push and pull request: Python 3.11 and 3.14, `pip install -e '.[dev]'`, `ruff check`, `ruff format --check`, `pytest -q` (model tests skipped), `bash -n scripts/setup_env.sh`. Does not check out the cheetah submodule or download models. Read-only `contents` permission.
 
-### [`src/ragdoll/dataset/__init__.py`](src/ragdoll/dataset/__init__.py)
+### [`src/ragdoll/dataset/`](src/ragdoll/dataset)
 
-Scaffold for dataset generation and validation (builders from existing datasets and teacher LLMs; validators for schema, duplicates, leakage, licences). Docstring only. See [`ROADMAP.md`](ROADMAP.md) phase 1.
+Dataset generation and validation. Writes records only through `ragdoll.records`.
 
-### [`src/ragdoll/finetune/__init__.py`](src/ragdoll/finetune/__init__.py)
+- **Key modules:**
+  - [`synthetic.py`](src/ragdoll/dataset/synthetic.py) — `generate_records(kg, DatasetConfig, seed)`: template records per task type (`fact_qa` per fact; `multi_hop` per object fact + value fact of its object; `procedure` per procedure with `procedure_answer`; `unanswerable` per fact, same question and group as its `fact_qa`, fact withheld). Context = needed items + `distractors` seeded facts/procedures. `assign_split`, `kg_source_id`, `GENERATOR`, `GENERATOR_VERSION` (bump on any change to generated text or selection).
+  - [`validate.py`](src/ragdoll/dataset/validate.py) — `validate_records(records, allowed_licences=, near_duplicate_threshold=)` → `ValidationReport` (issue codes in the module docstring); MinHash/LSH `near_duplicate_pairs`.
+  - [`manifest.py`](src/ragdoll/dataset/manifest.py) — `build_manifest` (files with SHA-256, counts, format versions, generator, KG source, validation summary, content-addressed `dataset_version`).
+  - [`build.py`](src/ragdoll/dataset/build.py) — CLI `python -m ragdoll.dataset.build CONFIG`; exit 0 valid, 1 validation errors (files still written), 2 config/KG error.
+- **Tests:** [`tests/dataset/`](tests/dataset) (`test_synthetic.py`, `test_validate.py`, `test_build.py`).
+- **Common mistakes:** Letting a distractor state the withheld answer of an unanswerable record (guarded by the subject/predicate and answer-mention filters; chunks are excluded as distractors for this reason). Expecting every task type in every split on a small KG (see pitfall *Small KGs and split coverage*).
 
-Scaffold for fine-tuning and evaluating the reference model on dataset files. Docstring only. See [`ROADMAP.md`](ROADMAP.md) phase 2.
+### [`src/ragdoll/finetune/`](src/ragdoll/finetune)
+
+Evaluation now; training Planned. Reads datasets only through `ragdoll.records`.
+
+- **Key modules:**
+  - [`metrics.py`](src/ragdoll/finetune/metrics.py) — `score_answer(record, answer, mode=)` → `Score` (answer_correct, refused, refusal_correct, citation_recall/precision, invalid_citations, step_recall, step_order), `is_refusal` (`REFUSAL_PATTERNS`), `aggregate(rows)`.
+  - [`evaluate.py`](src/ragdoll/finetune/evaluate.py) — CLI `python -m ragdoll.finetune.evaluate CONFIG`; `resolve_dataset`, `load_dataset` (rejects format-version mismatches and invalid datasets), `evaluate_records(records, modes, chat)` (model-agnostic: `chat` maps messages to a `Completion`), `run`. Writes `predictions.jsonl` (answer, reasoning, prompt SHA-256, tokens, time, score) and `metrics.json`.
+- **Tests:** [`tests/finetune/`](tests/finetune) (`test_metrics.py`; `test_evaluate.py` with an oracle stand-in and one model test).
+- **Common mistakes:** Treating `answer_correct` as semantic correctness — it is answer-key containment; refusal detection is a phrase list. Comparing runs whose `metrics.json` names different `dataset_version`s.
+
+### [`examples/toy-kg.json`](examples/toy-kg.json)
+
+Hand-written, fictional knowledge graph ("Brennmoor pumping station": 8 entities, 22 facts, 3 procedures including a branching one, 2 chunks; Apache-2.0 as part of this repository). Fictional on purpose so closed-book answers cannot come from pretraining. Used by tests and the toy configs; changing it changes test expectations (counts, golden text).
 
 ### [`src/ragdoll/engine/__init__.py`](src/ragdoll/engine/__init__.py)
 
@@ -235,6 +305,14 @@ Tests repository-root detection, default model and run paths, environment overri
 ### [`tests/conftest.py`](tests/conftest.py)
 
 Adds the `--run-model` option (skips `model`-marked tests without it) and the session fixture `reference_inference_config` (small-context `InferenceConfig` for the reference GGUF; skips when llama-cpp or the file is missing).
+
+### [`tests/test_architecture.py`](tests/test_architecture.py)
+
+Parses every module under `src/ragdoll/` and fails on a forbidden import (engine → dataset/finetune, finetune → dataset, shared module → any part); imports every module except `ragdoll.smoke` in a subprocess and fails if llama-cpp, torch or transformers got imported.
+
+### [`tests/test_knowledge.py`](tests/test_knowledge.py), [`tests/test_context.py`](tests/test_context.py), [`tests/test_records.py`](tests/test_records.py), [`tests/dataset/`](tests/dataset), [`tests/finetune/`](tests/finetune)
+
+KG parsing/validation/subgraphs; serializer golden text and prompt messages; record schema and JSONL errors; generator, validator and build CLI; metrics and the evaluation harness (oracle stand-in, one model test).
 
 ### [`tests/test_config.py`](tests/test_config.py), [`tests/test_runs.py`](tests/test_runs.py), [`tests/backends/test_gguf.py`](tests/backends/test_gguf.py), [`tests/test_smoke.py`](tests/test_smoke.py)
 
@@ -282,13 +360,22 @@ Human overview and quick start; planned work and open decisions; Claude Code imp
 
 - **Behavior:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the offline checks on Python 3.11 and 3.14. The workflow has not run on GitHub yet (nothing pushed since it was added); the same commands pass locally on 3.14. Python 3.11 has not been run locally.
 
-### Dataset generation and validation — Planned
+### Knowledge model, context serializer and record schema — Shipped
 
-See [`ROADMAP.md`](ROADMAP.md) phase 1. Owner: `ragdoll.dataset`.
+- **Behavior:** KGs load from versioned JSON with full validation; retrieved context is a `ContextBundle` rendered by one serializer; records are versioned JSONL.
+- **Owners:** [`knowledge.py`](src/ragdoll/knowledge.py), [`context.py`](src/ragdoll/context.py), [`records.py`](src/ragdoll/records.py).
+- **Gaps:** no `query_trace` / `conflicting` task types; no KG ingestion from documents; the GGUF vs base chat-template comparison is still open.
 
-### Fine-tuning and evaluation — Planned
+### Dataset generation and validation — Partly shipped
 
-See [`ROADMAP.md`](ROADMAP.md) phase 2. Owner: `ragdoll.finetune`.
+- **Shipped:** template builder from a KG, validation (grounding, licences, group leakage, exact and near duplicates, split coverage), manifests, CLI. Verified by [`tests/dataset/`](tests/dataset) and a toy build.
+- **Planned:** builders from existing datasets and teacher LLMs, paraphrasing, LLM-as-judge grading with human review ([`ROADMAP.md`](ROADMAP.md) phase 1). Owner: `ragdoll.dataset`.
+
+### Evaluation harness — Shipped (baseline only); fine-tuning — Planned
+
+- **Shipped:** `ragdoll.finetune.evaluate` with closed-book and with-context modes on the GGUF backend; metrics in [`metrics.py`](src/ragdoll/finetune/metrics.py).
+- **Baseline (2026-12-09):** reference GGUF (`3885219b`, llama-cpp-python 0.3.38, greedy, thinking off) on `configs/toy-eval.toml`, toy dataset `d46dda3a741f4865` test split (17 records: 7 fact_qa, 2 multi_hop, 1 procedure, 7 unanswerable). With context: answer_correct 1.0, refusal_correct 1.0, citation recall/precision 1.0, invalid citations 0, step order 1.0. Closed book: answer_correct 0.0 (facts are fictional), refused 0.59 — the other 41% are confident invented answers. A plumbing check on easy template data, not a quality claim (see pitfall *Template data is not a quality signal*); in closed-book mode `unanswerable` records repeat their `fact_qa` twin's prompt, so those answers count twice.
+- **Planned:** HF/transformers backend, LLM-as-judge metrics, naive-retrieval baseline (needs the engine), training and export ([`ROADMAP.md`](ROADMAP.md) phase 2). Owner: `ragdoll.finetune`.
 
 ### Graph engine and request interface — Planned
 
@@ -316,6 +403,20 @@ See [`ROADMAP.md`](ROADMAP.md) phases 3–4. Owner: `ragdoll.engine`. cheetah (`
 - **Cause and invariant:** the template comes from the GGUF metadata written by a third-party repack (Unsloth), which may patch the upstream template. They have not been compared. The training/inference byte-identity principle requires one source of truth.
 - **Safe pattern / regression check:** before the first training run, render a fixed set of conversations with both templates and diff them (Planned in [`ROADMAP.md`](ROADMAP.md) phase 1).
 - **Status:** unverified risk.
+
+### Small KGs and split coverage
+
+- **Symptom:** a task type is missing from the test split (e.g. no `procedure` records), so its metrics are empty.
+- **Cause and invariant:** splits are assigned per leakage group by hash, deliberately not stratified, so a group's split never changes when the KG grows. With few groups of a kind (the toy KG has 3 procedures) some splits get none.
+- **Safe pattern / regression check:** read the `split_coverage` warnings in `validation.json`; for tiny example KGs pick a seed that covers every split (the toy config uses seed 6, checked by `test_build_toy_dataset`); real KGs need enough groups per kind.
+- **Status:** deliberate trade-off.
+
+### Template data is not a quality signal
+
+- **Symptom:** high with-context scores on the toy dataset taken as evidence that the model is good at RAG.
+- **Cause and invariant:** template questions are single-sentence lookups over at most a handful of context lines, and `answer_correct` is answer-key containment. They test the pipeline and give a floor, not a measure of real retrieval QA.
+- **Safe pattern:** report toy numbers as plumbing checks; claims need a real domain dataset, teacher-LLM paraphrases and judged metrics (Planned).
+- **Status:** known limitation.
 
 ### Memory budget on the development machine
 
@@ -346,14 +447,14 @@ See [`ROADMAP.md`](ROADMAP.md) phases 3–4. Owner: `ragdoll.engine`. cheetah (`
 ## Interface Ownership Map
 
 - Shell: `scripts/setup_env.sh [options]` → [`scripts/setup_env.sh`](scripts/setup_env.sh).
-- CLI: `python -m ragdoll.smoke [CONFIG] [--verbose]` → [`src/ragdoll/smoke.py`](src/ragdoll/smoke.py).
+- CLI: `python -m ragdoll.smoke [CONFIG] [--verbose]` → [`src/ragdoll/smoke.py`](src/ragdoll/smoke.py); `python -m ragdoll.dataset.build CONFIG` → [`src/ragdoll/dataset/build.py`](src/ragdoll/dataset/build.py); `python -m ragdoll.finetune.evaluate CONFIG [--verbose]` → [`src/ragdoll/finetune/evaluate.py`](src/ragdoll/finetune/evaluate.py).
 - Library: `ragdoll.paths.reference_gguf_path`, `reference_model_dir`, `runs_dir` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py); `ragdoll.config.load_run_config`, `RunConfig`, `InferenceConfig` → [`src/ragdoll/config.py`](src/ragdoll/config.py); `ragdoll.runs.create_run_dir` → [`src/ragdoll/runs.py`](src/ragdoll/runs.py); `ragdoll.backends.gguf.GGUFModel` → [`src/ragdoll/backends/gguf.py`](src/ragdoll/backends/gguf.py).
-- File formats: run config TOML (`schema_version = 1`) → [`src/ragdoll/config.py`](src/ragdoll/config.py); `run.json` (`record_version = 1`) → [`src/ragdoll/runs.py`](src/ragdoll/runs.py); `smoke.json` → [`src/ragdoll/smoke.py`](src/ragdoll/smoke.py). None is a stable public contract yet.
+- File formats: run config TOML (`schema_version = 1`) → [`config.py`](src/ragdoll/config.py); `run.json` (`record_version = 1`) → [`runs.py`](src/ragdoll/runs.py); KG JSON (`format_version = 1`) → [`knowledge.py`](src/ragdoll/knowledge.py); context text (`CONTEXT_FORMAT_VERSION = 1`) and prompts (`PROMPT_FORMAT_VERSION = 1`) → [`context.py`](src/ragdoll/context.py); records JSONL (`schema_version = 1`) → [`records.py`](src/ragdoll/records.py); `manifest.json` (`manifest_version = 1`) → [`dataset/manifest.py`](src/ragdoll/dataset/manifest.py); `validation.json` → [`dataset/validate.py`](src/ragdoll/dataset/validate.py); `predictions.jsonl`, `metrics.json` → [`finetune/evaluate.py`](src/ragdoll/finetune/evaluate.py); `smoke.json` → [`smoke.py`](src/ragdoll/smoke.py). None is a stable public contract yet.
 - Environment variables: `RAGDOLL_REFERENCE_GGUF`, `RAGDOLL_REFERENCE_MODEL_DIR`, `RAGDOLL_RUNS_DIR` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
 - pytest: `--run-model` option, `model` marker, `reference_inference_config` fixture → [`tests/conftest.py`](tests/conftest.py), [`pyproject.toml`](pyproject.toml).
 - CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 - Submodules: [`.gitmodules`](.gitmodules) (`thirds/cheetah`, branch `main`) → `sync_cheetah` in [`scripts/setup_env.sh`](scripts/setup_env.sh).
-- Dataset CLIs, training CLIs, engine CLI/HTTP API: none yet (Planned).
+- Training CLIs, engine CLI/HTTP API: none yet (Planned).
 
 ## Build, Run, Debug, and Release
 
@@ -369,6 +470,8 @@ scripts/setup_env.sh --skip-venv --update    # also fast-forward model clones, f
 git clone --recurse-submodules <ragdoll url>  # alternative: fetch cheetah together with ragdoll
 source .venv/bin/activate
 .venv/bin/python -m ragdoll.smoke            # local inference smoke test (needs gguf extra + GGUF), writes runs/smoke/...
+.venv/bin/python -m ragdoll.dataset.build configs/toy-dataset.toml   # toy dataset, writes runs/dataset/...
+.venv/bin/python -m ragdoll.finetune.evaluate configs/toy-eval.toml  # GGUF baseline on it, writes runs/eval/... (~5 min)
 ```
 
 Checks (offline, no data mutation; the same commands run in CI):
@@ -396,14 +499,20 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 - Run directories and `run.json` provenance → [`tests/test_runs.py`](tests/test_runs.py).
 - GGUF backend (offline parts; model tests with `--run-model`) → [`tests/backends/test_gguf.py`](tests/backends/test_gguf.py).
 - Smoke CLI → [`tests/test_smoke.py`](tests/test_smoke.py).
+- KG model and file format → [`tests/test_knowledge.py`](tests/test_knowledge.py).
+- Context serializer and prompts (golden) → [`tests/test_context.py`](tests/test_context.py).
+- Record schema and JSONL → [`tests/test_records.py`](tests/test_records.py).
+- Dataset generation, validation, manifest, build CLI → [`tests/dataset/`](tests/dataset).
+- Metrics and evaluation harness → [`tests/finetune/`](tests/finetune).
+- Dependency direction and lazy heavy imports → [`tests/test_architecture.py`](tests/test_architecture.py).
 - Model-test gating and fixtures → [`tests/conftest.py`](tests/conftest.py).
 - Setup script runtime behaviour (downloads, cheetah submodule init/update) → no automated test (manual verification only).
 - cheetah itself → its own tests in `thirds/cheetah/` (see its `AGENTS.md`).
-- Dataset, fine-tuning, engine → no code, no tests yet.
+- Training, engine → no code, no tests yet.
 
 ## Data, Security, Privacy, and Compatibility Boundaries
 
-- **Canonical vs derived:** source datasets/documents and the KG schema will be canonical; generated datasets, adapters, merged/quantized models, eval reports and graph databases are derived and reproducible from recorded inputs. Model files in `thirds/` are third-party and never edited in place.
+- **Canonical vs derived:** source datasets/documents, KG files and the KG schema are canonical ([`examples/toy-kg.json`](examples/toy-kg.json) is hand-written fictional data under the repository licence); generated datasets, adapters, merged/quantized models, eval reports and graph databases are derived and reproducible from recorded inputs. Model files in `thirds/` are third-party and never edited in place.
 - **Licences:** `Qwen/Qwen3.5-9B` and `unsloth/Qwen3.5-9B-GGUF` are Apache-2.0 (per their Hugging Face model cards); cheetah is MIT. Every imported dataset and teacher LLM MUST have its licence and terms of use recorded, including whether its outputs may be used to train other models; do not use a source whose terms forbid it.
 - **Secrets:** Hugging Face tokens and teacher-LLM API keys come from environment variables or untracked `.env` files (already ignored); never commit them or write them to generated datasets or logs.
 - **Personal data:** do not ingest personal data into datasets or the KG without an explicit decision recorded in [`ROADMAP.md`](ROADMAP.md).
@@ -420,10 +529,13 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 - Offline tests for path and setup-script consistency, run config, run records and the GGUF backend; gated model tests.
 - Strict TOML run configuration (`ragdoll.config`) and run directories with `run.json` provenance (`ragdoll.runs`).
 - Local GGUF inference (`ragdoll.backends.gguf`) verified on the reference model; smoke CLI `python -m ragdoll.smoke`; `gguf` extra pinned to `>=0.3.38,<0.4`.
+- KG model and JSON format (`ragdoll.knowledge`), shared context serializer and prompts (`ragdoll.context`), record schema (`ragdoll.records`).
+- Template dataset builder with validation and manifests (`python -m ragdoll.dataset.build`); evaluation harness with closed-book/with-context baselines (`python -m ragdoll.finetune.evaluate`); toy KG and configs.
+- Dependency rules enforced by tests.
 
 ### Experimental / Scaffold
 
-- `ragdoll.dataset`, `ragdoll.finetune`, `ragdoll.engine` — docstrings only.
+- `ragdoll.engine` — docstring only.
 - `ml` extra — declared, unpinned, resolves on 3.14 but never installed.
 - CI workflow — added, not yet run on GitHub.
 
@@ -431,6 +543,8 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 
 - No verified loader for the base model in transformers (`ml` extra).
 - GGUF chat template not compared with the base model's template (see pitfall).
+- No real knowledge domain, no teacher-LLM data, no LLM-as-judge; metrics are string-based.
+- No graph store or retrieval, so no naive-retrieval baseline yet (with-context mode uses the record's gold context plus distractors).
 - No commit-message conventions, no automated test of the setup script.
 - cheetah server build and `cheetah_db` client install are manual; nothing in ragdoll calls cheetah yet.
 - Fine-tuning hardware/approach undecided (see *Memory budget*).
@@ -438,8 +552,8 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 ### Near-Term Priorities
 
 1. Push and confirm the CI workflow passes on GitHub (phase 0).
-2. Decide the first knowledge domain, then define the knowledge model, dataset record schema and the shared graph-context serializer (phase 1).
-3. Build the baseline evaluation harness on `GGUFModel` before any training (phases 1–2).
+2. Decide the first knowledge domain and its sources, and the teacher LLM (phase 1 open decisions); then add document → KG ingestion and teacher-LLM builders.
+3. Compare the GGUF and base-model chat templates, then choose the training approach and library (phase 2 open decisions).
 
 ## Task Start and Handoff Checklist
 

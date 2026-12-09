@@ -16,8 +16,10 @@ Example::
     n_ctx = 4096
     max_tokens = 64
 
-Sections for the dataset, fine-tuning and engine parts are added here when
-those parts land, so every part reads the same format.
+Sections: ``[inference]`` (all kinds), ``[dataset]`` (required for
+``kind = "dataset"``), ``[eval]`` (required for ``kind = "eval"``). Sections for
+fine-tuning and the engine are added here when those parts land, so every part
+reads the same format. TOML arrays become tuples.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import paths
+from ragdoll.records import SPLITS, TASK_TYPES
 
 #: Version of the configuration format. Bump it on incompatible changes.
 CONFIG_SCHEMA_VERSION = 1
@@ -40,6 +43,9 @@ CONFIG_SCHEMA_VERSION = 1
 RUN_KINDS = ("smoke", "dataset", "finetune", "eval", "engine")
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+#: Evaluation modes: answer without any context, or with the record's context.
+EVAL_MODES = ("closed_book", "with_context")
 
 
 class ConfigError(ValueError):
@@ -78,6 +84,72 @@ class InferenceConfig:
 
 
 @dataclass(frozen=True)
+class DatasetConfig:
+    """Settings for building a dataset from a knowledge graph (ragdoll.dataset)."""
+
+    #: Knowledge-graph JSON file (ragdoll.knowledge format).
+    kg_path: Path
+    #: Licences records may carry; any other licence is a validation error.
+    allowed_licences: tuple[str, ...]
+    #: Task types to generate (subset of ragdoll.records.TASK_TYPES).
+    task_types: tuple[str, ...] = TASK_TYPES
+    #: Unrelated context items added next to the relevant ones.
+    distractors: int = 3
+    #: Share of leakage groups assigned to the validation and test splits.
+    validation_fraction: float = 0.15
+    test_fraction: float = 0.25
+    #: Character-shingle Jaccard similarity from which two questions in
+    #: different splits are reported as near-duplicates.
+    near_duplicate_threshold: float = 0.9
+
+    def __post_init__(self) -> None:
+        _check(bool(self.allowed_licences), "dataset.allowed_licences must not be empty")
+        _check(bool(self.task_types), "dataset.task_types must not be empty")
+        unknown = sorted(set(self.task_types) - set(TASK_TYPES))
+        _check(not unknown, f"dataset.task_types: unknown {unknown}; known: {TASK_TYPES}")
+        _check(self.distractors >= 0, "dataset.distractors must be >= 0")
+        _check(
+            0 <= self.validation_fraction < 1 and 0 <= self.test_fraction < 1,
+            "dataset.validation_fraction and test_fraction must be in [0, 1)",
+        )
+        _check(
+            self.validation_fraction + self.test_fraction < 1,
+            "dataset.validation_fraction + test_fraction must be < 1",
+        )
+        _check(
+            0 < self.near_duplicate_threshold <= 1,
+            "dataset.near_duplicate_threshold must be in (0, 1]",
+        )
+
+
+@dataclass(frozen=True)
+class EvalConfig:
+    """Settings for evaluating a model on a dataset split (ragdoll.finetune.evaluate)."""
+
+    #: Dataset directory (a dataset run directory); exclusive with dataset_run.
+    dataset_dir: Path | None = None
+    #: Name of a dataset run; its latest run directory is used.
+    dataset_run: str | None = None
+    split: str = "test"
+    #: Subset of EVAL_MODES to run, in this order.
+    modes: tuple[str, ...] = EVAL_MODES
+    #: Evaluate only the first N records of the split.
+    limit: int | None = None
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.dataset_dir is None) != (self.dataset_run is None),
+            "eval: set exactly one of dataset_dir and dataset_run",
+        )
+        _check(self.split in SPLITS, f"eval.split must be one of {SPLITS}")
+        _check(bool(self.modes), "eval.modes must not be empty")
+        _check(len(set(self.modes)) == len(self.modes), "eval.modes must be unique")
+        unknown = sorted(set(self.modes) - set(EVAL_MODES))
+        _check(not unknown, f"eval.modes: unknown {unknown}; known: {EVAL_MODES}")
+        _check(self.limit is None or self.limit > 0, "eval.limit must be > 0")
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Top-level configuration of one run."""
 
@@ -90,6 +162,8 @@ class RunConfig:
     #: Configuration format version; must equal :data:`CONFIG_SCHEMA_VERSION`.
     schema_version: int = CONFIG_SCHEMA_VERSION
     inference: InferenceConfig = field(default_factory=InferenceConfig)
+    dataset: DatasetConfig | None = None
+    eval: EvalConfig | None = None
 
     def __post_init__(self) -> None:
         _check(
@@ -103,6 +177,13 @@ class RunConfig:
             self.schema_version == CONFIG_SCHEMA_VERSION,
             f"schema_version {self.schema_version} is not supported "
             f"(expected {CONFIG_SCHEMA_VERSION})",
+        )
+        _check(
+            self.kind != "dataset" or self.dataset is not None,
+            'kind "dataset" requires a [dataset] section',
+        )
+        _check(
+            self.kind != "eval" or self.eval is not None, 'kind "eval" requires an [eval] section'
         )
 
 
@@ -139,6 +220,8 @@ def _plain(value: Any) -> Any:
         return config_to_dict(value)
     if isinstance(value, Path):
         return str(value)
+    if isinstance(value, tuple):
+        return [_plain(v) for v in value]
     return value
 
 
@@ -173,6 +256,13 @@ def _coerce(tp: Any, value: Any, key: str, base_dir: Path) -> Any:
         return _coerce(inner, value, key, base_dir)
     if dataclasses.is_dataclass(tp):
         return _build(tp, value, key, base_dir)
+    if typing.get_origin(tp) is tuple:
+        (item_type, _ellipsis) = typing.get_args(tp)
+        if isinstance(value, list):
+            return tuple(
+                _coerce(item_type, v, f"{key}[{i}]", base_dir) for i, v in enumerate(value)
+            )
+        raise ConfigError(f"{key}: expected array, got {type(value).__name__} {value!r}")
     if tp is bool:
         if isinstance(value, bool):
             return value

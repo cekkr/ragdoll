@@ -68,6 +68,16 @@ def create_run_dir(
     return run_dir
 
 
+def latest_run(kind: str, name: str, *, root: Path | None = None) -> Path | None:
+    """Most recent run directory of ``kind`` named ``name``, or ``None``."""
+    root = root if root is not None else paths.runs_dir()
+    # Names are "<16-char UTC stamp>-<name>"; the stamp sorts chronologically.
+    matches = sorted(
+        d for d in (root / kind).glob(f"*-{name}") if d.is_dir() and d.name[17:] == name
+    )
+    return matches[-1] if matches else None
+
+
 def write_json(path: Path, data: Any) -> None:
     """Write ``data`` as stable, human-readable JSON (sorted keys, UTF-8)."""
     path.write_text(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")

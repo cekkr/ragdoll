@@ -37,7 +37,7 @@ def test_full_config(tmp_path):
             tmp_path,
             """
 name = "gguf-smoke_1.0"
-kind = "eval"
+kind = "finetune"
 seed = 7
 schema_version = 1
 
@@ -53,7 +53,7 @@ enable_thinking = true
         )
     )
     inf = config.inference
-    assert (config.name, config.kind, config.seed) == ("gguf-smoke_1.0", "eval", 7)
+    assert (config.name, config.kind, config.seed) == ("gguf-smoke_1.0", "finetune", 7)
     assert inf.gguf_path == tmp_path.resolve() / "models" / "x.gguf"
     assert (inf.n_ctx, inf.n_gpu_layers, inf.n_threads, inf.max_tokens) == (2048, 0, 4, 32)
     assert inf.temperature == 1.0 and isinstance(inf.temperature, float)
@@ -142,8 +142,108 @@ def test_config_to_dict_is_json_and_round_trips(tmp_path):
     data = json.loads(json.dumps(config_to_dict(config)))
     assert data["inference"]["gguf_path"] == str(tmp_path.resolve() / "m.gguf")
     assert data["inference"]["n_threads"] is None
-    data["inference"] = {k: v for k, v in data["inference"].items() if v is not None}
-    assert run_config_from_dict(data) == config
+    assert run_config_from_dict(_drop_none(data)) == config
+
+
+def _drop_none(data):
+    if isinstance(data, dict):
+        return {k: _drop_none(v) for k, v in data.items() if v is not None}
+    return data
+
+
+def test_dataset_and_eval_sections(tmp_path):
+    config = load_run_config(
+        write(
+            tmp_path,
+            """
+name = "d"
+kind = "dataset"
+[dataset]
+kg_path = "kg.json"
+allowed_licences = ["Apache-2.0", "MIT"]
+task_types = ["fact_qa"]
+distractors = 0
+""",
+        )
+    )
+    assert config.dataset.kg_path == tmp_path.resolve() / "kg.json"
+    assert config.dataset.allowed_licences == ("Apache-2.0", "MIT")
+    assert config.dataset.task_types == ("fact_qa",)
+    assert config.eval is None
+    assert (
+        run_config_from_dict(_drop_none(json.loads(json.dumps(config_to_dict(config))))) == config
+    )
+
+    ev = run_config_from_dict(
+        {"name": "e", "kind": "eval", "eval": {"dataset_run": "d", "modes": ["with_context"]}}
+    )
+    assert ev.eval.modes == ("with_context",) and ev.eval.split == "test"
+    assert ev.eval.dataset_dir is None
+
+
+DATASET = {"kg_path": "kg.json", "allowed_licences": ["MIT"]}
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"name": "a", "kind": "dataset"}, 'kind "dataset" requires a [dataset] section'),
+        ({"name": "a", "kind": "eval"}, 'kind "eval" requires an [eval] section'),
+        (
+            {"name": "a", "kind": "dataset", "dataset": {"kg_path": "x"}},
+            "allowed_licences: required",
+        ),
+        (
+            {"name": "a", "kind": "dataset", "dataset": {**DATASET, "allowed_licences": []}},
+            "allowed_licences must not be empty",
+        ),
+        (
+            {"name": "a", "kind": "dataset", "dataset": {**DATASET, "allowed_licences": "MIT"}},
+            "dataset.allowed_licences: expected array",
+        ),
+        (
+            {"name": "a", "kind": "dataset", "dataset": {**DATASET, "allowed_licences": [1]}},
+            "dataset.allowed_licences[0]: expected str",
+        ),
+        (
+            {"name": "a", "kind": "dataset", "dataset": {**DATASET, "task_types": ["chat"]}},
+            "unknown ['chat']",
+        ),
+        (
+            {
+                "name": "a",
+                "kind": "dataset",
+                "dataset": {**DATASET, "test_fraction": 0.6, "validation_fraction": 0.4},
+            },
+            "must be < 1",
+        ),
+        (
+            {"name": "a", "kind": "dataset", "dataset": {**DATASET, "near_duplicate_threshold": 0}},
+            "near_duplicate_threshold",
+        ),
+        ({"name": "a", "kind": "eval", "eval": {}}, "exactly one of dataset_dir and dataset_run"),
+        (
+            {"name": "a", "kind": "eval", "eval": {"dataset_run": "d", "split": "dev"}},
+            "eval.split must be one of",
+        ),
+        (
+            {"name": "a", "kind": "eval", "eval": {"dataset_run": "d", "modes": ["x"]}},
+            "eval.modes: unknown ['x']",
+        ),
+        (
+            {"name": "a", "kind": "eval", "eval": {"dataset_run": "d", "modes": []}},
+            "eval.modes must not be empty",
+        ),
+        (
+            {"name": "a", "kind": "eval", "eval": {"dataset_run": "d", "limit": 0}},
+            "eval.limit must be > 0",
+        ),
+    ],
+)
+def test_invalid_sections(data, message):
+    with pytest.raises(ConfigError) as info:
+        run_config_from_dict(data)
+    assert message in str(info.value)
 
 
 def test_configs_dir_examples_load():

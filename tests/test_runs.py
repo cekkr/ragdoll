@@ -15,6 +15,7 @@ from ragdoll.runs import (
     TRACKED_PACKAGES,
     create_run_dir,
     git_state,
+    latest_run,
     model_state,
     package_versions,
     parse_submodule_status,
@@ -39,7 +40,7 @@ def test_create_run_dir_layout_and_record(tmp_path):
 
 def test_timestamp_is_utc(tmp_path):
     local = NOW.astimezone(timezone(timedelta(hours=2)))
-    run_dir = create_run_dir(RunConfig(name="a", kind="eval"), root=tmp_path, now=local)
+    run_dir = create_run_dir(RunConfig(name="a", kind="finetune"), root=tmp_path, now=local)
     assert run_dir.name == "20261209T130405Z-a"
 
 
@@ -118,3 +119,15 @@ def test_package_versions(monkeypatch):
     versions = package_versions()
     assert versions["pytest"] == pytest.__version__
     assert versions["no-such-dist-ragdoll"] is None
+
+
+def test_latest_run(tmp_path):
+    assert latest_run("dataset", "toy", root=tmp_path) is None
+    older = create_run_dir(RunConfig(name="toy", kind="smoke"), root=tmp_path, now=NOW)
+    newer = create_run_dir(
+        RunConfig(name="toy", kind="smoke"), root=tmp_path, now=NOW + timedelta(seconds=1)
+    )
+    create_run_dir(RunConfig(name="x-toy", kind="smoke"), root=tmp_path, now=NOW)
+    create_run_dir(RunConfig(name="toy-2", kind="smoke"), root=tmp_path, now=NOW)
+    assert older != newer
+    assert latest_run("smoke", "toy", root=tmp_path) == newer

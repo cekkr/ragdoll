@@ -13,7 +13,8 @@ The Python package lives in `src/ragdoll/`:
 The knowledge graph backend candidate is
 [cheetah](https://github.com/Geckos-Ink/cheetah), cloned into `thirds/cheetah/`.
 
-Status: Phase 0 (environment, run configs, local GGUF inference). See [ROADMAP.md](ROADMAP.md) for the plan and
+Status: early (environment, local GGUF inference, knowledge-graph format, dataset
+pipeline and baseline evaluation; no training or retrieval engine yet). See [ROADMAP.md](ROADMAP.md) for the plan and
 [AGENTS.md](AGENTS.md) for the contributor/agent reference.
 
 ## Quick start
@@ -31,6 +32,13 @@ Local inference smoke test (installs llama-cpp-python, which compiles llama.cpp)
 ```bash
 scripts/setup_env.sh --skip-model --extras dev,gguf
 .venv/bin/python -m ragdoll.smoke      # writes runs/smoke/<timestamp>-gguf-smoke/
+```
+
+Toy end-to-end run (fictional knowledge graph → dataset → baseline evaluation):
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/toy-dataset.toml
+.venv/bin/python -m ragdoll.finetune.evaluate configs/toy-eval.toml
 ```
 
 Checks: `.venv/bin/pytest -q` (offline); `.venv/bin/pytest -q --run-model` also
