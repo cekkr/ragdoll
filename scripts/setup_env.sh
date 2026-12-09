@@ -7,8 +7,8 @@
 #      downloading only the selected quantization file.
 #   4. Optionally (--with-base) clone the full BF16 base model, which is what
 #      fine-tuning needs: GGUF files are inference-only.
-#   5. Clone cheetah (graph database, github.com/Geckos-Ink/cheetah) into
-#      thirds/cheetah, or pull it if already cloned: it is pulled on every run.
+#   5. Check out the cheetah submodule (graph database) in thirds/cheetah if it
+#      is not checked out yet (--update also fast-forwards an existing one).
 #
 # Run from anywhere: paths are resolved against the repository root.
 # Model steps contact huggingface.co. Q4_K_M is ~5.7 GB; the base is ~19.3 GB.
@@ -19,15 +19,12 @@ set -euo pipefail
 MODEL_ID="Qwen/Qwen3.5-9B"
 GGUF_REPO="unsloth/Qwen3.5-9B-GGUF"
 GGUF_QUANT="Q4_K_M"
-CHEETAH_URL="https://github.com/Geckos-Ink/cheetah.git"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${REPO_ROOT}/.venv"
 GGUF_DIR="${REPO_ROOT}/thirds/${GGUF_REPO#*/}"
 BASE_DIR="${REPO_ROOT}/thirds/${MODEL_ID#*/}"
 CHEETAH_DIR="${REPO_ROOT}/thirds/cheetah"
-# Tracked: the cheetah commit ragdoll was last verified against.
-CHEETAH_PIN_FILE="${REPO_ROOT}/thirds/cheetah.pin"
 EXTRAS="dev"
 PYTHON_BIN=""
 DO_VENV=1
@@ -35,7 +32,6 @@ DO_GGUF=1
 DO_BASE=0
 DO_UPDATE=0
 DO_CHEETAH=1
-DO_PIN_CHEETAH=0
 
 usage() {
   cat <<EOF
@@ -58,15 +54,12 @@ Full-precision base model (${MODEL_ID}, needed for fine-tuning):
   --with-base       Also clone the BF16 base model (~19.3 GB)
   --base-dest DIR   Checkout directory (default: thirds/${MODEL_ID#*/})
 
-Graph database (cheetah, ${CHEETAH_URL}):
-  --skip-cheetah    Do not clone or pull thirds/cheetah
-  --pin-cheetah     Record the current cheetah HEAD in thirds/cheetah.pin
-                    (do this after verifying ragdoll against a new cheetah commit)
+Graph database (cheetah, git submodule at thirds/cheetah):
+  --skip-cheetah    Do not initialize or update the submodule
 
 Other:
   --skip-model      Same as --skip-gguf and no --with-base
-  --update          Fast-forward existing model clones before downloading
-                    (cheetah is always pulled, with or without this flag)
+  --update          Fast-forward existing clones (models and cheetah)
   -h, --help        Show this help
 
 Non-default locations or quantizations: export RAGDOLL_REFERENCE_GGUF=<file>
@@ -98,7 +91,6 @@ while [[ $# -gt 0 ]]; do
     --base-dest) BASE_DIR="$(abspath "${2:?--base-dest needs a value}")"; shift 2 ;;
     --skip-model) DO_GGUF=0; DO_BASE=0; shift ;;
     --skip-cheetah) DO_CHEETAH=0; shift ;;
-    --pin-cheetah) DO_PIN_CHEETAH=1; shift ;;
     --update) DO_UPDATE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -237,45 +229,29 @@ fetch_base() {
   fi
 }
 
-# --- cheetah (nested clone, not a submodule) ---------------------------------
+# --- cheetah (git submodule) -------------------------------------------------
 #
-# ragdoll's repository uses SHA-256 object ids and cheetah uses SHA-1; git cannot
-# record a submodule across hash algorithms, so cheetah is a plain clone ignored
-# by ragdoll, with the verified commit tracked in thirds/cheetah.pin.
+# The recorded commit lives in ragdoll's index; .gitmodules tracks branch main.
+# A fresh checkout is moved from the detached recorded commit onto main so that
+# commits made in thirds/cheetah land on a branch.
 
 sync_cheetah() {
-  if [[ -d "${CHEETAH_DIR}/.git" ]]; then
-    local branch
-    branch="$(git -C "$CHEETAH_DIR" symbolic-ref --quiet --short HEAD || true)"
-    if [[ -z "$branch" ]]; then
-      warn "thirds/cheetah is on a detached HEAD; not pulling"
-    else
-      log "Pulling cheetah (${branch})"
-      # --ff-only never rewrites local commits: on divergence it stops and the
-      # user rebases or merges by hand. Uncommitted changes are kept unless the
-      # pull would overwrite them, in which case git refuses.
+  if [[ ! -e "${CHEETAH_DIR}/.git" ]]; then
+    log "Initializing submodule thirds/cheetah"
+    git -C "$REPO_ROOT" submodule update --init thirds/cheetah
+    git -C "$CHEETAH_DIR" checkout --quiet main
+    git -C "$CHEETAH_DIR" pull --ff-only --quiet
+  elif [[ "$DO_UPDATE" -eq 1 ]]; then
+    if git -C "$CHEETAH_DIR" symbolic-ref --quiet HEAD >/dev/null; then
+      log "Updating thirds/cheetah"
+      # --ff-only never rewrites local commits; on divergence fix it by hand.
       git -C "$CHEETAH_DIR" pull --ff-only \
         || warn "could not fast-forward thirds/cheetah; resolve it there by hand"
-    fi
-  elif [[ -e "$CHEETAH_DIR" ]]; then
-    die "${CHEETAH_DIR} exists but is not a git clone; move it away first"
-  else
-    log "Cloning ${CHEETAH_URL} into ${CHEETAH_DIR}"
-    git clone "$CHEETAH_URL" "$CHEETAH_DIR"
-  fi
-
-  local head pin
-  head="$(git -C "$CHEETAH_DIR" rev-parse HEAD)"
-  if [[ "$DO_PIN_CHEETAH" -eq 1 ]]; then
-    printf '%s\n' "$head" > "$CHEETAH_PIN_FILE"
-    log "Pinned cheetah ${head} in thirds/cheetah.pin (commit it in ragdoll)"
-  elif [[ -f "$CHEETAH_PIN_FILE" ]]; then
-    pin="$(tr -d '[:space:]' < "$CHEETAH_PIN_FILE")"
-    if ! git -C "$CHEETAH_DIR" merge-base --is-ancestor "$pin" HEAD 2>/dev/null; then
-      warn "cheetah HEAD ${head} does not contain pinned commit ${pin}"
+    else
+      warn "thirds/cheetah is on a detached HEAD; not updating"
     fi
   fi
-  log "cheetah ready: ${CHEETAH_DIR} @ ${head}"
+  log "cheetah ready: ${CHEETAH_DIR} @ $(git -C "$CHEETAH_DIR" rev-parse --short HEAD)"
 }
 
 # --- Main ---------------------------------------------------------------------
@@ -284,8 +260,6 @@ if [[ "$DO_VENV" -eq 1 ]]; then setup_venv; fi
 if [[ "$DO_CHEETAH" -eq 1 ]]; then
   command -v git >/dev/null 2>&1 || die "git is required"
   sync_cheetah
-elif [[ "$DO_PIN_CHEETAH" -eq 1 ]]; then
-  die "--pin-cheetah cannot be combined with --skip-cheetah"
 fi
 if [[ "$DO_GGUF" -eq 1 || "$DO_BASE" -eq 1 ]]; then require_git_lfs; fi
 if [[ "$DO_GGUF" -eq 1 ]]; then fetch_gguf; fi

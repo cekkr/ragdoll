@@ -44,7 +44,7 @@ Source-of-truth order (higher wins; report and resolve conflicts rather than sil
   - follow `thirds/cheetah/AGENTS.md` (its tests: `go build ./...`, `go vet ./...`, `go test ./src`, plus the binder tests it lists for client changes) and update that file in the same cheetah commit;
   - keep ragdoll-specific glue (schemas, prompt formats, ingestion logic) in `ragdoll.engine`, never in cheetah;
   - one cheetah commit per coherent change, never mixed with ragdoll files (they are separate repositories);
-  - after verifying ragdoll against the new cheetah commit, run `scripts/setup_env.sh --skip-venv --skip-model --pin-cheetah` and commit the updated [`thirds/cheetah.pin`](thirds/cheetah.pin) in ragdoll;
+  - after verifying ragdoll against the new cheetah commit, record it in ragdoll by staging the submodule (`git add thirds/cheetah`) and committing in ragdoll;
   - pushing to cheetah's `origin/main` publishes to its shared repository: push only when the user asks for it.
 
 ## Essential Project Principles
@@ -85,7 +85,7 @@ These are the initial design decisions for the project. Changing one requires an
 - **GGUF is inference-only.** Fine-tuning MUST load the BF16 base model (`scripts/setup_env.sh --with-base`), not the GGUF. A trained adapter is applied to, or merged into, the base model and then re-quantized for engine use (export path Planned).
 - **The GGUF repo is third-party.** Qwen publishes no official GGUF for this model; `unsloth/Qwen3.5-9B-GGUF` (Apache-2.0) is a repack. Record its git commit alongside any evaluation result, because a re-upload can change the file under the same name.
 - **No weights, secrets or generated data in git.** Hugging Face tokens and teacher-LLM API keys come from the environment only; none are defined yet. The setup script needs no token because both model repos are public.
-- **cheetah is a nested clone, not a submodule.** ragdoll's repository uses SHA-256 object ids (`extensions.objectformat = sha256` in `.git/config`); cheetah uses SHA-1, and git refuses a submodule across hash algorithms ("cannot add a submodule of a different hash algorithm"). Do not run `git submodule add` for it. `thirds/cheetah/` is ignored; [`thirds/cheetah.pin`](thirds/cheetah.pin) (tracked) records the cheetah commit ragdoll was last verified against. [`scripts/setup_env.sh`](scripts/setup_env.sh) clones cheetah when missing and pulls it (`--ff-only`) on **every** run.
+- **cheetah is a git submodule tracking `main`.** [`.gitmodules`](.gitmodules) declares `thirds/cheetah` with `branch = main`; ragdoll's index records the cheetah commit it was verified against. [`scripts/setup_env.sh`](scripts/setup_env.sh) runs `git submodule update --init` only when the submodule is not checked out, then moves it from the detached recorded commit onto `main` (fast-forwarded) so commits made there land on a branch; existing checkouts are left alone unless `--update` is given. A cheetah HEAD different from the recorded commit shows as `modified: thirds/cheetah (new commits)` in ragdoll — commit that gitlink only after verifying ragdoll against it. Both repositories use SHA-1 object ids; git cannot hold a submodule across hash algorithms, so ragdoll MUST stay SHA-1.
 - **The setup script never touches global git config.** It installs git-lfs hooks with `git lfs install --local` inside each clone. Keep it that way.
 
 ## Architecture and Data/Control Flow
@@ -103,7 +103,7 @@ source documents ──┘          │                          │
 request ──▶ ragdoll.engine interface ──▶ query planning ──▶ graph queries ──▶ context assembly ──▶ fine-tuned model (GGUF) ──▶ answer + cited sources
 ```
 
-Current flow: [`scripts/setup_env.sh`](scripts/setup_env.sh) → creates `.venv/`, installs the package (editable) → clones or pulls cheetah into `thirds/cheetah/` and checks it against `thirds/cheetah.pin` → clones `unsloth/Qwen3.5-9B-GGUF` metadata into `thirds/Qwen3.5-9B-GGUF/` → downloads only `Qwen3.5-9B-Q4_K_M.gguf` → (`--with-base`) clones `Qwen/Qwen3.5-9B` into `thirds/Qwen3.5-9B/` with all weights. Python code finds those files through [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
+Current flow: [`scripts/setup_env.sh`](scripts/setup_env.sh) → creates `.venv/`, installs the package (editable) → initializes the cheetah submodule in `thirds/cheetah/` if not checked out → clones `unsloth/Qwen3.5-9B-GGUF` metadata into `thirds/Qwen3.5-9B-GGUF/` → downloads only `Qwen3.5-9B-Q4_K_M.gguf` → (`--with-base`) clones `Qwen/Qwen3.5-9B` into `thirds/Qwen3.5-9B/` with all weights. Python code finds those files through [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
 
 Process and trust boundaries: huggingface.co (model download, setup only); github.com (cheetah clone/pull, setup only); the cheetah server (planned KG backend, a separate local process reached over TCP); teacher LLM providers (dataset generation only, Planned); everything else runs locally.
 
@@ -125,13 +125,13 @@ Package metadata (setuptools, `src/` layout, package `ragdoll`), Python requirem
 The only bootstrap entry point. Creates the virtualenv, installs the package, keeps the cheetah clone current, and fetches the reference model(s) into `thirds/`. Network access: PyPI (venv step), github.com (cheetah) and huggingface.co (model steps). It does not configure accelerators, download datasets, build the cheetah server or install its Python client.
 
 - **Key functions and subparts:**
-  - Constants `MODEL_ID`, `GGUF_REPO`, `GGUF_QUANT`, `CHEETAH_DIR` — must match `ragdoll.paths` (tested). `GGUF_FILE` is derived as `<model name>-<quant>.gguf`. `CHEETAH_URL`, `CHEETAH_PIN_FILE` are script-only.
+  - Constants `MODEL_ID`, `GGUF_REPO`, `GGUF_QUANT`, `CHEETAH_DIR` — must match `ragdoll.paths` (tested). `GGUF_FILE` is derived as `<model name>-<quant>.gguf`. The cheetah URL and branch come from [`.gitmodules`](.gitmodules).
   - `find_python` — honours `--python`, else tries `python3.12`, `python3.13`, `python3.14`, `python3.11`, `python3` and takes the first ≥ 3.11 (older 3.12/3.13 first because ML wheels lag new CPython releases).
   - `setup_venv` — creates or reuses `.venv/` (refuses a venv older than 3.11), upgrades pip, installs `-e .[<extras>]`.
   - `hf_clone <repo> <dest> <min_gb> [include]` — clones with `GIT_LFS_SKIP_SMUDGE=1` (metadata only), checks free disk space for new clones, installs LFS hooks locally, verifies the include file exists in the repo, runs `git lfs pull` (restricted by `--include` when given), then counts LFS entries still marked `-` (pointer only) and fails if any requested file is missing. Re-running resumes. `--update` fast-forwards an existing clone first.
   - `fetch_gguf` / `fetch_base` — call `hf_clone` for the quantized repo (one file; needs 12 GiB free because the LFS store and the checkout each hold a copy) and the base repo (all LFS files; 40 GiB), and print the `export` hint when a non-default location or quant is used.
-  - `sync_cheetah` — clones cheetah if missing, otherwise `git pull --ff-only` on the current branch every run (warns, does not fail, on divergence or detached HEAD; never rewrites local commits), then warns if HEAD does not contain the commit in `thirds/cheetah.pin`, or with `--pin-cheetah` writes HEAD into it. Runs before the model steps.
-- **Options:** `--python`, `--venv`, `--extras`, `--skip-venv`, `--quant`, `--gguf-dest`, `--skip-gguf`, `--with-base`, `--base-dest`, `--skip-cheetah`, `--pin-cheetah`, `--skip-model`, `--update`, `-h`. `--skip-model` does not skip cheetah; `--update` only affects model clones (cheetah is always pulled).
+  - `sync_cheetah` — if `thirds/cheetah/.git` is missing: `git submodule update --init thirds/cheetah`, `checkout main`, `pull --ff-only`. If present: nothing, unless `--update`, which fast-forwards the current branch (warns on divergence or detached HEAD; never rewrites local commits). Runs before the model steps.
+- **Options:** `--python`, `--venv`, `--extras`, `--skip-venv`, `--quant`, `--gguf-dest`, `--skip-gguf`, `--with-base`, `--base-dest`, `--skip-cheetah`, `--skip-model`, `--update`, `-h`. `--skip-model` does not skip cheetah; `--update` fast-forwards both model clones and cheetah.
 - **Tests:** [`tests/test_paths.py`](tests/test_paths.py) checks the constants. Script behaviour is verified manually (see *Build, Run, Debug, and Release*); no automated shell test exists.
 - **Common mistakes:** Piping a command into `grep -q` under `set -o pipefail` (see pitfall *`grep -q` in a pipeline under pipefail*). Running plain `git clone` with smudge on — it downloads every quantization (~150 GB in the GGUF repo). Using `git lfs install` without `--local` — it rewrites the user's global git config. Assuming `git lfs ls-files` lists files with spaces correctly in the awk check — current repo filenames have none.
 
@@ -171,15 +171,15 @@ Tests repository-root detection, default model paths, environment overrides, and
 
 ### [`thirds/README.md`](thirds/README.md)
 
-Explains what `thirds/` holds and how to populate it. Untracked runtime contents: `thirds/cheetah/` (git clone, always pulled), `thirds/Qwen3.5-9B-GGUF/` (git clone, one GGUF downloaded) and, optionally, `thirds/Qwen3.5-9B/` (git clone, full weights).
+Explains what `thirds/` holds and how to populate it. Untracked runtime contents: `thirds/cheetah/` (submodule checkout), `thirds/Qwen3.5-9B-GGUF/` (git clone, one GGUF downloaded) and, optionally, `thirds/Qwen3.5-9B/` (git clone, full weights).
 
-### [`thirds/cheetah.pin`](thirds/cheetah.pin)
+### [`.gitmodules`](.gitmodules)
 
-One line: the full cheetah commit id ragdoll was last verified against. Written only by `scripts/setup_env.sh --pin-cheetah`; read by `sync_cheetah`, which warns when the checkout does not contain it. Update it in the ragdoll commit that depends on a new cheetah commit, never by hand-editing to silence the warning.
+Declares the `thirds/cheetah` submodule (URL `https://github.com/Geckos-Ink/cheetah.git`, `branch = main`). Add future git dependencies here as submodules under `thirds/`, with a matching `!thirds/<name>` line in [`.gitignore`](.gitignore).
 
 ### [`.gitignore`](.gitignore)
 
-Standard GitHub Python template plus the `thirds/*`, `!thirds/README.md`, `!thirds/*.pin` rules at the end. The template already ignores `.venv/`, `.env`, `build/`, `dist/` and `lib/` (so never name a source directory `lib/`). No dataset, checkpoint or graph-database directory is ignored yet: add each explicitly when introduced.
+Standard GitHub Python template plus the `thirds/*`, `!thirds/README.md`, `!thirds/cheetah` rules at the end (the negation lets git track the submodule gitlink). The template already ignores `.venv/`, `.env`, `build/`, `dist/` and `lib/` (so never name a source directory `lib/`). No dataset, checkpoint or graph-database directory is ignored yet: add each explicitly when introduced.
 
 ### [`README.md`](README.md), [`ROADMAP.md`](ROADMAP.md), [`CLAUDE.md`](CLAUDE.md), [`LICENSE`](LICENSE)
 
@@ -192,7 +192,7 @@ Human overview and quick start; planned work and open decisions; Claude Code imp
 - **Behavior:** one command prepares `.venv/`, clones or pulls cheetah, and downloads the Q4_K_M GGUF; `--with-base` adds the BF16 checkpoint. Idempotent and resumable.
 - **Flow and owners:** [`scripts/setup_env.sh`](scripts/setup_env.sh) (`setup_venv`, `sync_cheetah`, `hf_clone`, `fetch_gguf`, `fetch_base`) → `thirds/` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
 - **Constraints:** needs git, git-lfs, Python ≥ 3.11, network; ≥ 12 GiB free for the GGUF, ≥ 40 GiB for the base.
-- **Tests and gaps:** constants covered by [`tests/test_paths.py`](tests/test_paths.py). Verified manually: the default GGUF download (file SHA-256 equals its LFS oid), cheetah clone, pull on re-run, pin mismatch warning, `--pin-cheetah`/`--skip-cheetah` guard, bad-`--quant` rejection. `--with-base` has not been run yet.
+- **Tests and gaps:** constants covered by [`tests/test_paths.py`](tests/test_paths.py). Verified manually: the default GGUF download (file SHA-256 equals its LFS oid), cheetah submodule init from a deinitialized state (ends on `main`), no-op on an existing checkout, `--update` fast-forward, bad-`--quant` rejection. `--with-base` has not been run yet.
 
 ### Dataset generation and validation — Planned
 
@@ -227,12 +227,12 @@ See [`ROADMAP.md`](ROADMAP.md) phases 3–4. Owner: `ragdoll.engine`. cheetah (`
 - **Safe pattern / regression check:** capture first, then test: `out="$(cmd)"; grep -qxF -- "$x" <<<"$out"` (as in `hf_clone`). Check both a valid and an invalid `--quant`; a check that rejects a bogus value proves nothing on its own.
 - **Status:** fixed regression risk.
 
-### SHA-256 ragdoll repository vs SHA-1 dependencies
+### Git object format must stay SHA-1
 
 - **Symptom:** `git submodule add` fails with "cannot add a submodule of a different hash algorithm" / "unable to index file".
-- **Cause and invariant:** ragdoll was initialized with SHA-256 object ids; most third-party repos (cheetah, Hugging Face model repos) are SHA-1. Git cannot reference a commit of another hash algorithm. Third-party repos are therefore plain clones under ignored `thirds/`, synced by [`scripts/setup_env.sh`](scripts/setup_env.sh), with versions recorded in tracked `thirds/*.pin` files or printed commit ids.
-- **Safe pattern:** add new external repos the same way as `sync_cheetah` (clone/pull + pin), never as submodules or subtrees.
-- **Status:** deliberate limitation.
+- **Cause and invariant:** git cannot reference a commit of another hash algorithm. ragdoll was briefly SHA-256 and was converted to SHA-1 so cheetah could be a submodule; cheetah and Hugging Face repos are SHA-1. Never re-initialize or convert ragdoll to SHA-256.
+- **Safe pattern / regression check:** `git rev-parse --show-object-format` prints `sha1`.
+- **Status:** deliberate constraint.
 
 ### Python version selection
 
@@ -244,7 +244,7 @@ See [`ROADMAP.md`](ROADMAP.md) phases 3–4. Owner: `ragdoll.engine`. cheetah (`
 - Shell: `scripts/setup_env.sh [options]` → [`scripts/setup_env.sh`](scripts/setup_env.sh).
 - Library: `ragdoll.paths.reference_gguf_path`, `ragdoll.paths.reference_model_dir` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
 - Environment variables: `RAGDOLL_REFERENCE_GGUF`, `RAGDOLL_REFERENCE_MODEL_DIR` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
-- Pinned dependency versions: [`thirds/cheetah.pin`](thirds/cheetah.pin) → `sync_cheetah` in [`scripts/setup_env.sh`](scripts/setup_env.sh).
+- Submodules: [`.gitmodules`](.gitmodules) (`thirds/cheetah`, branch `main`) → `sync_cheetah` in [`scripts/setup_env.sh`](scripts/setup_env.sh).
 - Dataset CLIs, training CLIs, engine CLI/HTTP API: none yet (Planned).
 
 ## Build, Run, Debug, and Release
@@ -258,7 +258,7 @@ scripts/setup_env.sh --skip-venv             # model only
 scripts/setup_env.sh --skip-venv --with-base # also BF16 base for fine-tuning (~19.3 GB)
 scripts/setup_env.sh --extras dev,gguf       # add llama-cpp-python (compiles llama.cpp)
 scripts/setup_env.sh --skip-venv --update    # also fast-forward model clones, fetch missing files
-scripts/setup_env.sh --skip-venv --skip-model --pin-cheetah  # record current cheetah HEAD in thirds/cheetah.pin
+git clone --recurse-submodules <ragdoll url>  # alternative: fetch cheetah together with ragdoll
 source .venv/bin/activate
 ```
 
@@ -276,7 +276,7 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 ## Test Ownership Map
 
 - Path constants, defaults, overrides, script/Python consistency → [`tests/test_paths.py`](tests/test_paths.py).
-- Setup script runtime behaviour (downloads, cheetah sync, pin) → no automated test (manual verification only).
+- Setup script runtime behaviour (downloads, cheetah submodule init/update) → no automated test (manual verification only).
 - cheetah itself → its own tests in `thirds/cheetah/` (see its `AGENTS.md`).
 - Dataset, fine-tuning, engine → no code, no tests yet.
 
@@ -293,7 +293,7 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 ### Shipped
 
 - Package layout under `src/ragdoll/` with three subpackages and `ragdoll.paths`.
-- `scripts/setup_env.sh`: virtualenv setup, cheetah clone/pull with pin check, and Q4_K_M GGUF / optional BF16 base download into `thirds/`. Verified download: `Qwen3.5-9B-Q4_K_M.gguf` (5,680,522,464 bytes, SHA-256 `03b74727…b7e8`) from `unsloth/Qwen3.5-9B-GGUF` commit `3885219b6810b007914f3a7950a8d1b469d598a5`.
+- `scripts/setup_env.sh`: virtualenv setup, cheetah submodule init (and `--update` fast-forward), and Q4_K_M GGUF / optional BF16 base download into `thirds/`. Verified download: `Qwen3.5-9B-Q4_K_M.gguf` (5,680,522,464 bytes, SHA-256 `03b74727…b7e8`) from `unsloth/Qwen3.5-9B-GGUF` commit `3885219b6810b007914f3a7950a8d1b469d598a5`.
 - Offline tests for path and setup-script consistency.
 
 ### Experimental / Scaffold

@@ -14,7 +14,7 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 - [x] `scripts/setup_env.sh`: virtualenv + Q4_K_M GGUF into `thirds/`, optional BF16 base (`--with-base`).
 - [x] `AGENTS.md`, `ROADMAP.md`, offline tests for path consistency.
 - [x] Run the full GGUF download end to end and record the repo commit used (`unsloth/Qwen3.5-9B-GGUF` @ `3885219b`).
-- [x] cheetah cloned into `thirds/cheetah/`, pulled on every setup run, verified commit pinned in `thirds/cheetah.pin`.
+- [x] cheetah added as a git submodule at `thirds/cheetah/` (branch `main`); the setup script initializes it when missing.
 - [ ] Local GGUF inference smoke test (llama-cpp-python or llama.cpp server); pin the working `gguf` extra and confirm `qwen3_5` support, thinking-mode handling and chat template.
 - [ ] Confirm the Python version that works for both `gguf` and `ml` extras (3.14 vs 3.12).
 - [ ] Shared configuration format for runs (e.g. YAML/TOML + typed loader) and a run-output directory convention (added to `.gitignore`).
@@ -90,5 +90,5 @@ Exit criteria: a user can ask a question through the interface and receive an an
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
 - 2026-12-09 — Reference model `Qwen/Qwen3.5-9B`; local inference uses the `Q4_K_M` GGUF from `unsloth/Qwen3.5-9B-GGUF` (no official Qwen GGUF exists). BF16 base is fetched only for fine-tuning. Reason: fits the 16 GB development machine.
-- 2026-12-09 — cheetah is a plain clone under `thirds/` (always pulled, pinned in `thirds/cheetah.pin`), not a submodule: ragdoll's repo is SHA-256 and cheetah's SHA-1, which git cannot mix. General cheetah fixes and features may be committed directly on cheetah `main`.
+- 2026-12-09 — ragdoll repository converted from SHA-256 to SHA-1 objects so cheetah can be a git submodule (`thirds/cheetah`, branch `main`). General cheetah fixes and features may be committed directly on cheetah `main`.
 - 2026-12-09 — Three subpackages with one-way dependencies (dataset → files → finetune → model artifacts → engine); facts live in the graph, skills are trained into the weights. Reason: keeps knowledge updatable without retraining and keeps each part testable on its own.

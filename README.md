@@ -21,7 +21,7 @@ Status: scaffold. See [ROADMAP.md](ROADMAP.md) for the plan and
 Requires git, git-lfs and Python >= 3.11.
 
 ```bash
-scripts/setup_env.sh              # .venv + cheetah (pulled every run) + Q4_K_M GGUF (~5.7 GB)
+scripts/setup_env.sh              # .venv + cheetah submodule + Q4_K_M GGUF (~5.7 GB)
 scripts/setup_env.sh --with-base  # also the BF16 base for fine-tuning (~19.3 GB)
 scripts/setup_env.sh --help
 ```
