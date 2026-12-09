@@ -38,6 +38,13 @@ THIRDS_DIR = REPO_ROOT / "thirds"
 #: sync by scripts/setup_env.sh. Its Python client is in binders/python.
 CHEETAH_DIR = THIRDS_DIR / "cheetah"
 
+#: Environment variable overriding the root of run outputs.
+RUNS_DIR_ENV = "RAGDOLL_RUNS_DIR"
+
+#: Default root of run outputs (one subdirectory per run, see ragdoll.runs).
+#: Ignored by git: runs hold generated data, checkpoints and reports.
+RUNS_DIR = REPO_ROOT / "runs"
+
 
 def _repo_name(repo_id: str) -> str:
     return repo_id.split("/", 1)[1]
@@ -67,3 +74,14 @@ def reference_model_dir() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     return THIRDS_DIR / _repo_name(REFERENCE_MODEL_ID)
+
+
+def runs_dir() -> Path:
+    """Return the root directory for run outputs.
+
+    Uses ``$RAGDOLL_RUNS_DIR`` when set, otherwise ``runs/`` in the repository.
+    """
+    override = os.environ.get(RUNS_DIR_ENV)
+    if override:
+        return Path(override).expanduser().resolve()
+    return RUNS_DIR

@@ -15,11 +15,13 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 - [x] `AGENTS.md`, `ROADMAP.md`, offline tests for path consistency.
 - [x] Run the full GGUF download end to end and record the repo commit used (`unsloth/Qwen3.5-9B-GGUF` @ `3885219b`).
 - [x] cheetah added as a git submodule at `thirds/cheetah/` (branch `main`); the setup script initializes it when missing.
-- [ ] Local GGUF inference smoke test (llama-cpp-python or llama.cpp server); pin the working `gguf` extra and confirm `qwen3_5` support, thinking-mode handling and chat template.
-- [ ] Confirm the Python version that works for both `gguf` and `ml` extras (3.14 vs 3.12).
-- [ ] Shared configuration format for runs (e.g. YAML/TOML + typed loader) and a run-output directory convention (added to `.gitignore`).
-- [ ] CI: ruff + pytest on push.
+- [x] Local GGUF inference smoke test: `ragdoll.backends.gguf.GGUFModel` + `python -m ragdoll.smoke`; `gguf` extra pinned to `llama-cpp-python>=0.3.38,<0.4`; `qwen35` loads on Metal, chat template and thinking switch verified (model tests behind `pytest --run-model`).
+- [ ] Confirm the Python version that works for both `gguf` and `ml` extras. 3.14: `gguf` verified; `ml` resolves to cp314 wheels (torch 2.15.0, transformers 5.27.0) but is not installed or exercised — finish when the training approach is chosen.
+- [x] Shared configuration format for runs: strict TOML → typed dataclasses (`ragdoll.config`), run directories `runs/<kind>/<UTC>-<name>/` with `run.json` provenance (`ragdoll.runs`), `/runs/` git-ignored.
+- [ ] CI: ruff + pytest on push — workflow added (`.github/workflows/ci.yml`, Python 3.11 and 3.14); tick after its first green run on GitHub.
 - [?] Commit/branch conventions.
+- [?] Thinking-mode policy: the reference model's reasoning block is off unless `enable_thinking`; under greedy decoding it runs past 1,000 tokens. Decide per task type whether training data and the engine use it, and which sampling settings apply.
+- [ ] Optional: CLI overrides for run-config values (e.g. `--set inference.n_ctx=2048`) once a second command needs them.
 
 ## Phase 1 — Data model and dataset pipeline (`ragdoll.dataset`)
 
@@ -34,6 +36,7 @@ Exit criteria: a versioned dataset with train/validation/test splits, a validati
   - unanswerable/insufficient-context cases (the model must say so);
   - conflicting or stale context cases.
 - [ ] **Graph-context serializer** shared by dataset generation and the engine, so training and inference prompts are identical.
+- [ ] **Chat-template parity check:** render a fixed set of conversations with the GGUF's embedded template (`GGUFModel.render_prompt`, a third-party repack) and with the base model's `transformers` template; diff them and pick one source of truth before training.
 - [ ] **Builders from existing datasets** (QA, multi-hop, procedural/how-to, tool-use corpora): import adapters with licence checks.
 - [ ] **Builders with teacher LLMs:** question/answer synthesis from KG subgraphs, paraphrasing, hard negatives, distractor context; prompts versioned in the repo; generation parameters recorded per record.
 - [ ] **Validation:** schema checks, exact and near-duplicate detection, cross-split leakage checks, answer-grounding checks (answer supported by provided context), teacher/LLM-as-judge grading with sampled human review, licence/terms filter.
@@ -49,7 +52,7 @@ Exit criteria: a fine-tuned model that beats the recorded baselines on the held-
 - [ ] **Evaluation harness first:** metrics for answer correctness, grounding/faithfulness, citation accuracy, procedure step accuracy/order, correct refusal on insufficient context, query-generation validity; run against the GGUF and HF backends.
 - [ ] **Baselines:** unmodified reference model without retrieval, and with naive retrieval, recorded per dataset version.
 - [ ] **Supervised fine-tuning** with parameter-efficient adapters (LoRA/QLoRA) on the BF16 base (`--with-base`).
-- [ ] **Run records:** base model commit, dataset version, config, seed, library versions, metrics.
+- [ ] **Run records:** base model commit, dataset version, config, seed, library versions, metrics. `run.json` (`ragdoll.runs`) already covers config, seed, ragdoll/submodule commits, GGUF clone commit and library versions; add the base model commit, dataset version and metrics.
 - [ ] **Export:** merge adapter → convert to GGUF → quantize (Q4_K_M default) → re-run evaluation on the quantized model (quantization can erase small gains).
 - [ ] Optional later: preference tuning (e.g. DPO) on grounding and refusal behaviour.
 - [?] Training hardware/approach: local 4-bit on Apple Silicon (16 GB, e.g. MLX or QLoRA) vs rented GPU. BF16 base (~19.3 GB) does not fit locally.
@@ -91,4 +94,7 @@ Record decisions here as they are made (date, decision, reason), and reflect the
 
 - 2026-12-09 — Reference model `Qwen/Qwen3.5-9B`; local inference uses the `Q4_K_M` GGUF from `unsloth/Qwen3.5-9B-GGUF` (no official Qwen GGUF exists). BF16 base is fetched only for fine-tuning. Reason: fits the 16 GB development machine.
 - 2026-12-09 — ragdoll repository converted from SHA-256 to SHA-1 objects so cheetah can be a git submodule (`thirds/cheetah`, branch `main`). General cheetah fixes and features may be committed directly on cheetah `main`.
+- 2026-12-09 — Run configs are TOML read with stdlib `tomllib` into frozen dataclasses with strict validation; every run writes to its own never-reused `runs/<kind>/<UTC>-<name>/` directory with a `run.json` provenance record. Reason: no extra dependency, typos fail loudly, provenance comes for free.
+- 2026-12-09 — GGUF inference goes through `ragdoll.backends.gguf.GGUFModel`, which renders prompts itself from the GGUF's chat template instead of using llama-cpp-python's chat-completion API. Reason: the exact prompt string must be inspectable (training/inference parity) and `enable_thinking` must be controllable per request.
+- 2026-12-09 — Keep Python 3.14 for the development venv: the `gguf` extra works on it and the `ml` extra resolves to binary wheels. Revisit if `ml` fails to install or load.
 - 2026-12-09 — Three subpackages with one-way dependencies (dataset → files → finetune → model artifacts → engine); facts live in the graph, skills are trained into the weights. Reason: keeps knowledge updatable without retraining and keeps each part testable on its own.

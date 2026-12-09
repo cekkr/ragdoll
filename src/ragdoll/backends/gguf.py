@@ -1,0 +1,209 @@
+"""Local inference on a GGUF model through llama-cpp-python.
+
+:class:`GGUFModel` is the single loading helper for GGUF files. It renders
+prompts itself with the chat template embedded in the GGUF (instead of calling
+``create_chat_completion``) so callers can inspect the exact prompt string and
+switch the model's reasoning ("thinking") block on or off per request.
+
+Requires the ``gguf`` extra (``scripts/setup_env.sh --extras dev,gguf``).
+Verified with llama-cpp-python 0.3.38 on the reference model; see AGENTS.md.
+"""
+
+from __future__ import annotations
+
+import importlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Self
+
+from ragdoll.config import InferenceConfig
+
+#: GGUF ``general.architecture`` values this module has been verified with.
+#: Loading another architecture works but logs no guarantee; extend after testing.
+VERIFIED_ARCHITECTURES = frozenset({"qwen35"})
+
+#: Markers delimiting the reasoning block in Qwen-style chat templates.
+THINK_OPEN = "<think>"
+THINK_CLOSE = "</think>"
+
+Message = Mapping[str, Any]
+
+
+class BackendUnavailableError(RuntimeError):
+    """The backend library (llama-cpp-python) is not installed."""
+
+
+class ModelLoadError(RuntimeError):
+    """The model file is missing or unusable."""
+
+
+@dataclass(frozen=True)
+class Completion:
+    """Result of one chat request."""
+
+    #: Final answer, without the reasoning block, stripped of surrounding whitespace.
+    text: str
+    #: Content of the reasoning block, or ``None`` when the model emitted none.
+    reasoning: str | None
+    #: Generated text exactly as decoded.
+    raw_text: str
+    #: Prompt string sent to the model (rendered chat template).
+    prompt: str
+    prompt_tokens: int
+    completion_tokens: int
+    #: ``"stop"`` (end of turn or stop string) or ``"length"`` (hit max_tokens).
+    finish_reason: str
+
+
+def split_reasoning(raw: str, *, thinking: bool) -> tuple[str | None, str]:
+    """Split generated text into ``(reasoning, answer)``.
+
+    With thinking enabled the prompt already ends with the opening ``<think>``
+    tag, so the generation is ``reasoning </think> answer``. If the closing tag
+    never appears while thinking, generation stopped inside the reasoning block:
+    everything is reasoning and the answer is empty.
+    """
+    if THINK_CLOSE in raw:
+        reasoning, _, answer = raw.partition(THINK_CLOSE)
+        return reasoning.replace(THINK_OPEN, "", 1).strip(), answer.strip()
+    if thinking:
+        return raw.replace(THINK_OPEN, "", 1).strip(), ""
+    return None, raw.strip()
+
+
+def import_llama_cpp() -> ModuleType:
+    """Import llama_cpp or raise :class:`BackendUnavailableError` with the fix."""
+    try:
+        return importlib.import_module("llama_cpp")
+    except ImportError as exc:
+        raise BackendUnavailableError(
+            "llama-cpp-python is not installed; run "
+            "`scripts/setup_env.sh --skip-model --extras dev,gguf`"
+        ) from exc
+
+
+class GGUFModel:
+    """A GGUF model loaded with llama.cpp, used through its own chat template."""
+
+    def __init__(self, config: InferenceConfig, *, seed: int = 0, verbose: bool = False):
+        path = config.resolved_gguf_path()
+        if not path.is_file():
+            raise ModelLoadError(
+                f"GGUF file not found: {path}. Run scripts/setup_env.sh to download the "
+                "reference model, or set gguf_path / $RAGDOLL_REFERENCE_GGUF."
+            )
+        llama_cpp = import_llama_cpp()
+        from llama_cpp.llama_chat_format import Jinja2ChatFormatter
+
+        self.config = config
+        self.path: Path = path
+        self.seed = seed
+        self._llm = llama_cpp.Llama(
+            model_path=str(path),
+            n_ctx=config.n_ctx,
+            n_gpu_layers=config.n_gpu_layers,
+            n_threads=config.n_threads,
+            seed=seed,
+            verbose=verbose,
+        )
+        template = self.metadata.get("tokenizer.chat_template")
+        if not template:
+            self.close()
+            raise ModelLoadError(f"{path} has no embedded chat template")
+        eos_id = self._llm.token_eos()
+        self.eos_token = self._llm._model.token_get_text(eos_id) if eos_id != -1 else ""
+        bos_id = self._llm.token_bos()
+        bos_token = self._llm._model.token_get_text(bos_id) if bos_id != -1 else ""
+        self._formatter = Jinja2ChatFormatter(
+            template=template, eos_token=self.eos_token, bos_token=bos_token
+        )
+
+    @property
+    def metadata(self) -> dict[str, str]:
+        """GGUF key/value metadata (scalars only; llama.cpp drops arrays)."""
+        return dict(self._llm.metadata)
+
+    @property
+    def architecture(self) -> str:
+        return self.metadata.get("general.architecture", "")
+
+    @property
+    def context_length(self) -> int:
+        """Context window the model was loaded with (``InferenceConfig.n_ctx``)."""
+        return self._llm.n_ctx()
+
+    def count_tokens(self, text: str) -> int:
+        """Number of tokens in ``text``, special tokens parsed as in prompts."""
+        return len(self._tokenize(text))
+
+    def render_prompt(
+        self, messages: Sequence[Message], *, enable_thinking: bool | None = None
+    ) -> str:
+        """Render ``messages`` with the GGUF chat template, ending with the assistant turn.
+
+        ``enable_thinking`` defaults to ``InferenceConfig.enable_thinking``.
+        """
+        if enable_thinking is None:
+            enable_thinking = self.config.enable_thinking
+        response = self._formatter(messages=list(messages), enable_thinking=enable_thinking)
+        return response.prompt
+
+    def chat(
+        self,
+        messages: Sequence[Message],
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        enable_thinking: bool | None = None,
+    ) -> Completion:
+        """Generate one assistant turn for ``messages``.
+
+        Unset arguments fall back to the :class:`InferenceConfig` values. With
+        temperature 0 decoding is greedy, hence deterministic for a given model
+        file, prompt and llama.cpp build.
+        """
+        if enable_thinking is None:
+            enable_thinking = self.config.enable_thinking
+        prompt = self.render_prompt(messages, enable_thinking=enable_thinking)
+        tokens = self._tokenize(prompt)
+        if len(tokens) >= self.context_length:
+            raise ValueError(
+                f"prompt has {len(tokens)} tokens, context window is {self.context_length}"
+            )
+        result = self._llm.create_completion(
+            prompt=tokens,
+            max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
+            temperature=temperature if temperature is not None else self.config.temperature,
+            repeat_penalty=1.0,
+            stop=[self.eos_token] if self.eos_token else [],
+            seed=self.seed,
+        )
+        choice = result["choices"][0]
+        raw = choice["text"]
+        reasoning, answer = split_reasoning(raw, thinking=enable_thinking)
+        return Completion(
+            text=answer,
+            reasoning=reasoning,
+            raw_text=raw,
+            prompt=prompt,
+            prompt_tokens=result["usage"]["prompt_tokens"],
+            completion_tokens=result["usage"]["completion_tokens"],
+            finish_reason=choice["finish_reason"] or "stop",
+        )
+
+    def close(self) -> None:
+        """Free the model and its context (also done on garbage collection)."""
+        llm, self._llm = getattr(self, "_llm", None), None
+        if llm is not None:
+            llm.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _tokenize(self, text: str) -> list[int]:
+        return self._llm.tokenize(text.encode("utf-8"), add_bos=False, special=True)

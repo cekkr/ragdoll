@@ -40,9 +40,20 @@ def test_default_base_model_dir(monkeypatch):
     assert paths.reference_model_dir() == paths.THIRDS_DIR / "Qwen3.5-9B"
 
 
+def test_default_runs_dir(monkeypatch):
+    monkeypatch.delenv(paths.RUNS_DIR_ENV, raising=False)
+    assert paths.runs_dir() == paths.REPO_ROOT / "runs"
+
+
+def test_runs_dir_is_ignored_by_git():
+    assert "/runs/" in (paths.REPO_ROOT / ".gitignore").read_text().splitlines()
+
+
 def test_env_overrides(monkeypatch, tmp_path: Path):
     gguf = tmp_path / "model.gguf"
     monkeypatch.setenv(paths.REFERENCE_GGUF_ENV, str(gguf))
     monkeypatch.setenv(paths.REFERENCE_MODEL_DIR_ENV, str(tmp_path))
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
     assert paths.reference_gguf_path() == gguf.resolve()
     assert paths.reference_model_dir() == tmp_path.resolve()
+    assert paths.runs_dir() == (tmp_path / "runs").resolve()

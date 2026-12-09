@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ragdoll import paths
+from ragdoll.config import (
+    CONFIG_SCHEMA_VERSION,
+    ConfigError,
+    InferenceConfig,
+    RunConfig,
+    config_to_dict,
+    load_run_config,
+    run_config_from_dict,
+)
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "run.toml"
+    path.write_text(text)
+    return path
+
+
+def test_minimal_config_uses_defaults(tmp_path):
+    config = load_run_config(write(tmp_path, 'name = "a"\nkind = "smoke"\n'))
+    assert config == RunConfig(name="a", kind="smoke")
+    assert config.seed == 0
+    assert config.schema_version == CONFIG_SCHEMA_VERSION
+    assert config.inference == InferenceConfig()
+
+
+def test_full_config(tmp_path):
+    config = load_run_config(
+        write(
+            tmp_path,
+            """
+name = "gguf-smoke_1.0"
+kind = "eval"
+seed = 7
+schema_version = 1
+
+[inference]
+gguf_path = "models/x.gguf"
+n_ctx = 2048
+n_gpu_layers = 0
+n_threads = 4
+max_tokens = 32
+temperature = 1
+enable_thinking = true
+""",
+        )
+    )
+    inf = config.inference
+    assert (config.name, config.kind, config.seed) == ("gguf-smoke_1.0", "eval", 7)
+    assert inf.gguf_path == tmp_path.resolve() / "models" / "x.gguf"
+    assert (inf.n_ctx, inf.n_gpu_layers, inf.n_threads, inf.max_tokens) == (2048, 0, 4, 32)
+    assert inf.temperature == 1.0 and isinstance(inf.temperature, float)
+    assert inf.enable_thinking is True
+
+
+def test_absolute_gguf_path_is_kept(tmp_path):
+    target = tmp_path / "abs.gguf"
+    config = run_config_from_dict(
+        {"name": "a", "kind": "smoke", "inference": {"gguf_path": str(target)}},
+        base_dir=Path("/nonexistent"),
+    )
+    assert config.inference.gguf_path == target.resolve()
+
+
+def test_default_gguf_path_is_reference_model(monkeypatch):
+    monkeypatch.delenv(paths.REFERENCE_GGUF_ENV, raising=False)
+    assert InferenceConfig().resolved_gguf_path() == paths.reference_gguf_path()
+    assert InferenceConfig(gguf_path=Path("/x.gguf")).resolved_gguf_path() == Path("/x.gguf")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"kind": "smoke"}, "name: required key is missing"),
+        ({"name": "a", "kind": "smoke", "sed": 1}, "unknown key(s): sed"),
+        ({"name": "a", "kind": "smoke", "inference": {"ctx": 1}}, "inference: unknown key"),
+        ({"name": "a", "kind": "smoke", "inference": 3}, "inference: expected a table"),
+        ({"name": "a", "kind": "smoke", "seed": "1"}, "seed: expected int"),
+        ({"name": "a", "kind": "smoke", "seed": True}, "seed: expected int"),
+        ({"name": "a", "kind": "smoke", "seed": -1}, "seed must be >= 0"),
+        ({"name": "a", "kind": "nope"}, "kind 'nope' must be one of"),
+        ({"name": "a b", "kind": "smoke"}, "name 'a b' must be"),
+        ({"name": "-a", "kind": "smoke"}, "name '-a' must be"),
+        ({"name": "a", "kind": "smoke", "schema_version": 2}, "schema_version 2"),
+        (
+            {"name": "a", "kind": "smoke", "inference": {"enable_thinking": 1}},
+            "inference.enable_thinking: expected bool",
+        ),
+        (
+            {"name": "a", "kind": "smoke", "inference": {"temperature": "hot"}},
+            "inference.temperature: expected float",
+        ),
+        (
+            {"name": "a", "kind": "smoke", "inference": {"gguf_path": ""}},
+            "inference.gguf_path: expected path string",
+        ),
+        ({"name": "a", "kind": "smoke", "inference": {"n_ctx": 0}}, "n_ctx must be > 0"),
+        (
+            {"name": "a", "kind": "smoke", "inference": {"n_gpu_layers": -2}},
+            "n_gpu_layers must be >= -1",
+        ),
+        ({"name": "a", "kind": "smoke", "inference": {"n_threads": 0}}, "n_threads must be"),
+        ({"name": "a", "kind": "smoke", "inference": {"max_tokens": 0}}, "max_tokens must be"),
+        (
+            {"name": "a", "kind": "smoke", "inference": {"temperature": -0.1}},
+            "temperature must be >= 0",
+        ),
+    ],
+)
+def test_invalid_configs(data, message):
+    with pytest.raises(ConfigError) as info:
+        run_config_from_dict(data)
+    assert message in str(info.value)
+
+
+def test_load_errors_name_the_file(tmp_path):
+    bad = write(tmp_path, "name = \n")
+    with pytest.raises(ConfigError, match="invalid TOML") as info:
+        load_run_config(bad)
+    assert str(bad.resolve()) in str(info.value)
+
+    with pytest.raises(ConfigError, match="cannot read"):
+        load_run_config(tmp_path / "missing.toml")
+
+    invalid = write(tmp_path, 'name = "a"\nkind = "x"\n')
+    with pytest.raises(ConfigError) as info:
+        load_run_config(invalid)
+    assert str(info.value).startswith(f"{invalid.resolve()}: kind 'x'")
+
+
+def test_config_to_dict_is_json_and_round_trips(tmp_path):
+    config = run_config_from_dict(
+        {"name": "a", "kind": "smoke", "inference": {"gguf_path": "m.gguf"}}, base_dir=tmp_path
+    )
+    data = json.loads(json.dumps(config_to_dict(config)))
+    assert data["inference"]["gguf_path"] == str(tmp_path.resolve() / "m.gguf")
+    assert data["inference"]["n_threads"] is None
+    data["inference"] = {k: v for k, v in data["inference"].items() if v is not None}
+    assert run_config_from_dict(data) == config
+
+
+def test_configs_dir_examples_load():
+    for path in sorted((paths.REPO_ROOT / "configs").glob("*.toml")):
+        load_run_config(path)

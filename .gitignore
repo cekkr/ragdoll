@@ -227,3 +227,6 @@ thirds/*
 !thirds/README.md
 # Git submodules (see .gitmodules)
 !thirds/cheetah
+
+# ragdoll: run outputs (see src/ragdoll/runs.py)
+/runs/

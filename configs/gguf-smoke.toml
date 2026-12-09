@@ -1,0 +1,12 @@
+# Smoke test of local inference on the quantized reference model.
+# Run: .venv/bin/python -m ragdoll.smoke configs/gguf-smoke.toml
+name = "gguf-smoke"
+kind = "smoke"
+seed = 0
+
+[inference]
+# gguf_path is omitted: ragdoll.paths.reference_gguf_path() is used.
+n_ctx = 4096
+max_tokens = 128
+temperature = 0.0
+enable_thinking = false

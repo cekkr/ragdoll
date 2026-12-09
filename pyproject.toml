@@ -15,9 +15,9 @@ dependencies = []
 # Developer tooling: tests and lint.
 dev = ["pytest", "ruff"]
 # Inference on the quantized GGUF reference model (builds llama.cpp from source).
-# Unpinned until the first engine code lands; the bundled llama.cpp MUST
-# support the qwen3_5 architecture.
-gguf = ["llama-cpp-python"]
+# 0.3.38 is the oldest version verified with the qwen35 architecture (see AGENTS.md);
+# greedy outputs can change between llama.cpp builds, so run records note the version.
+gguf = ["llama-cpp-python>=0.3.38,<0.4"]
 # Fine-tuning on the BF16 base model. Unpinned until the first training script
 # lands; the installed transformers MUST support model_type "qwen3_5".
 ml = ["torch", "transformers", "accelerate", "safetensors"]
@@ -27,6 +27,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = ["--strict-markers"]
+markers = [
+    "model: loads local model files (GB-sized, slow); skipped unless pytest runs with --run-model",
+]
 
 [tool.ruff]
 line-length = 100
