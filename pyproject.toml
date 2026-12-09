@@ -30,6 +30,7 @@ testpaths = ["tests"]
 addopts = ["--strict-markers"]
 markers = [
     "model: loads local model files (GB-sized, slow); skipped unless pytest runs with --run-model",
+    "cheetah: starts a local cheetah-server; skipped unless pytest runs with --run-cheetah",
 ]
 
 [tool.ruff]

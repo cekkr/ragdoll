@@ -1,0 +1,29 @@
+# Retrieval quality on the latest toy-dataset test split, no model
+# (python -m ragdoll.engine.retrieval_eval). Add "retrieved" to the [eval]
+# modes and run python -m ragdoll.finetune.evaluate on this file to evaluate
+# the model on retrieved context instead.
+schema_version = 1
+name = "toy-retrieval"
+kind = "eval"
+seed = 0
+
+[inference]
+n_ctx = 4096
+max_tokens = 384
+temperature = 0.0
+enable_thinking = false
+
+[eval]
+dataset_run = "toy-dataset"
+split = "test"
+modes = ["retrieved"]
+
+[engine]
+kg_path = "../examples/toy-kg.json"
+documents = ["../examples/toy-docs"]
+document_licence = "Apache-2.0"
+store = "memory"
+
+[retrieval]
+top_k = 8
+token_budget = 1024

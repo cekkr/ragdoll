@@ -1,0 +1,129 @@
+"""cheetah backend against the memory backend (``--run-cheetah``).
+
+Offline tests cover what needs no server; the ``cheetah``-marked ones share one
+private server (``cheetah_server`` fixture), each test in its own database.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from ragdoll import paths
+from ragdoll.config import EngineConfig, RetrievalConfig
+from ragdoll.engine import cheetah
+from ragdoll.engine.retrieval import Retriever
+from ragdoll.engine.session import open_store
+from ragdoll.engine.store import MemoryGraphStore
+from ragdoll.knowledge import load_kg
+
+TOY_KG = paths.REPO_ROOT / "examples" / "toy-kg.json"
+
+
+def test_lexical_score_weights_rare_terms():
+    matches = {"rare": 1, "common": 10}
+    rare = {"sources": [{"seed": "rare", "activation": 0.25, "hops": 0}]}
+    common = {
+        "sources": [
+            {"seed": "common", "activation": 0.25, "hops": 0},
+            {"seed": "rare", "activation": 0.5, "hops": 1},  # reached by a hop: ignored
+        ]
+    }
+    assert cheetah._lexical_score(rare, matches, 40) > cheetah._lexical_score(common, matches, 40)
+    assert cheetah._lexical_score({"sources": []}, matches, 40) == 0.0
+
+
+def test_missing_binary(tmp_path, monkeypatch):
+    pytest.importorskip("cheetah_db")
+    monkeypatch.setenv(paths.CHEETAH_SERVER_ENV, str(tmp_path / "nope"))
+    with pytest.raises(cheetah.CheetahUnavailableError, match="setup_env.sh"):
+        cheetah.LocalCheetahServer()
+
+
+@pytest.fixture
+def stores(cheetah_server, request):
+    kg = load_kg(TOY_KG)
+    database = "t-" + request.node.name.replace("_", "-")[:40]
+    with cheetah.CheetahGraphStore(cheetah_server.host, cheetah_server.port, database) as ch:
+        ch.load(kg)
+        yield kg, MemoryGraphStore(kg), ch
+
+
+@pytest.mark.cheetah
+def test_same_records_edges_and_info(stores):
+    kg, memory, ch = stores
+    assert ch.info() == memory.info()
+    ids = [n.id for n in (*kg.sources, *kg.entities, *kg.facts, *kg.procedures, *kg.chunks)]
+    assert ch.nodes(ids) == memory.nodes(ids)
+    for node_id in ("e-zorvex7", "f-kaltra-hq", "src-valve-manual"):
+        for direction in ("out", "in"):
+            assert ch.edges(node_id, direction=direction) == memory.edges(
+                node_id, direction=direction
+            )
+    items = ["f-kaltra-hq", "p-calibrate-ps4", "c-valve-intro"]
+    assert canonical(ch.subgraph(items)) == canonical(memory.subgraph(items))
+
+
+def canonical(graph):
+    """Graph dict with every section sorted by id (stores may order nodes differently)."""
+    data = graph.to_dict()
+    return {
+        k: sorted(v, key=lambda n: n["id"]) if isinstance(v, list) else v for k, v in data.items()
+    }
+
+
+@pytest.mark.cheetah
+def test_search_agrees_on_the_best_hit(stores):
+    _, memory, ch = stores
+    for question, best in [
+        ("opening pressure zorvex 7 relief valve", "f-zorvex7-open"),
+        ("reference gauge test port", "p-calibrate-ps4"),
+        ("kaltra headquarters city", "f-kaltra-hq"),
+    ]:
+        terms = question.split()
+        assert ch.search(terms, limit=3)[0].id == best
+        assert memory.search(terms, limit=3)[0].id == best
+    assert [h.id for h in ch.search(["kaltra"], kinds=("entity",))] == ["e-kaltra"]
+
+
+@pytest.mark.cheetah
+def test_retrieval_on_cheetah(stores):
+    _, _, ch = stores
+    result = Retriever(ch, RetrievalConfig(top_k=4)).retrieve(
+        "What is the headquarters city of the manufacturer of Zorvex-7 relief valve?"
+    )
+    assert {"f-zorvex7-maker", "f-kaltra-hq"} <= set(result.items)
+
+
+@pytest.mark.cheetah
+def test_open_store_reuses_a_loaded_server(cheetah_server, tmp_path):
+    kg = load_kg(TOY_KG)
+    settings = EngineConfig(
+        kg_path=TOY_KG,
+        store="cheetah",
+        cheetah_host=cheetah_server.host,
+        cheetah_port=cheetah_server.port,
+        cheetah_database="t-reuse",
+    )
+    with open_store(settings, kg) as store:
+        assert store.info().content_hash == kg.content_hash()
+        store._conn  # noqa: B018 - connected
+    loads = []
+    original = cheetah.CheetahGraphStore.load
+    try:
+        cheetah.CheetahGraphStore.load = lambda self, g: loads.append(g) or original(self, g)
+        with open_store(settings, kg):
+            pass
+    finally:
+        cheetah.CheetahGraphStore.load = original
+    assert loads == []  # same content hash: no reload
+
+
+@pytest.mark.cheetah
+def test_open_store_private_server(tmp_path):
+    pytest.importorskip("cheetah_db")
+    if not paths.cheetah_server_path().is_file():
+        pytest.skip("cheetah-server not built")
+    kg = load_kg(TOY_KG)
+    with open_store(EngineConfig(kg_path=TOY_KG, store="cheetah"), kg, workdir=tmp_path) as st:
+        assert st.info().kg_id == kg.id
+    assert (tmp_path / "cheetah").is_dir()

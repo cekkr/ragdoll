@@ -2,7 +2,7 @@
 
 ragdoll builds a purpose-made retrieval-augmented generation (RAG) system: a relatively small large language model (LLM) is fine-tuned to answer questions and carry out multi-step procedures by querying a knowledge graph, instead of relying on what a large general model happens to memorize. The project is a Python package under [`src/`](src) split into three parts: **dataset** generation/validation, **fine-tuning** and evaluation, and the **engine** (graph store, graph queries, and the request interface that drives the resulting model).
 
-**Status: Phase 0 done (CI pending), Phases 1–2 started.** The repository contains the package layout, the canonical path module, the environment/model/dependency setup script, a typed TOML run configuration with run-output directories and provenance records, a verified local GGUF inference backend with a smoke-test CLI, the knowledge-graph model and file format, the shared graph-context serializer and prompt builder, the versioned dataset record schema, a template dataset builder with validation and manifests, and an evaluation harness with baseline metrics, plus tests and a CI workflow. There is no teacher-LLM builder, no training, no graph store or retrieval, and no serving yet; that work is `Planned` in [`ROADMAP.md`](ROADMAP.md).
+**Status: Phase 0 done (CI pending), Phases 1–2 started, Phase 3 exit criteria met on toy data, Phase 4 started.** The repository contains the package layout, the canonical path module, the environment/model/dependency setup script (including the cheetah server build and client install), a typed TOML run configuration with run-output directories and provenance records, a verified local GGUF inference backend with a smoke-test CLI, the knowledge-graph model and file format, the shared graph-context serializer and prompt builder, the versioned dataset record schema, a template dataset builder with validation and manifests, an evaluation harness with baseline metrics (closed-book, gold context, retrieved context), and the engine: graph stores (in-memory and cheetah), document ingestion, a typed query layer, hybrid retrieval with token-budgeted context assembly, a single-round answer CLI and a retrieval evaluation, plus tests and a CI workflow. There is no teacher-LLM builder, no training, no embedding similarity, no model-driven query planning and no HTTP serving yet; that work is `Planned` in [`ROADMAP.md`](ROADMAP.md).
 
 **This project is not:** a general chatbot, a wrapper around a hosted LLM API, a vector-store-only RAG demo, or a model-training framework. Teacher LLMs may help *generate data*; they are never the runtime answer path.
 
@@ -14,7 +14,10 @@ Vocabulary used below:
 - **Teacher LLM** — any external model used to generate or grade training data.
 - **Knowledge graph (KG)** — the engine's store of entities, relations, documents and procedures that retrieval queries.
 - **Procedure** — an ordered, possibly branching set of steps the model must retrieve and execute or explain faithfully.
-- **cheetah** (`cheetah-db`) — a sibling project by the same author: a single-binary Go key/value + graph + prediction database server with a newline-delimited TCP text protocol, graph queries and associative recall (`GRAPH_RECALL`), and a dependency-free Python client (`cheetah_db`, in `binders/python/`). MIT licence. Cloned into `thirds/cheetah/`; the leading candidate KG backend (decision open in [`ROADMAP.md`](ROADMAP.md)).
+- **cheetah** (`cheetah-db`) — a sibling project by the same author: a single-binary Go key/value + graph + prediction database server with a newline-delimited TCP text protocol, graph queries and associative recall (`GRAPH_RECALL`), and a dependency-free Python client (`cheetah_db`, in `binders/python/`). MIT licence. A submodule in `thirds/cheetah/`; the chosen KG backend (`CheetahGraphStore`).
+- **Graph store** — a `ragdoll.engine.store.GraphStore` backend holding the engine's graph: `memory` (in-process, the reference and test backend) or `cheetah`; chosen by `[engine] store`.
+- **Engine graph** — what the engine serves: the `[engine] kg_path` graph plus the ingested `documents` (one source and several chunks per document), built by `ragdoll.engine.ingest.build_engine_kg`.
+- **Retrieved mode** — the third evaluation mode: the question plus the context the engine retrieves from the engine graph (answerable records only).
 - **`thirds/`** — untracked directory for third-party checkouts (model weights, cheetah).
 - **Run config** — a TOML file (examples in [`configs/`](configs)) parsed by [`src/ragdoll/config.py`](src/ragdoll/config.py) into a frozen `RunConfig`; every runnable task takes one.
 - **Run directory** — `runs/<kind>/<UTC timestamp>-<name>/`, created once per run by [`src/ragdoll/runs.py`](src/ragdoll/runs.py), holding `run.json` (provenance) and the run's outputs. Never committed, never reused.
@@ -25,6 +28,7 @@ Vocabulary used below:
 - **Dataset directory** — a `kind = "dataset"` run directory holding `train/validation/test.jsonl`, `manifest.json` and `validation.json`.
 - **Closed-book / with-context** — the two evaluation modes: the question alone, or with the record's context.
 - **Model test** — a pytest test marked `model` that loads a real local model file; skipped unless pytest runs with `--run-model`.
+- **cheetah test** — a pytest test marked `cheetah` that starts a private cheetah server; skipped unless pytest runs with `--run-cheetah`.
 
 ## Read This First
 
@@ -32,7 +36,7 @@ Source-of-truth order (higher wins; report and resolve conflicts rather than sil
 
 1. [`LICENSE`](LICENSE) — Apache-2.0 for this repository. Model and dataset licences are separate (see *Data, Security, Privacy, and Compatibility Boundaries*).
 2. This file's *Essential Project Principles* and *Critical Implementation Contracts*.
-3. Tests in [`tests/`](tests) — executable contracts (paths/setup consistency, config, run records, GGUF backend, KG format, prompt golden text, record schema, dataset validation, metrics, dependency rules).
+3. Tests in [`tests/`](tests) — executable contracts (paths/setup consistency, config, run records, GGUF backend, KG format, prompt golden text, record schema, dataset validation, metrics, graph stores, queries, retrieval, ingestion, dependency rules).
 4. Source in [`src/ragdoll/`](src/ragdoll), [`scripts/setup_env.sh`](scripts/setup_env.sh) and [`pyproject.toml`](pyproject.toml).
 5. [`README.md`](README.md) — short human-facing overview and quick start.
 6. [`ROADMAP.md`](ROADMAP.md) — planned work, open decisions, and phase exit criteria. A roadmap item does not prove a feature exists.
@@ -63,8 +67,8 @@ These are the initial design decisions for the project. Changing one requires an
 ### Strict three-part separation with one-way dependencies
 
 - `ragdoll.dataset` produces data files; `ragdoll.finetune` consumes those files and produces model artifacts (adapters, merged weights, eval reports); `ragdoll.engine` consumes model artifacts and the KG at runtime.
-- `ragdoll.engine` MUST NOT import `ragdoll.dataset` or `ragdoll.finetune`. `ragdoll.finetune` MUST NOT import `ragdoll.dataset` internals; it reads dataset files through a shared, versioned schema.
-- Anything shared by two or more parts (paths, record schemas, prompt/chat templates, graph-context serialization) lives in a top-level shared module (today: [`paths.py`](src/ragdoll/paths.py), [`config.py`](src/ragdoll/config.py), [`runs.py`](src/ragdoll/runs.py), [`knowledge.py`](src/ragdoll/knowledge.py), [`context.py`](src/ragdoll/context.py), [`records.py`](src/ragdoll/records.py), [`backends/`](src/ragdoll/backends)), never copied between subpackages. Shared modules MUST NOT import `ragdoll.dataset`, `ragdoll.finetune` or `ragdoll.engine`. All three rules are enforced by [`tests/test_architecture.py`](tests/test_architecture.py).
+- `ragdoll.engine` MUST NOT import `ragdoll.dataset` or `ragdoll.finetune`. `ragdoll.finetune` MUST NOT import `ragdoll.dataset` internals; it reads dataset files through a shared, versioned schema. `ragdoll.finetune` MAY import `ragdoll.engine` (the `retrieved` evaluation mode runs the real retriever; decision in [`ROADMAP.md`](ROADMAP.md)).
+- Anything shared by two or more parts (paths, record schemas, prompt/chat templates, graph-context serialization, dataset-directory reading) lives in a top-level shared module (today: [`paths.py`](src/ragdoll/paths.py), [`config.py`](src/ragdoll/config.py), [`runs.py`](src/ragdoll/runs.py), [`knowledge.py`](src/ragdoll/knowledge.py), [`context.py`](src/ragdoll/context.py), [`records.py`](src/ragdoll/records.py), [`dataset_files.py`](src/ragdoll/dataset_files.py), [`backends/`](src/ragdoll/backends)), never copied between subpackages. Shared modules MUST NOT import `ragdoll.dataset`, `ragdoll.finetune` or `ragdoll.engine`. All three rules are enforced by [`tests/test_architecture.py`](tests/test_architecture.py).
 
 ### Train skills into the weights, keep facts in the graph
 
@@ -104,6 +108,11 @@ These are the initial design decisions for the project. Changing one requires an
 - **Splits are assigned per leakage group by hashing the seed and group id** (`ragdoll.dataset.synthetic.assign_split`), so a target never crosses splits and keeps its split when the KG grows. Validation fails on group leaks and cross-split exact duplicates.
 - **KG ids are one namespace.** Sources, entities, facts, procedures, steps and chunks share ids matching `ID_RE`; citations in answers are `[id]`. Every fact, procedure and chunk cites a source with a licence. Enforced by `ragdoll.knowledge` validation and [`tests/test_knowledge.py`](tests/test_knowledge.py).
 - **Model tests never run by default and never download.** Mark them `@pytest.mark.model` and request the `reference_inference_config` fixture (it skips when llama-cpp or the GGUF is missing). Only one model per test module may be alive at a time: the 16 GB machine cannot hold two copies.
+- **cheetah tests never run by default.** Mark them `@pytest.mark.cheetah` and use the session fixture `cheetah_server` (a private `LocalCheetahServer` in a temporary directory; skips when `cheetah_db` or the binary is missing), one database per test.
+- **Graph stores are interchangeable.** Every backend implements the whole `GraphStore` interface with the same edge model (`kg_edges`), the same indexed text (`ragdoll.engine.text.node_texts`) and the same ordering rules (edges by far endpoint id, hits by score then id). Retrieval reaches the store only through `ragdoll.engine.query.QueryRunner`, so every request is bounded (`QueryBudget`) and traced. Backend parity is checked by the `cheetah` tests in [`tests/engine/test_cheetah.py`](tests/engine/test_cheetah.py).
+- **Engine context goes through the shared serializer.** The engine builds `ContextBundle`s (`ContextBundle.from_graph` on a store subgraph) and prompts with `build_messages`; it never formats context text itself. Token budgets are counted on `serialize_context` output.
+- **Loading a cheetah store resets its database.** `CheetahGraphStore.load` calls `reset_database` on `[engine] cheetah_database`; `open_store` reloads only when the stored `content_hash` (kv key `ragdoll:kg`) differs from the engine graph's. Never point it at a database something else writes.
+- **Document ids are stable.** Ingested sources are `doc-<slug of file stem>` and chunks `doc-<stem>.cNNN`, so citations survive a re-ingest of unchanged files; source URIs are repo-relative or bare file names, never absolute paths.
 
 ## Architecture and Data/Control Flow
 
@@ -120,13 +129,15 @@ source documents ──┘          │                          │
 request ──▶ ragdoll.engine interface ──▶ query planning ──▶ graph queries ──▶ context assembly ──▶ fine-tuned model (GGUF) ──▶ answer + cited sources
 ```
 
+Engine flow (today, single round, no query planning): `[engine]` config → `ragdoll.engine.ingest.build_engine_kg` (`kg_path` + `documents` → sources and chunks, `merge_graphs`) → `ragdoll.engine.session.open_store` (`MemoryGraphStore`, or `CheetahGraphStore` on a private `LocalCheetahServer` or a configured port) → `ragdoll.engine.retrieval.Retriever.retrieve` (`QueryRunner`: `search` → entity anchors → `about` expansion → noisy-OR ranking → `assemble` under `token_budget` via `serialize_context`) → `ragdoll.engine.answer.Engine.answer` (`build_messages` → `GGUFModel.chat` → citation check). Retrieval-only measurement: `python -m ragdoll.engine.retrieval_eval` reads a dataset through `ragdoll.dataset_files` and scores the retrieved items against each record's gold `citations`.
+
 Current flow: [`scripts/setup_env.sh`](scripts/setup_env.sh) → creates `.venv/`, installs the package (editable) → initializes the cheetah submodule in `thirds/cheetah/` if not checked out → clones `unsloth/Qwen3.5-9B-GGUF` metadata into `thirds/Qwen3.5-9B-GGUF/` → downloads only `Qwen3.5-9B-Q4_K_M.gguf` → (`--with-base`) clones `Qwen/Qwen3.5-9B` into `thirds/Qwen3.5-9B/` with all weights. Python code finds those files through [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
 
 Dataset and evaluation flow: `examples/toy-kg.json` (KG JSON) → `python -m ragdoll.dataset.build configs/toy-dataset.toml` → `ragdoll.knowledge.load_kg` → `ragdoll.dataset.synthetic.generate_records` (records with `ContextBundle`s, split per leakage group) → `ragdoll.dataset.validate` → `runs/dataset/<UTC>-toy-dataset/` (`*.jsonl`, `manifest.json`, `validation.json`) → `python -m ragdoll.finetune.evaluate configs/toy-eval.toml` → `ragdoll.records.read_records` → `Record.prompt_messages` (`ragdoll.context.build_messages`) → `GGUFModel.chat` → `ragdoll.finetune.metrics.score_answer` → `runs/eval/<UTC>-toy-baseline/` (`predictions.jsonl`, `metrics.json`).
 
 Smoke flow: `python -m ragdoll.smoke configs/gguf-smoke.toml` → `ragdoll.config.load_run_config` (strict TOML → `RunConfig`) → `ragdoll.backends.gguf.GGUFModel` (llama.cpp, Metal on macOS) → `ragdoll.runs.create_run_dir` (`runs/smoke/<UTC>-gguf-smoke/run.json`) → chat requests rendered with the GGUF chat template → `smoke.json` report. Future dataset, training, evaluation and engine commands follow the same config → run directory pattern.
 
-Process and trust boundaries: huggingface.co (model download, setup only); github.com (cheetah clone/pull, setup only); the cheetah server (planned KG backend, a separate local process reached over TCP); teacher LLM providers (dataset generation only, Planned); everything else runs locally.
+Process and trust boundaries: huggingface.co (model download, setup only); github.com (cheetah clone/pull, setup only); the cheetah server (KG backend, a separate local process reached over TCP on loopback; `LocalCheetahServer` starts a private one on a free port); teacher LLM providers (dataset generation only, Planned); everything else runs locally.
 
 ## Linked Source Tree and File Reference
 
@@ -143,16 +154,18 @@ Package metadata (setuptools, `src/` layout, package `ragdoll`), Python requirem
 
 ### [`scripts/setup_env.sh`](scripts/setup_env.sh)
 
-The only bootstrap entry point. Creates the virtualenv, installs the package, keeps the cheetah clone current, and fetches the reference model(s) into `thirds/`. Network access: PyPI (venv step), github.com (cheetah) and huggingface.co (model steps). It does not configure accelerators, download datasets, build the cheetah server or install its Python client.
+The only bootstrap entry point. Creates the virtualenv, installs the package, keeps the cheetah clone current, builds the cheetah server and installs its Python client, and fetches the reference model(s) into `thirds/`. Network access: PyPI (venv step), github.com (cheetah), the Go module proxy (only if cheetah gains dependencies; it has none today) and huggingface.co (model steps). It does not configure accelerators or download datasets.
 
 - **Key functions and subparts:**
-  - Constants `MODEL_ID`, `GGUF_REPO`, `GGUF_QUANT`, `CHEETAH_DIR` — must match `ragdoll.paths` (tested). `GGUF_FILE` is derived as `<model name>-<quant>.gguf`. The cheetah URL and branch come from [`.gitmodules`](.gitmodules).
+  - Constants `MODEL_ID`, `GGUF_REPO`, `GGUF_QUANT`, `CHEETAH_DIR`, `CHEETAH_SERVER` — must match `ragdoll.paths` (tested). `GGUF_FILE` is derived as `<model name>-<quant>.gguf`. The cheetah URL and branch come from [`.gitmodules`](.gitmodules).
   - `find_python` — honours `--python`, else tries `python3.12`, `python3.13`, `python3.14`, `python3.11`, `python3` and takes the first ≥ 3.11 (older 3.12/3.13 first because ML wheels lag new CPython releases).
   - `setup_venv` — creates or reuses `.venv/` (refuses a venv older than 3.11), upgrades pip, installs `-e .[<extras>]`.
   - `hf_clone <repo> <dest> <min_gb> [include]` — clones with `GIT_LFS_SKIP_SMUDGE=1` (metadata only), checks free disk space for new clones, installs LFS hooks locally, verifies the include file exists in the repo, runs `git lfs pull` (restricted by `--include` when given), then counts LFS entries still marked `-` (pointer only) and fails if any requested file is missing. Re-running resumes. `--update` fast-forwards an existing clone first.
   - `fetch_gguf` / `fetch_base` — call `hf_clone` for the quantized repo (one file; needs 12 GiB free because the LFS store and the checkout each hold a copy) and the base repo (all LFS files; 40 GiB), and print the `export` hint when a non-default location or quant is used.
   - `sync_cheetah` — if `thirds/cheetah/.git` is missing: `git submodule update --init thirds/cheetah`, `checkout main`, `pull --ff-only`. If present: nothing, unless `--update`, which fast-forwards the current branch (warns on divergence or detached HEAD; never rewrites local commits). Runs before the model steps.
-- **Options:** `--python`, `--venv`, `--extras`, `--skip-venv`, `--quant`, `--gguf-dest`, `--skip-gguf`, `--with-base`, `--base-dest`, `--skip-cheetah`, `--skip-model`, `--update`, `-h`. `--skip-model` does not skip cheetah; `--update` fast-forwards both model clones and cheetah.
+  - `build_cheetah` — `go build -o thirds/cheetah/cheetah-server ./src` inside the clone, skipped when the binary is newer than every `src/*.go` and `go.mod`; warns (does not fail) when `go` is missing.
+  - `install_cheetah_client` — `pip install -e thirds/cheetah/binders/python` into the venv (`cheetah_db`); warns when the venv does not exist.
+- **Options:** `--python`, `--venv`, `--extras`, `--skip-venv`, `--quant`, `--gguf-dest`, `--skip-gguf`, `--with-base`, `--base-dest`, `--skip-cheetah`, `--skip-cheetah-build`, `--skip-model`, `--update`, `-h`. `--skip-model` does not skip cheetah; `--skip-cheetah` skips sync, build and client install; `--skip-cheetah-build` skips only the build and install; `--update` fast-forwards both model clones and cheetah.
 - **Tests:** [`tests/test_paths.py`](tests/test_paths.py) checks the constants. Script behaviour is verified manually (see *Build, Run, Debug, and Release*); no automated shell test exists.
 - **Common mistakes:** Piping a command into `grep -q` under `set -o pipefail` (see pitfall *`grep -q` in a pipeline under pipefail*). Running plain `git clone` with smudge on — it downloads every quantization (~150 GB in the GGUF repo). Using `git lfs install` without `--local` — it rewrites the user's global git config. Assuming `git lfs ls-files` lists files with spaces correctly in the awk check — current repo filenames have none.
 
@@ -168,11 +181,12 @@ Single owner of filesystem locations and reference-model identity. Change model 
   - `REFERENCE_MODEL_ID`, `REFERENCE_GGUF_REPO`, `REFERENCE_GGUF_QUANT` — model identity constants.
   - `REFERENCE_GGUF_ENV` (`RAGDOLL_REFERENCE_GGUF`), `REFERENCE_MODEL_DIR_ENV` (`RAGDOLL_REFERENCE_MODEL_DIR`) — override variable names.
   - `REPO_ROOT` — `Path(__file__).parents[2]`; `THIRDS_DIR` — `REPO_ROOT / "thirds"`; `CHEETAH_DIR` — `THIRDS_DIR / "cheetah"`; `RUNS_DIR` — `REPO_ROOT / "runs"`.
+  - `CHEETAH_SERVER_ENV` (`RAGDOLL_CHEETAH_SERVER`), `cheetah_server_path()` — the cheetah server binary; default `thirds/cheetah/cheetah-server` (`.exe` on Windows).
   - `RUNS_DIR_ENV` (`RAGDOLL_RUNS_DIR`) — override for the run-output root.
   - `reference_gguf_path()` — GGUF file for inference; default `thirds/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf`.
   - `reference_model_dir()` — BF16 base directory for fine-tuning; default `thirds/Qwen3.5-9B`.
   - `runs_dir()` — root of run directories; default `runs/`.
-- **Called by / depends on:** `ragdoll.config` (`InferenceConfig.resolved_gguf_path`), `ragdoll.runs`, `ragdoll.smoke`; all future model-loading code.
+- **Called by / depends on:** `ragdoll.config` (`InferenceConfig.resolved_gguf_path`), `ragdoll.runs`, `ragdoll.smoke`, `ragdoll.engine.cheetah` (`cheetah_server_path`), the engine CLIs (`REPO_ROOT` for repo-relative document URIs); all future model-loading code.
 - **Tests:** [`tests/test_paths.py`](tests/test_paths.py).
 - **Common mistakes:** `REPO_ROOT` is only meaningful in a source checkout or editable install; a non-editable wheel install points it into `site-packages`. Functions return paths without checking existence — callers MUST check and point the user to the setup script.
 
@@ -184,11 +198,13 @@ Typed run configuration. Owns the TOML format every runnable task reads.
   - `RunConfig` (frozen) — `name` (1–64 chars `[A-Za-z0-9._-]`, used in the run directory name), `kind` (one of `RUN_KINDS`: `smoke`, `dataset`, `finetune`, `eval`, `engine`), `seed`, `schema_version` (must equal `CONFIG_SCHEMA_VERSION` = 1), `inference`.
   - `InferenceConfig` (frozen) — `gguf_path` (`None` → reference model), `n_ctx` (8192), `n_gpu_layers` (-1 = all), `n_threads` (`None` = llama.cpp default), `max_tokens` (512), `temperature` (0.0 = greedy), `enable_thinking` (False); `resolved_gguf_path()`.
   - `DatasetConfig` (frozen, `[dataset]`, required for `kind = "dataset"`) — `kg_path`, `allowed_licences` (required, non-empty), `task_types`, `distractors` (3), `validation_fraction` (0.15), `test_fraction` (0.25), `near_duplicate_threshold` (0.9).
-  - `EvalConfig` (frozen, `[eval]`, required for `kind = "eval"`) — exactly one of `dataset_dir` / `dataset_run` (latest dataset run with that name), `split` ("test"), `modes` (`EVAL_MODES` = `closed_book`, `with_context`), `limit`.
+  - `EvalConfig` (frozen, `[eval]`, required for `kind = "eval"`) — exactly one of `dataset_dir` / `dataset_run` (latest dataset run with that name), `split` ("test"), `modes` (`EVAL_MODES` = `closed_book`, `with_context`, `retrieved`; default the first two), `limit`. Mode `retrieved` requires `[engine]`.
+  - `EngineConfig` (frozen, `[engine]`, required for `kind = "engine"`) — `kg_path`, `documents` (files or directories), `document_licence` (required with documents), `chunk_words` (60, 10–1000), `store` (`STORE_BACKENDS` = `memory`, `cheetah`), `cheetah_host` (127.0.0.1), `cheetah_port` (`None` = start a private server), `cheetah_database` ("ragdoll"). At least one of `kg_path` / `documents`.
+  - `RetrievalConfig` (frozen, `[retrieval]`, always present with defaults) — `search_limit` (16), `anchors` (4), `hops` (1, 0–3), `hop_decay` (0.5), `top_k` (8), `token_budget` (1024).
   - `load_run_config(path)` / `run_config_from_dict(data, base_dir=)` — strict loaders; errors are `ConfigError` prefixed with the file and key.
   - `config_to_dict(config)` — JSON-safe dict (paths as strings); round-trips through `run_config_from_dict` after dropping `None` values (TOML has no null).
   - `_build` / `_coerce` — generic dataclass builder; supports `bool`, `int`, `float` (ints accepted), `str`, `Path`, `tuple[X, ...]` (TOML arrays), `X | None` and nested dataclasses. A new field type needs a branch in `_coerce`.
-- **Called by / depends on:** `ragdoll.runs`, `ragdoll.backends.gguf`, `ragdoll.smoke`, `ragdoll.dataset.*`, `ragdoll.finetune.evaluate`; depends on `ragdoll.paths`, `ragdoll.records` (task types, splits) and stdlib `tomllib`.
+- **Called by / depends on:** `ragdoll.runs`, `ragdoll.backends.gguf`, `ragdoll.smoke`, `ragdoll.dataset.*`, `ragdoll.finetune.evaluate`, `ragdoll.engine.*`, `ragdoll.dataset_files`; depends on `ragdoll.paths`, `ragdoll.records` (task types, splits) and stdlib `tomllib`.
 - **Tests:** [`tests/test_config.py`](tests/test_config.py).
 - **Common mistakes:** Adding a field without a default to a section (breaks every existing config). Accepting `bool` as `int` (`True` is an `int` in Python; the loader rejects it on purpose). Bumping `CONFIG_SCHEMA_VERSION` without a migration note in [`ROADMAP.md`](ROADMAP.md).
 
@@ -226,7 +242,7 @@ Shared graph-context serializer and prompt builder: the training/inference byte-
   - `serialize_context(bundle)` (`CONTEXT_FORMAT_VERSION` = 1) — one block per item: `[id] subject | predicate | value`, `[id] Procedure: name` with indented `[step-id] text` lines and explicit branch/jump/end lines, `[id] Excerpt from "<source title>": text`; empty bundle → `(no context)`.
   - `build_messages(question, bundle | None)` (`PROMPT_FORMAT_VERSION` = 1) — `RAG_SYSTEM_PROMPT` + `Context:\n…\n\nQuestion: …`, or `NO_CONTEXT_SYSTEM_PROMPT` + `Question: …`.
   - `NOT_IN_CONTEXT`, `DO_NOT_KNOW` — the exact refusal sentences; `cite(*ids)`, `extract_citations(text)`, `CITATION_RE`.
-- **Called by / depends on:** `ragdoll.records`, `ragdoll.dataset.*`, `ragdoll.finetune.*`; future engine context assembly. Depends on `ragdoll.knowledge`.
+- **Called by / depends on:** `ragdoll.records`, `ragdoll.dataset.*`, `ragdoll.finetune.*`, `ragdoll.engine.retrieval` and `ragdoll.engine.answer` (context assembly, prompts). Depends on `ragdoll.knowledge`.
 - **Tests:** [`tests/test_context.py`](tests/test_context.py) (golden text).
 - **Common mistakes:** Editing the system prompt "just a little" without a version bump. Rendering context in the engine with anything but `serialize_context`.
 
@@ -242,6 +258,13 @@ Versioned dataset record schema (`RECORD_SCHEMA_VERSION` = 1) and JSONL storage;
 - **Tests:** [`tests/test_records.py`](tests/test_records.py).
 - **Common mistakes:** Each record embeds its context subgraph (entities and sources included), so files grow with distractor count — fine at current sizes; revisit before large datasets (ROADMAP). `query_trace` and `conflicting` task types are not in the schema yet.
 
+### [`src/ragdoll/dataset_files.py`](src/ragdoll/dataset_files.py)
+
+Opening a built dataset directory; shared by `ragdoll.finetune.evaluate` and `ragdoll.engine.retrieval_eval`.
+
+- **Key functions and subparts:** `DatasetError`; `resolve_dataset(EvalConfig)` (`dataset_dir`, or the latest run named `dataset_run`); `load_dataset(path, split)` → `(manifest, records)` after checking record/context/prompt format versions and `validation.ok`; `check_graph(manifest, kg)` — the engine graph must have the id of the graph the dataset was generated from (versions may differ, e.g. after document ingestion).
+- **Tests:** [`tests/test_dataset_files.py`](tests/test_dataset_files.py).
+
 ### [`src/ragdoll/backends/__init__.py`](src/ragdoll/backends/__init__.py), [`src/ragdoll/backends/gguf.py`](src/ragdoll/backends/gguf.py)
 
 Model backends shared by evaluation (`ragdoll.finetune`) and the engine; one loading helper per backend. Only `gguf` exists.
@@ -252,7 +275,7 @@ Model backends shared by evaluation (`ragdoll.finetune`) and the engine; one loa
   - `split_reasoning(raw, thinking=)` — splits `reasoning </think> answer`; truncated reasoning gives an empty answer.
   - `metadata`, `architecture`, `context_length`, `count_tokens(text)` (special tokens parsed, no BOS — the same tokenization `chat` uses).
   - `VERIFIED_ARCHITECTURES` (`{"qwen35"}`) — add an architecture only after the model tests pass on it.
-- **Called by / depends on:** `ragdoll.smoke`, `ragdoll.finetune.evaluate`; future engine. Depends on `ragdoll.config` and, at load time, `llama_cpp`.
+- **Called by / depends on:** `ragdoll.smoke`, `ragdoll.finetune.evaluate`, `ragdoll.engine.answer` (CLI). Depends on `ragdoll.config` and, at load time, `llama_cpp`.
 - **Tests:** [`tests/backends/test_gguf.py`](tests/backends/test_gguf.py) (pure tests plus model tests).
 - **Common mistakes:** Using `create_chat_completion` (cannot pass `enable_thinking`; hides the prompt). Expecting `metadata` to contain arrays — llama.cpp returns scalar keys only. Assuming the reference model thinks by default (see pitfall *Qwen3.5 thinking mode*).
 
@@ -262,7 +285,7 @@ CLI `python -m ragdoll.smoke [CONFIG] [--verbose]` (default config [`configs/ggu
 
 ### [`configs/`](configs)
 
-Tracked example run configs (TOML): [`gguf-smoke.toml`](configs/gguf-smoke.toml) (smoke CLI), [`toy-dataset.toml`](configs/toy-dataset.toml) (dataset build from the toy KG, seed 6 so every split has every task type), [`toy-eval.toml`](configs/toy-eval.toml) (reference-GGUF baseline on the latest `toy-dataset` run). Every `*.toml` here is loaded by `test_configs_dir_examples_load`, so a config that drifts from the schema fails the tests.
+Tracked example run configs (TOML): [`gguf-smoke.toml`](configs/gguf-smoke.toml) (smoke CLI), [`toy-dataset.toml`](configs/toy-dataset.toml) (dataset build from the toy KG, seed 6 so every split has every task type), [`toy-eval.toml`](configs/toy-eval.toml) (reference-GGUF baseline on the latest `toy-dataset` run), [`toy-engine.toml`](configs/toy-engine.toml) (`kind = "engine"`: toy KG + toy documents, memory store; ingest and answer CLIs), [`toy-retrieval.toml`](configs/toy-retrieval.toml) (`kind = "eval"` with `[engine]`, mode `retrieved`: retrieval-only CLI, or the model harness on retrieved context). Every `*.toml` here is loaded by `test_configs_dir_examples_load`, so a config that drifts from the schema fails the tests.
 
 ### [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 
@@ -285,8 +308,8 @@ Dataset generation and validation. Writes records only through `ragdoll.records`
 Evaluation now; training Planned. Reads datasets only through `ragdoll.records`.
 
 - **Key modules:**
-  - [`metrics.py`](src/ragdoll/finetune/metrics.py) — `score_answer(record, answer, mode=)` → `Score` (answer_correct, refused, refusal_correct, citation_recall/precision, invalid_citations, step_recall, step_order), `is_refusal` (`REFUSAL_PATTERNS`), `aggregate(rows)`.
-  - [`evaluate.py`](src/ragdoll/finetune/evaluate.py) — CLI `python -m ragdoll.finetune.evaluate CONFIG`; `resolve_dataset`, `load_dataset` (rejects format-version mismatches and invalid datasets), `evaluate_records(records, modes, chat)` (model-agnostic: `chat` maps messages to a `Completion`), `run`. Writes `predictions.jsonl` (answer, reasoning, prompt SHA-256, tokens, time, score) and `metrics.json`.
+  - [`metrics.py`](src/ragdoll/finetune/metrics.py) — `score_answer(record, answer, mode=, context=)` → `Score` (answer_correct, refused, refusal_correct, citation_recall/precision, invalid_citations, step_recall, step_order), modes `CLOSED_BOOK`, `WITH_CONTEXT`, `RETRIEVED` (`MODES`; `retrieved` scores citations against the `context` the model was shown), `is_refusal` (`REFUSAL_PATTERNS`), `aggregate(rows)`.
+  - [`evaluate.py`](src/ragdoll/finetune/evaluate.py) — CLI `python -m ragdoll.finetune.evaluate CONFIG`; `evaluate_records(records, modes, chat, retrieve=)` (model-agnostic: `chat` maps messages to a `Completion`, `retrieve` maps a question to a `ContextBundle`; `retrieved` mode skips unanswerable records), `run` (dataset through `ragdoll.dataset_files`; for `retrieved`, builds the engine graph, checks it against the dataset, opens the store and counts tokens with the model's tokenizer). Writes `predictions.jsonl` (answer, reasoning, prompt SHA-256, tokens, time, score, `context_items` in retrieved mode) and `metrics.json` (with `graph` info when retrieving).
 - **Tests:** [`tests/finetune/`](tests/finetune) (`test_metrics.py`; `test_evaluate.py` with an oracle stand-in and one model test).
 - **Common mistakes:** Treating `answer_correct` as semantic correctness — it is answer-key containment; refusal detection is a phrase list. Comparing runs whose `metrics.json` names different `dataset_version`s.
 
@@ -294,9 +317,26 @@ Evaluation now; training Planned. Reads datasets only through `ragdoll.records`.
 
 Hand-written, fictional knowledge graph ("Brennmoor pumping station": 8 entities, 22 facts, 3 procedures including a branching one, 2 chunks; Apache-2.0 as part of this repository). Fictional on purpose so closed-book answers cannot come from pretraining. Used by tests and the toy configs; changing it changes test expectations (counts, golden text).
 
-### [`src/ragdoll/engine/__init__.py`](src/ragdoll/engine/__init__.py)
+### [`examples/toy-docs/`](examples/toy-docs)
 
-Scaffold for the runtime: KG storage, graph queries, retrieval, context assembly and the request interface driving the fine-tuned model. Docstring only. See [`ROADMAP.md`](ROADMAP.md) phases 3–4.
+Two short fictional Markdown documents about the same station (operations notes, winter precautions; Apache-2.0 as part of this repository), ingested by the toy engine configs next to the toy KG. Some facts in them (Pump P1, panel H3) are in no KG node, so answers that need them must come from ingested chunks. Changing them changes ingestion test expectations (chunk counts, ids).
+
+### [`src/ragdoll/engine/`](src/ragdoll/engine)
+
+The runtime: graph stores, ingestion, typed queries, retrieval, context assembly and answering. Never imports `ragdoll.dataset` or `ragdoll.finetune`; `cheetah_db` is imported lazily (only `ragdoll.engine.cheetah` needs it).
+
+- **Key modules:**
+  - [`store.py`](src/ragdoll/engine/store.py) — `GraphStore` (abstract: `load`, `info`, `nodes`, `edges(node, direction=, relation=, limit=)`, `search(terms, kinds=, limit=)`, `close`; concrete `subgraph(item_ids)` → minimal valid `KnowledgeGraph`), `MemoryGraphStore` (BM25, k1 1.2, b 0.75), `NodeRecord`, `Edge`, `Hit`, `StoreInfo`, `kg_info`, `kg_node_records`, `kg_edges` (relations `subject`, `object`, `source`; entity→source, fact→subject/object/source, procedure→subject/source, chunk→source), `GraphStoreError`, `NODE_KINDS`, `ITEM_KINDS`, `RELATIONS`.
+  - [`cheetah.py`](src/ragdoll/engine/cheetah.py) — `CheetahGraphStore(host, port, database)`: nodes with label = kind and props `kind`, `terms`, `record`; typed directed edges written with `edge_set_batch`; store info in kv key `ragdoll:kg`; `search` sends `GRAPH_RECALL` (`hops=1`, `cache=off`, `include_seeds=1`) and keeps directly matched nodes, scored client-side by `_lexical_score` (IDF-weighted sum of per-term activations). `LocalCheetahServer(data_dir=None)` starts a private server on a free port (never builds it), `CheetahUnavailableError`, `free_port`.
+  - [`session.py`](src/ragdoll/engine/session.py) — `open_store(EngineConfig, kg, workdir=)`: memory store, private cheetah server (data under `workdir/cheetah`), or an existing server (reload only on a content-hash change).
+  - [`text.py`](src/ragdoll/engine/text.py) — `tokens`, `terms` (stop words removed), `STOPWORDS`, `node_texts(kg)` (the text every backend indexes; sources are not searchable), `node_kind`.
+  - [`query.py`](src/ragdoll/engine/query.py) — frozen, self-validating queries `Search(text, kinds, limit)`, `About(entity, relation, predicate, limit)`, `Neighbors(node, relation, direction, limit)`, `Get(ids)`; `parse_query` / `query_to_dict` (strict JSON form, `op` key), `QueryResult` (ids, scores, edges, truncated; `records` for `get`), `QueryBudget(max_queries=64, max_nodes=2048)`, `QueryRunner` (trace), `run_queries`, `QueryError`, `BudgetExceeded`, limits `MAX_LIMIT` 64, `MAX_IDS` 64, `MAX_TEXT` 1000, `MAX_TERMS` 32.
+  - [`retrieval.py`](src/ragdoll/engine/retrieval.py) — `Retriever(store, RetrievalConfig, count_tokens=)`: `rank` (search over entities and items, scores divided by the best; entities of the best `anchors` items plus matched entities become anchors; per hop, `about` items get `anchor × hop_decay`; score = `1 − (1 − lexical)(1 − graph)`, ties by id), `assemble` (best `top_k` in rank order, each kept only if the serialized context fits `token_budget`), `retrieve` → `Retrieval` (bundle, ranked `ScoredItem`s, skipped, context_tokens, trace). `estimate_tokens` (⌈chars/3⌉).
+  - [`ingest.py`](src/ragdoll/engine/ingest.py) — `document_files` (directories expand to sorted `.md`/`.markdown`/`.txt`), `document_title` (first heading or file name), `paragraphs`, `chunk_text(text, max_words, title=)` (paragraph packing, sentence splits, headings start the next chunk, the title heading is dropped), `documents_to_kg`, `merge_graphs` (version `<base>+<extra id>.<hash8>`), `build_engine_kg(EngineConfig, root=)`, `IngestError`; CLI `python -m ragdoll.engine.ingest CONFIG` writes `kg.json` and `ingest.json` to `runs/engine/<UTC>-<name>/` and loads the store.
+  - [`answer.py`](src/ragdoll/engine/answer.py) — `Engine(retriever, chat).answer(question)` → `EngineAnswer` (text, citations, invalid_citations, retrieval, completion); CLI `python -m ragdoll.engine.answer CONFIG QUESTION [--json] [--verbose]` (loads the GGUF; writes no run directory).
+  - [`retrieval_eval.py`](src/ragdoll/engine/retrieval_eval.py) — `score_retrieval` (recall, found_all, ranked_recall, mrr, context_items, context_tokens, queries), `aggregate`, `run`; CLI `python -m ragdoll.engine.retrieval_eval CONFIG` writes `retrieval.jsonl` and `retrieval_metrics.json` to `runs/eval/<UTC>-<name>/`. No model; tokens are estimated.
+- **Tests:** [`tests/engine/`](tests/engine) (`test_text.py`, `test_store.py`, `test_query.py`, `test_retrieval.py`, `test_ingest.py`, `test_session.py`, `test_answer.py` with one model test, `test_retrieval_eval.py`, `test_cheetah.py` with `cheetah` tests).
+- **Common mistakes:** Adding a store method without implementing it for both backends and extending the parity tests. Calling the store directly from retrieval code instead of through `QueryRunner` (loses limits and trace). Long chunks with cheetah (see pitfall *cheetah indexes a bounded number of terms per node*). Expecting identical scores from both backends — only rankings are comparable, and they can differ.
 
 ### [`tests/test_paths.py`](tests/test_paths.py)
 
@@ -304,15 +344,15 @@ Tests repository-root detection, default model and run paths, environment overri
 
 ### [`tests/conftest.py`](tests/conftest.py)
 
-Adds the `--run-model` option (skips `model`-marked tests without it) and the session fixture `reference_inference_config` (small-context `InferenceConfig` for the reference GGUF; skips when llama-cpp or the file is missing).
+Adds the `--run-model` and `--run-cheetah` options (skip `model`- and `cheetah`-marked tests without them; `GATES`), the session fixture `reference_inference_config` (small-context `InferenceConfig` for the reference GGUF; skips when llama-cpp or the file is missing) and the session fixture `cheetah_server` (a private `LocalCheetahServer`; skips when `cheetah_db` or the binary is missing).
 
 ### [`tests/test_architecture.py`](tests/test_architecture.py)
 
 Parses every module under `src/ragdoll/` and fails on a forbidden import (engine → dataset/finetune, finetune → dataset, shared module → any part); imports every module except `ragdoll.smoke` in a subprocess and fails if llama-cpp, torch or transformers got imported.
 
-### [`tests/test_knowledge.py`](tests/test_knowledge.py), [`tests/test_context.py`](tests/test_context.py), [`tests/test_records.py`](tests/test_records.py), [`tests/dataset/`](tests/dataset), [`tests/finetune/`](tests/finetune)
+### [`tests/test_knowledge.py`](tests/test_knowledge.py), [`tests/test_context.py`](tests/test_context.py), [`tests/test_records.py`](tests/test_records.py), [`tests/test_dataset_files.py`](tests/test_dataset_files.py), [`tests/dataset/`](tests/dataset), [`tests/finetune/`](tests/finetune), [`tests/engine/`](tests/engine)
 
-KG parsing/validation/subgraphs; serializer golden text and prompt messages; record schema and JSONL errors; generator, validator and build CLI; metrics and the evaluation harness (oracle stand-in, one model test).
+KG parsing/validation/subgraphs; serializer golden text and prompt messages; record schema and JSONL errors; dataset-directory checks; generator, validator and build CLI; metrics and the evaluation harness (oracle stand-ins, retrieved mode, one model test); engine stores, queries, retrieval, ingestion, answering and retrieval evaluation (memory store offline; cheetah parity with `--run-cheetah`; one model test).
 
 ### [`tests/test_config.py`](tests/test_config.py), [`tests/test_runs.py`](tests/test_runs.py), [`tests/backends/test_gguf.py`](tests/backends/test_gguf.py), [`tests/test_smoke.py`](tests/test_smoke.py)
 
@@ -373,13 +413,38 @@ Human overview and quick start; planned work and open decisions; Claude Code imp
 
 ### Evaluation harness — Shipped (baseline only); fine-tuning — Planned
 
-- **Shipped:** `ragdoll.finetune.evaluate` with closed-book and with-context modes on the GGUF backend; metrics in [`metrics.py`](src/ragdoll/finetune/metrics.py).
+- **Shipped:** `ragdoll.finetune.evaluate` with closed-book, with-context and retrieved modes on the GGUF backend; metrics in [`metrics.py`](src/ragdoll/finetune/metrics.py).
 - **Baseline (2026-12-09):** reference GGUF (`3885219b`, llama-cpp-python 0.3.38, greedy, thinking off) on `configs/toy-eval.toml`, toy dataset `d46dda3a741f4865` test split (17 records: 7 fact_qa, 2 multi_hop, 1 procedure, 7 unanswerable). With context: answer_correct 1.0, refusal_correct 1.0, citation recall/precision 1.0, invalid citations 0, step order 1.0. Closed book: answer_correct 0.0 (facts are fictional), refused 0.59 — the other 41% are confident invented answers. A plumbing check on easy template data, not a quality claim (see pitfall *Template data is not a quality signal*); in closed-book mode `unanswerable` records repeat their `fact_qa` twin's prompt, so those answers count twice.
-- **Planned:** HF/transformers backend, LLM-as-judge metrics, naive-retrieval baseline (needs the engine), training and export ([`ROADMAP.md`](ROADMAP.md) phase 2). Owner: `ragdoll.finetune`.
+- **Retrieved-context baseline (2026-12-09):** see *Graph engine* below (answer_correct 1.0, citation recall 0.95 on the same test split).
+- **Planned:** HF/transformers backend, LLM-as-judge metrics, training and export ([`ROADMAP.md`](ROADMAP.md) phase 2). Owner: `ragdoll.finetune`.
 
-### Graph engine and request interface — Planned
+### Graph engine — Shipped (toy scale); request interface — Partly shipped
 
-See [`ROADMAP.md`](ROADMAP.md) phases 3–4. Owner: `ragdoll.engine`. cheetah (`thirds/cheetah/`) is the candidate KG backend: a separate Go server process (`go build -o cheetah-server ./src` inside `thirds/cheetah/`, Go ≥ 1.24) reached through its Python client `cheetah_db`. Neither the server build nor the client install is automated yet.
+- **Behavior:** the engine graph (KG file + ingested documents) is loaded into a memory or cheetah store; questions are answered by hybrid lexical + graph retrieval into a token-budgeted context rendered by the shared serializer, then by the model, with citations checked against the context.
+- **Flow and owners:** see *Architecture* (engine flow) and the [`src/ragdoll/engine/`](src/ragdoll/engine) section; configs [`toy-engine.toml`](configs/toy-engine.toml), [`toy-retrieval.toml`](configs/toy-retrieval.toml).
+- **Verified (2026-12-09), toy dataset `d46dda3a741f4865` test split (10 answerable records; 7 unanswerable skipped), engine graph `toy-brennmoor` `1+documents.54c675b9` (5 sources, 8 entities, 22 facts, 3 procedures, 8 chunks), default `[retrieval]`:** retrieval only (`retrieval_eval`), memory and cheetah stores — recall 1.0, MRR 1.0, ~307 (memory) / ~383 (cheetah) estimated context tokens. With `top_k = 3` over all splits, multi-hop is the weak case (memory: train recall 0.94; cheetah: train 0.89, test 0.75). Reference GGUF on retrieved context (`finetune.evaluate configs/toy-retrieval.toml`, greedy, thinking off), both stores — answer_correct 1.0, invalid citations 0, citation precision 1.0, citation recall 0.95 (multi-hop 0.75: the model cites one hop of two), step order 1.0. `pytest --run-cheetah` passes against cheetah `85265a8`; `pytest --run-model tests/engine/test_answer.py` passes. A plumbing check on template data, not a quality claim.
+- **Planned:** embedding similarity, model-driven query planning and multi-round queries, path and step-condition queries, entity/fact extraction during ingestion, HTTP API ([`ROADMAP.md`](ROADMAP.md) phases 3–4).
+
+### cheetah indexes a bounded number of terms per node
+
+- **Symptom:** a chunk is not found by words from its second half when the store is cheetah, but is with the memory store.
+- **Cause and invariant:** cheetah's term index keeps about 12 id/label tokens, 20 property tokens (ragdoll writes the node's terms into the `terms` property) and 20 reference tokens per node; ragdoll also stores the node text as a reference. Terms past those caps are not searchable through `GRAPH_RECALL`.
+- **Safe pattern:** keep ingested chunks short (`[engine] chunk_words`, default 60); compare both stores (`--run-cheetah`) after changing indexing. Configurable caps are a candidate cheetah feature ([`ROADMAP.md`](ROADMAP.md)).
+- **Status:** known limitation of the cheetah backend.
+
+### Unanswerable records under real retrieval
+
+- **Symptom:** retrieval "fails" unanswerable records, or the model answers them correctly from retrieved context and is scored as not refusing.
+- **Cause and invariant:** an `unanswerable` record withholds its fact from the record's own context, but the fact is still in the graph, so real retrieval finds it. `retrieved` mode and `retrieval_eval` skip these records and report how many.
+- **Safe pattern:** compare refusal behaviour only in `with_context` mode until the dataset generates retrieval-aware unanswerable questions (Planned).
+- **Status:** known gap in the dataset generator.
+
+### Two runs in the same second
+
+- **Symptom:** `FileExistsError` from `create_run_dir` when a script starts two runs with the same config name within one second.
+- **Cause and invariant:** run directories are named to the second and are never reused or overwritten (by design).
+- **Safe pattern:** use distinct `name`s for runs started together, or wait a second between them.
+- **Status:** deliberate behaviour.
 
 ### Qwen3.5-9B is not a plain causal-LM checkpoint
 
@@ -447,21 +512,21 @@ See [`ROADMAP.md`](ROADMAP.md) phases 3–4. Owner: `ragdoll.engine`. cheetah (`
 ## Interface Ownership Map
 
 - Shell: `scripts/setup_env.sh [options]` → [`scripts/setup_env.sh`](scripts/setup_env.sh).
-- CLI: `python -m ragdoll.smoke [CONFIG] [--verbose]` → [`src/ragdoll/smoke.py`](src/ragdoll/smoke.py); `python -m ragdoll.dataset.build CONFIG` → [`src/ragdoll/dataset/build.py`](src/ragdoll/dataset/build.py); `python -m ragdoll.finetune.evaluate CONFIG [--verbose]` → [`src/ragdoll/finetune/evaluate.py`](src/ragdoll/finetune/evaluate.py).
-- Library: `ragdoll.paths.reference_gguf_path`, `reference_model_dir`, `runs_dir` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py); `ragdoll.config.load_run_config`, `RunConfig`, `InferenceConfig` → [`src/ragdoll/config.py`](src/ragdoll/config.py); `ragdoll.runs.create_run_dir` → [`src/ragdoll/runs.py`](src/ragdoll/runs.py); `ragdoll.backends.gguf.GGUFModel` → [`src/ragdoll/backends/gguf.py`](src/ragdoll/backends/gguf.py).
-- File formats: run config TOML (`schema_version = 1`) → [`config.py`](src/ragdoll/config.py); `run.json` (`record_version = 1`) → [`runs.py`](src/ragdoll/runs.py); KG JSON (`format_version = 1`) → [`knowledge.py`](src/ragdoll/knowledge.py); context text (`CONTEXT_FORMAT_VERSION = 1`) and prompts (`PROMPT_FORMAT_VERSION = 1`) → [`context.py`](src/ragdoll/context.py); records JSONL (`schema_version = 1`) → [`records.py`](src/ragdoll/records.py); `manifest.json` (`manifest_version = 1`) → [`dataset/manifest.py`](src/ragdoll/dataset/manifest.py); `validation.json` → [`dataset/validate.py`](src/ragdoll/dataset/validate.py); `predictions.jsonl`, `metrics.json` → [`finetune/evaluate.py`](src/ragdoll/finetune/evaluate.py); `smoke.json` → [`smoke.py`](src/ragdoll/smoke.py). None is a stable public contract yet.
-- Environment variables: `RAGDOLL_REFERENCE_GGUF`, `RAGDOLL_REFERENCE_MODEL_DIR`, `RAGDOLL_RUNS_DIR` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
-- pytest: `--run-model` option, `model` marker, `reference_inference_config` fixture → [`tests/conftest.py`](tests/conftest.py), [`pyproject.toml`](pyproject.toml).
+- CLI: `python -m ragdoll.smoke [CONFIG] [--verbose]` → [`src/ragdoll/smoke.py`](src/ragdoll/smoke.py); `python -m ragdoll.dataset.build CONFIG` → [`src/ragdoll/dataset/build.py`](src/ragdoll/dataset/build.py); `python -m ragdoll.finetune.evaluate CONFIG [--verbose]` → [`src/ragdoll/finetune/evaluate.py`](src/ragdoll/finetune/evaluate.py); `python -m ragdoll.engine.ingest CONFIG` → [`src/ragdoll/engine/ingest.py`](src/ragdoll/engine/ingest.py); `python -m ragdoll.engine.answer CONFIG QUESTION [--json] [--verbose]` → [`src/ragdoll/engine/answer.py`](src/ragdoll/engine/answer.py); `python -m ragdoll.engine.retrieval_eval CONFIG` → [`src/ragdoll/engine/retrieval_eval.py`](src/ragdoll/engine/retrieval_eval.py).
+- Library: `ragdoll.paths.reference_gguf_path`, `reference_model_dir`, `runs_dir`, `cheetah_server_path` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py); `ragdoll.engine.store.GraphStore`, `ragdoll.engine.session.open_store`, `ragdoll.engine.query` (JSON queries), `ragdoll.engine.retrieval.Retriever`, `ragdoll.engine.answer.Engine` → [`src/ragdoll/engine/`](src/ragdoll/engine); `ragdoll.config.load_run_config`, `RunConfig`, `InferenceConfig` → [`src/ragdoll/config.py`](src/ragdoll/config.py); `ragdoll.runs.create_run_dir` → [`src/ragdoll/runs.py`](src/ragdoll/runs.py); `ragdoll.backends.gguf.GGUFModel` → [`src/ragdoll/backends/gguf.py`](src/ragdoll/backends/gguf.py).
+- File formats: run config TOML (`schema_version = 1`) → [`config.py`](src/ragdoll/config.py); `run.json` (`record_version = 1`) → [`runs.py`](src/ragdoll/runs.py); KG JSON (`format_version = 1`) → [`knowledge.py`](src/ragdoll/knowledge.py); context text (`CONTEXT_FORMAT_VERSION = 1`) and prompts (`PROMPT_FORMAT_VERSION = 1`) → [`context.py`](src/ragdoll/context.py); records JSONL (`schema_version = 1`) → [`records.py`](src/ragdoll/records.py); `manifest.json` (`manifest_version = 1`) → [`dataset/manifest.py`](src/ragdoll/dataset/manifest.py); `validation.json` → [`dataset/validate.py`](src/ragdoll/dataset/validate.py); `predictions.jsonl`, `metrics.json` → [`finetune/evaluate.py`](src/ragdoll/finetune/evaluate.py); `kg.json`, `ingest.json` → [`engine/ingest.py`](src/ragdoll/engine/ingest.py); `retrieval.jsonl`, `retrieval_metrics.json` → [`engine/retrieval_eval.py`](src/ragdoll/engine/retrieval_eval.py); graph query JSON (`op` = `search`/`about`/`neighbors`/`get`) → [`engine/query.py`](src/ragdoll/engine/query.py); cheetah store layout (labels, props, kv key `ragdoll:kg`) → [`engine/cheetah.py`](src/ragdoll/engine/cheetah.py); `smoke.json` → [`smoke.py`](src/ragdoll/smoke.py). None is a stable public contract yet.
+- Environment variables: `RAGDOLL_REFERENCE_GGUF`, `RAGDOLL_REFERENCE_MODEL_DIR`, `RAGDOLL_RUNS_DIR`, `RAGDOLL_CHEETAH_SERVER` → [`src/ragdoll/paths.py`](src/ragdoll/paths.py).
+- pytest: `--run-model` / `--run-cheetah` options, `model` / `cheetah` markers, `reference_inference_config` / `cheetah_server` fixtures → [`tests/conftest.py`](tests/conftest.py), [`pyproject.toml`](pyproject.toml).
 - CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 - Submodules: [`.gitmodules`](.gitmodules) (`thirds/cheetah`, branch `main`) → `sync_cheetah` in [`scripts/setup_env.sh`](scripts/setup_env.sh).
-- Training CLIs, engine CLI/HTTP API: none yet (Planned).
+- Training CLIs, engine HTTP API: none yet (Planned).
 
 ## Build, Run, Debug, and Release
 
-Prerequisites: macOS or Linux with bash, git, git-lfs (`brew install git-lfs`), Python ≥ 3.11.
+Prerequisites: macOS or Linux with bash, git, git-lfs (`brew install git-lfs`), Python ≥ 3.11; Go ≥ 1.24 for the cheetah server (optional: without it the memory store still works and cheetah tests skip).
 
 ```bash
-scripts/setup_env.sh                         # .venv + dev extras + cheetah pull + Q4_K_M GGUF (~5.7 GB, network)
+scripts/setup_env.sh                         # .venv + dev extras + cheetah pull/build/client + Q4_K_M GGUF (~5.7 GB, network)
 scripts/setup_env.sh --skip-model            # environment + cheetah pull, no model download
 scripts/setup_env.sh --skip-venv             # model only
 scripts/setup_env.sh --skip-venv --with-base # also BF16 base for fine-tuning (~19.3 GB)
@@ -472,6 +537,10 @@ source .venv/bin/activate
 .venv/bin/python -m ragdoll.smoke            # local inference smoke test (needs gguf extra + GGUF), writes runs/smoke/...
 .venv/bin/python -m ragdoll.dataset.build configs/toy-dataset.toml   # toy dataset, writes runs/dataset/...
 .venv/bin/python -m ragdoll.finetune.evaluate configs/toy-eval.toml  # GGUF baseline on it, writes runs/eval/... (~5 min)
+.venv/bin/python -m ragdoll.engine.ingest configs/toy-engine.toml    # engine graph (KG + docs), writes runs/engine/...
+.venv/bin/python -m ragdoll.engine.retrieval_eval configs/toy-retrieval.toml  # retrieval metrics, no model
+.venv/bin/python -m ragdoll.finetune.evaluate configs/toy-retrieval.toml      # GGUF on retrieved context (~1 min)
+.venv/bin/python -m ragdoll.engine.answer configs/toy-engine.toml "What happens if Pump P2 trips?"
 ```
 
 Checks (offline, no data mutation; the same commands run in CI):
@@ -490,6 +559,14 @@ Model checks (local only; load the 5.7 GB GGUF, ~30 s, need the `gguf` extra):
 .venv/bin/python -m ragdoll.smoke --verbose  # with llama.cpp logs
 ```
 
+cheetah checks (local only; start private servers, ~10 s, need the built binary and `cheetah_db`):
+
+```bash
+.venv/bin/pytest -q --run-cheetah
+```
+
+To use the cheetah store in a config, set `[engine] store = "cheetah"`; without `cheetah_port` each command starts and stops its own server (data under the run directory, or a temporary one).
+
 Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = downloaded, `-` = pointer only) and `git -C thirds/Qwen3.5-9B-GGUF rev-parse HEAD` for the commit to record. Inference problems: rerun the smoke CLI with `--verbose` (llama.cpp load and Metal logs) and read `runs/smoke/<latest>/smoke.json` (full prompts and raw outputs). Inside `thirds/cheetah/`, use cheetah's own commands from its `AGENTS.md`. Packaging and release: none yet. CI: see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Test Ownership Map
@@ -503,12 +580,14 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 - Context serializer and prompts (golden) → [`tests/test_context.py`](tests/test_context.py).
 - Record schema and JSONL → [`tests/test_records.py`](tests/test_records.py).
 - Dataset generation, validation, manifest, build CLI → [`tests/dataset/`](tests/dataset).
-- Metrics and evaluation harness → [`tests/finetune/`](tests/finetune).
+- Metrics and evaluation harness (all three modes) → [`tests/finetune/`](tests/finetune).
+- Dataset-directory reading → [`tests/test_dataset_files.py`](tests/test_dataset_files.py).
+- Engine: indexed text, stores, queries, retrieval, ingestion, sessions, answering, retrieval evaluation → [`tests/engine/`](tests/engine); cheetah backend parity → `cheetah`-marked tests in [`tests/engine/test_cheetah.py`](tests/engine/test_cheetah.py).
 - Dependency direction and lazy heavy imports → [`tests/test_architecture.py`](tests/test_architecture.py).
-- Model-test gating and fixtures → [`tests/conftest.py`](tests/conftest.py).
-- Setup script runtime behaviour (downloads, cheetah submodule init/update) → no automated test (manual verification only).
+- Model- and cheetah-test gating and fixtures → [`tests/conftest.py`](tests/conftest.py).
+- Setup script runtime behaviour (downloads, cheetah submodule init/update, server build, client install) → no automated test (manual verification only).
 - cheetah itself → its own tests in `thirds/cheetah/` (see its `AGENTS.md`).
-- Training, engine → no code, no tests yet.
+- Training, HTTP serving → no code, no tests yet.
 
 ## Data, Security, Privacy, and Compatibility Boundaries
 
@@ -518,6 +597,7 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 - **Personal data:** do not ingest personal data into datasets or the KG without an explicit decision recorded in [`ROADMAP.md`](ROADMAP.md).
 - **Compatibility:** no public API or file format is promised yet. Run configs (`schema_version`) and `run.json` (`record_version`) carry versions so later readers can detect old files. The dataset record schema and graph-context prompt format will become versioned contracts once introduced (Planned).
 - **Run outputs:** `smoke.json` and future reports store full prompts and outputs; never put secrets or personal data in prompts that a run records.
+- **Ingested documents:** every document gets the licence given in `[engine] document_licence`; ingest only documents whose licence allows it, and no personal data (same rule as the KG). cheetah data written by a private server lives in the run directory (`runs/…/cheetah/`, ignored) or a temporary directory.
 
 ## Current Status and Known Gaps
 
@@ -530,12 +610,14 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 - Strict TOML run configuration (`ragdoll.config`) and run directories with `run.json` provenance (`ragdoll.runs`).
 - Local GGUF inference (`ragdoll.backends.gguf`) verified on the reference model; smoke CLI `python -m ragdoll.smoke`; `gguf` extra pinned to `>=0.3.38,<0.4`.
 - KG model and JSON format (`ragdoll.knowledge`), shared context serializer and prompts (`ragdoll.context`), record schema (`ragdoll.records`).
-- Template dataset builder with validation and manifests (`python -m ragdoll.dataset.build`); evaluation harness with closed-book/with-context baselines (`python -m ragdoll.finetune.evaluate`); toy KG and configs.
+- Template dataset builder with validation and manifests (`python -m ragdoll.dataset.build`); evaluation harness with closed-book, with-context and retrieved baselines (`python -m ragdoll.finetune.evaluate`); toy KG, toy documents and configs.
+- Engine: memory and cheetah graph stores, document ingestion into sources + chunks, typed budgeted graph queries, hybrid lexical + graph retrieval with token-budgeted assembly, single-round answer CLI, retrieval evaluation CLI.
+- `scripts/setup_env.sh` builds `thirds/cheetah/cheetah-server` and installs `cheetah_db` (verified with go1.27.1 on macOS arm64); gated cheetah integration tests.
 - Dependency rules enforced by tests.
 
 ### Experimental / Scaffold
 
-- `ragdoll.engine` — docstring only.
+- Model query planning: none; the answer loop retrieves once per question.
 - `ml` extra — declared, unpinned, resolves on 3.14 but never installed.
 - CI workflow — added, not yet run on GitHub.
 
@@ -544,15 +626,17 @@ Debugging the model clone: `git -C thirds/Qwen3.5-9B-GGUF lfs ls-files` (`*` = d
 - No verified loader for the base model in transformers (`ml` extra).
 - GGUF chat template not compared with the base model's template (see pitfall).
 - No real knowledge domain, no teacher-LLM data, no LLM-as-judge; metrics are string-based.
-- No graph store or retrieval, so no naive-retrieval baseline yet (with-context mode uses the record's gold context plus distractors).
+- No embedding similarity in retrieval; no entity/fact/procedure extraction from documents; no path or step-condition queries.
+- Retrieval numbers come from template questions over a 46-node toy graph; no real-domain retrieval measurement yet.
+- `unanswerable` records are skipped under real retrieval (see pitfall).
 - No commit-message conventions, no automated test of the setup script.
-- cheetah server build and `cheetah_db` client install are manual; nothing in ragdoll calls cheetah yet.
+- cheetah needs Go ≥ 1.24 locally; CI does not build it or run `cheetah` tests.
 - Fine-tuning hardware/approach undecided (see *Memory budget*).
 
 ### Near-Term Priorities
 
 1. Push and confirm the CI workflow passes on GitHub (phase 0).
-2. Decide the first knowledge domain and its sources, and the teacher LLM (phase 1 open decisions); then add document → KG ingestion and teacher-LLM builders.
+2. Decide the first knowledge domain and its sources, and the teacher LLM (phase 1 open decisions); then add teacher-LLM builders and entity/fact extraction on top of document ingestion, and measure retrieval on that domain.
 3. Compare the GGUF and base-model chat templates, then choose the training approach and library (phase 2 open decisions).
 
 ## Task Start and Handoff Checklist

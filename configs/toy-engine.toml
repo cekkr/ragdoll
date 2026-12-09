@@ -1,0 +1,23 @@
+# Engine over the toy KG plus the toy documents (python -m ragdoll.engine.ingest,
+# python -m ragdoll.engine.answer). The memory store needs no server; set
+# store = "cheetah" to use a private cheetah-server (built by scripts/setup_env.sh).
+schema_version = 1
+name = "toy-engine"
+kind = "engine"
+seed = 0
+
+[inference]
+n_ctx = 4096
+max_tokens = 384
+temperature = 0.0
+enable_thinking = false
+
+[engine]
+kg_path = "../examples/toy-kg.json"
+documents = ["../examples/toy-docs"]
+document_licence = "Apache-2.0"
+store = "memory"
+
+[retrieval]
+top_k = 8
+token_budget = 1024

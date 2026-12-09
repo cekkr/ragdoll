@@ -10,11 +10,12 @@ The Python package lives in `src/ragdoll/`:
 - `ragdoll.finetune` — fine-tuning and evaluation
 - `ragdoll.engine` — graph queries, retrieval and the request interface
 
-The knowledge graph backend candidate is
-[cheetah](https://github.com/Geckos-Ink/cheetah), cloned into `thirds/cheetah/`.
+The knowledge graph backend is [cheetah](https://github.com/Geckos-Ink/cheetah),
+a git submodule in `thirds/cheetah/` (an in-process store is available too).
 
 Status: early (environment, local GGUF inference, knowledge-graph format, dataset
-pipeline and baseline evaluation; no training or retrieval engine yet). See [ROADMAP.md](ROADMAP.md) for the plan and
+pipeline, baseline evaluation, document ingestion and graph retrieval; no
+training yet). See [ROADMAP.md](ROADMAP.md) for the plan and
 [AGENTS.md](AGENTS.md) for the contributor/agent reference.
 
 ## Quick start
@@ -41,5 +42,14 @@ Toy end-to-end run (fictional knowledge graph → dataset → baseline evaluatio
 .venv/bin/python -m ragdoll.finetune.evaluate configs/toy-eval.toml
 ```
 
-Checks: `.venv/bin/pytest -q` (offline); `.venv/bin/pytest -q --run-model` also
-loads the local GGUF.
+Toy engine run (KG + documents → retrieval → answer with citations):
+
+```bash
+.venv/bin/python -m ragdoll.engine.ingest configs/toy-engine.toml
+.venv/bin/python -m ragdoll.engine.retrieval_eval configs/toy-retrieval.toml
+.venv/bin/python -m ragdoll.engine.answer configs/toy-engine.toml "What happens if Pump P2 trips?"
+```
+
+Checks: `.venv/bin/pytest -q` (offline); `--run-model` also loads the local GGUF,
+`--run-cheetah` starts a local cheetah server (built by `scripts/setup_env.sh`,
+needs Go >= 1.24).

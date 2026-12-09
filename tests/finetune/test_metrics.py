@@ -4,10 +4,11 @@ import pytest
 
 from ragdoll import paths
 from ragdoll.config import DatasetConfig
-from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT
+from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle
 from ragdoll.dataset.synthetic import generate_records
 from ragdoll.finetune.metrics import (
     CLOSED_BOOK,
+    RETRIEVED,
     WITH_CONTEXT,
     Score,
     aggregate,
@@ -123,3 +124,16 @@ def test_aggregate():
     assert result["m"]["all"]["invalid_citations"] == 1.0
     with pytest.raises(ValueError):
         score_answer(None, "x", mode="open_book")
+
+
+def test_retrieved_mode_scores_against_the_retrieved_bundle(records):
+    r = records["fact_qa.f-zorvex7-open"]
+    kg = load_kg(paths.REPO_ROOT / "examples" / "toy-kg.json")
+    shown = ContextBundle.from_graph(kg, ["f-zorvex7-open", "f-p2-flow"])
+    answer = "42 kPa [f-zorvex7-open] [f-p2-flow] [f-kaltra-hq]"
+    score = score_answer(r, answer, mode=RETRIEVED, context=shown)
+    assert score.answer_correct and score.citation_recall == 1.0
+    assert score.invalid_citations == 1  # f-kaltra-hq was not retrieved
+    assert score.refusal_correct is True
+    with pytest.raises(ValueError, match="retrieved context"):
+        score_answer(r, answer, mode=RETRIEVED)

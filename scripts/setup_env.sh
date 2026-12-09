@@ -8,7 +8,10 @@
 #   4. Optionally (--with-base) clone the full BF16 base model, which is what
 #      fine-tuning needs: GGUF files are inference-only.
 #   5. Check out the cheetah submodule (graph database) in thirds/cheetah if it
-#      is not checked out yet (--update also fast-forwards an existing one).
+#      is not checked out yet (--update also fast-forwards an existing one),
+#      build its server (thirds/cheetah/cheetah-server, needs Go >= 1.24) when
+#      the binary is missing or older than its sources, and install its Python
+#      client (cheetah_db) into the virtualenv in editable mode.
 #
 # Run from anywhere: paths are resolved against the repository root.
 # Model steps contact huggingface.co. Q4_K_M is ~5.7 GB; the base is ~19.3 GB.
@@ -25,6 +28,7 @@ VENV_DIR="${REPO_ROOT}/.venv"
 GGUF_DIR="${REPO_ROOT}/thirds/${GGUF_REPO#*/}"
 BASE_DIR="${REPO_ROOT}/thirds/${MODEL_ID#*/}"
 CHEETAH_DIR="${REPO_ROOT}/thirds/cheetah"
+CHEETAH_SERVER="${CHEETAH_DIR}/cheetah-server"
 EXTRAS="dev"
 PYTHON_BIN=""
 DO_VENV=1
@@ -32,6 +36,7 @@ DO_GGUF=1
 DO_BASE=0
 DO_UPDATE=0
 DO_CHEETAH=1
+DO_CHEETAH_BUILD=1
 
 usage() {
   cat <<EOF
@@ -55,7 +60,10 @@ Full-precision base model (${MODEL_ID}, needed for fine-tuning):
   --base-dest DIR   Checkout directory (default: thirds/${MODEL_ID#*/})
 
 Graph database (cheetah, git submodule at thirds/cheetah):
-  --skip-cheetah    Do not initialize or update the submodule
+  --skip-cheetah    Do not initialize, update, build or install cheetah
+  --skip-cheetah-build
+                    Initialize/update the submodule and install the client,
+                    but do not build the server (no Go toolchain needed)
 
 Other:
   --skip-model      Same as --skip-gguf and no --with-base
@@ -91,6 +99,7 @@ while [[ $# -gt 0 ]]; do
     --base-dest) BASE_DIR="$(abspath "${2:?--base-dest needs a value}")"; shift 2 ;;
     --skip-model) DO_GGUF=0; DO_BASE=0; shift ;;
     --skip-cheetah) DO_CHEETAH=0; shift ;;
+    --skip-cheetah-build) DO_CHEETAH_BUILD=0; shift ;;
     --update) DO_UPDATE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -254,12 +263,45 @@ sync_cheetah() {
   log "cheetah ready: ${CHEETAH_DIR} @ $(git -C "$CHEETAH_DIR" rev-parse --short HEAD)"
 }
 
+# Rebuild only when the binary is missing or a Go source / go.mod is newer, so
+# re-running the script is cheap. A failed build stops the script: a stale
+# binary would silently serve an older protocol.
+build_cheetah() {
+  if ! command -v go >/dev/null 2>&1; then
+    warn "Go not found: cheetah-server not built (install Go >= 1.24, or use the memory store)"
+    return
+  fi
+  local newer=""
+  if [[ -x "$CHEETAH_SERVER" ]]; then
+    newer="$(find "${CHEETAH_DIR}/src" "${CHEETAH_DIR}/go.mod" -newer "$CHEETAH_SERVER" \
+      \( -name '*.go' -o -name 'go.mod' \) -print 2>/dev/null)"
+    if [[ -z "$newer" ]]; then
+      log "cheetah-server is up to date"
+      return
+    fi
+  fi
+  log "Building cheetah-server with $(go env GOVERSION)"
+  (cd "$CHEETAH_DIR" && go build -o "$CHEETAH_SERVER" ./src) || die "cheetah-server build failed"
+}
+
+install_cheetah_client() {
+  local vpy="${VENV_DIR}/bin/python"
+  if [[ ! -x "$vpy" ]]; then
+    warn "no virtualenv at ${VENV_DIR}: cheetah_db client not installed"
+    return
+  fi
+  log "Installing the cheetah_db client (editable) into ${VENV_DIR#"${REPO_ROOT}/"}"
+  "$vpy" -m pip install --quiet -e "${CHEETAH_DIR}/binders/python"
+}
+
 # --- Main ---------------------------------------------------------------------
 
 if [[ "$DO_VENV" -eq 1 ]]; then setup_venv; fi
 if [[ "$DO_CHEETAH" -eq 1 ]]; then
   command -v git >/dev/null 2>&1 || die "git is required"
   sync_cheetah
+  if [[ "$DO_CHEETAH_BUILD" -eq 1 ]]; then build_cheetah; fi
+  install_cheetah_client
 fi
 if [[ "$DO_GGUF" -eq 1 || "$DO_BASE" -eq 1 ]]; then require_git_lfs; fi
 if [[ "$DO_GGUF" -eq 1 ]]; then fetch_gguf; fi

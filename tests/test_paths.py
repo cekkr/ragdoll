@@ -19,6 +19,7 @@ def test_repo_root_contains_project_files():
         f'GGUF_REPO="{paths.REFERENCE_GGUF_REPO}"',
         f'GGUF_QUANT="{paths.REFERENCE_GGUF_QUANT}"',
         'CHEETAH_DIR="${REPO_ROOT}/thirds/cheetah"',
+        'CHEETAH_SERVER="${CHEETAH_DIR}/cheetah-server"',
     ],
 )
 def test_setup_script_constants_match_paths(line):
@@ -27,6 +28,17 @@ def test_setup_script_constants_match_paths(line):
 
 def test_cheetah_dir():
     assert paths.CHEETAH_DIR == paths.THIRDS_DIR / "cheetah"
+
+
+def test_default_cheetah_server_path(monkeypatch):
+    monkeypatch.delenv(paths.CHEETAH_SERVER_ENV, raising=False)
+    assert paths.cheetah_server_path().parent == paths.CHEETAH_DIR
+    assert paths.cheetah_server_path().name.startswith("cheetah-server")
+
+
+def test_cheetah_server_override(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv(paths.CHEETAH_SERVER_ENV, str(tmp_path / "srv"))
+    assert paths.cheetah_server_path() == tmp_path / "srv"
 
 
 def test_default_gguf_path(monkeypatch):

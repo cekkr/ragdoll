@@ -42,7 +42,8 @@ Exit criteria: a versioned dataset with train/validation/test splits, a validati
 - [ ] **Builders with teacher LLMs:** question/answer synthesis from KG subgraphs, paraphrasing, hard negatives, distractor context; prompts versioned in the repo; generation parameters recorded per record.
 - [ ] **Validation:** schema checks, exact and near-duplicate detection, cross-split leakage checks, answer-grounding checks (answer supported by provided context), teacher/LLM-as-judge grading with sampled human review, licence/terms filter. Done in `ragdoll.dataset.validate`: schema, licences, citation grounding, answer keys, procedure steps, group leakage, exact and MinHash near-duplicates, split coverage. Missing: LLM-as-judge and human review.
 - [x] **Dataset versioning and manifests** (hashes, counts per task type, sources, generator versions): `manifest.json` with a content-addressed `dataset_version`.
-- [ ] **Document → KG ingestion** for the first real domain (rule-based and LLM-assisted), feeding both datasets and the engine.
+- [ ] **Document → KG ingestion** for the first real domain (rule-based and LLM-assisted), feeding both datasets and the engine. Started in phase 3: `ragdoll.engine.ingest` turns documents into sources + chunks; entity/fact/procedure extraction still needs a teacher LLM.
+- [ ] **Retrieval-aware unanswerable records:** an `unanswerable` record withholds a fact that is still in the graph, so real retrieval finds it; retrieval modes skip these records today. Generate unanswerable questions about facts absent from the graph (or mark records as gold-context-only).
 - [ ] Records embed their context subgraph; measure file size at realistic distractor counts and switch to KG references + pinned KG version if needed.
 - [?] Domain(s) of the first knowledge base and its source documents.
 - [?] Teacher LLM(s), and whether their terms allow training on outputs.
@@ -53,7 +54,7 @@ Exit criteria: a versioned dataset with train/validation/test splits, a validati
 Exit criteria: a fine-tuned model that beats the recorded baselines on the held-out test split, with a reproducible run record and an exported GGUF.
 
 - [ ] **Evaluation harness first:** metrics for answer correctness, grounding/faithfulness, citation accuracy, procedure step accuracy/order, correct refusal on insufficient context, query-generation validity; run against the GGUF and HF backends. Done: `ragdoll.finetune.evaluate` + `metrics` (answer keys, refusal, citation recall/precision/validity, step recall/order) on GGUF. Missing: LLM-as-judge faithfulness, query-generation validity, HF backend.
-- [ ] **Baselines:** unmodified reference model without retrieval, and with naive retrieval, recorded per dataset version. Recorded for the toy dataset (closed-book and gold-context modes; see AGENTS.md); naive retrieval needs the phase 3 engine.
+- [ ] **Baselines:** unmodified reference model without retrieval, and with naive retrieval, recorded per dataset version. Recorded for the toy dataset: closed-book, gold-context and retrieved-context modes (`retrieved` uses the phase 3 engine; see AGENTS.md).
 - [ ] **Supervised fine-tuning** with parameter-efficient adapters (LoRA/QLoRA) on the BF16 base (`--with-base`).
 - [ ] **Run records:** base model commit, dataset version, config, seed, library versions, metrics. `run.json` (`ragdoll.runs`) already covers config, seed, ragdoll/submodule commits, GGUF clone commit and library versions; add the base model commit, dataset version and metrics.
 - [ ] **Export:** merge adapter → convert to GGUF → quantize (Q4_K_M default) → re-run evaluation on the quantized model (quantization can erase small gains).
@@ -66,23 +67,27 @@ Exit criteria: a fine-tuned model that beats the recorded baselines on the held-
 
 Exit criteria: ingestion of a document set into the KG and retrieval quality measured on the dataset test split.
 
-- [ ] Graph store abstraction with one backend first.
-- [ ] Ingestion pipeline: documents → chunks → entities/relations/procedures (rule-based and LLM-assisted), with provenance.
-- [ ] Graph query layer: typed query operations the model can emit (neighbourhood, path, procedure lookup, filtered search) with validation and limits.
-- [ ] Hybrid retrieval: graph traversal + embedding similarity, with re-ranking.
-- [ ] Context assembly using the shared serializer, with a token budget.
-- [?] Graph backend: cheetah (`thirds/cheetah/`, Go server + `cheetah_db` Python client, graph queries and associative recall) is the leading candidate; confirm against the phase 3 needs (typed procedure graphs, provenance, hybrid retrieval) before committing to it. Embedding model also open.
-- [ ] If cheetah is chosen: automate the server build (`go build`, Go ≥ 1.24) and editable install of `thirds/cheetah/binders/python` in `scripts/setup_env.sh`; add a gated integration test that starts a local server.
-- [ ] Feed general cheetah fixes/features found during ragdoll work back to cheetah `main` (policy in `AGENTS.md`).
+Status: exit criteria met on the toy data (2026-12-09): `examples/toy-docs/` is ingested next to the toy KG and `python -m ragdoll.engine.retrieval_eval` measures retrieval on the toy test split for both stores. A real domain is still needed for meaningful numbers.
+
+- [x] Graph store abstraction (`ragdoll.engine.store.GraphStore`) with two backends: in-process `MemoryGraphStore` (BM25) and `CheetahGraphStore` (cheetah server, `GRAPH_RECALL` lexical seeds); backend-agnostic tests compare them.
+- [ ] Ingestion pipeline: documents → chunks → entities/relations/procedures (rule-based and LLM-assisted), with provenance. Done: Markdown/text documents → one source + paragraph-packed chunks each, stable ids, merged with a KG file (`ragdoll.engine.ingest`). Missing: entity/relation/procedure extraction (needs the phase 1 teacher LLM).
+- [ ] Graph query layer: typed query operations the model can emit (neighbourhood, path, procedure lookup, filtered search) with validation and limits. Done: `search`, `about` (with predicate filter), `neighbors`, `get` with strict JSON parsing, per-query limits, a per-request query/node budget and a trace (`ragdoll.engine.query`). Missing: path queries, procedure step lookup by condition, and the model emitting queries (phase 4).
+- [ ] Hybrid retrieval: graph traversal + embedding similarity, with re-ranking. Done: lexical search → entity anchors → `about` expansion with hop decay → noisy-OR re-ranking (`ragdoll.engine.retrieval`). Missing: embedding similarity.
+- [x] Context assembly using the shared serializer, with a token budget (`Retriever.assemble`: rank order, skip what does not fit; model tokenizer when loaded, conservative estimate otherwise).
+- [x] Graph backend: cheetah, with the in-process memory store kept as the reference and test backend (decided 2026-12-09, see *Decisions*).
+- [?] Embedding model for dense similarity (none chosen; cheetah has no vector index, so it would be ragdoll-side or a cheetah feature).
+- [x] Automate the cheetah server build (`go build`, Go ≥ 1.24) and editable install of `thirds/cheetah/binders/python` in `scripts/setup_env.sh`; gated integration tests (`pytest --run-cheetah`) start a local server.
+- [ ] Feed general cheetah fixes/features found during ragdoll work back to cheetah `main` (policy in `AGENTS.md`). Done: pip-installable Python binder (SPDX licence). Candidates: configurable per-node term-index caps (today ~12 id/label + 20 property + 20 reference tokens, which limits long chunks); an IDF-aware, additive lexical score in `GRAPH_RECALL` (ragdoll re-scores seeds client-side today); `GRAPH_RECALL` filtering by label.
+- [ ] Retrieval quality on a real domain: tune `[retrieval]` (anchors, hops, decay, top_k) on a validation split; add a per-question query budget report.
 
 ## Phase 4 — Request interface and serving
 
 Exit criteria: a user can ask a question through the interface and receive an answer with cited graph sources, served entirely locally.
 
-- [ ] Request loop: question → query planning by the model → graph queries → context assembly → answer with citations; bounded number of query rounds.
-- [ ] CLI interface.
+- [ ] Request loop: question → query planning by the model → graph queries → context assembly → answer with citations; bounded number of query rounds. Done: single-round loop without model query planning (`ragdoll.engine.answer.Engine`: retrieve → shared prompt → answer → citation check).
+- [ ] CLI interface. Done: `python -m ragdoll.engine.answer CONFIG QUESTION [--json]`; missing: interactive session, query planning.
 - [ ] HTTP API.
-- [ ] Observability: per-request trace of queries, retrieved nodes and prompt sizes.
+- [ ] Observability: per-request trace of queries, retrieved nodes and prompt sizes. Done for retrieval (`Retrieval.to_dict()`: query trace, ranking, skipped items, context tokens; printed by `--json`).
 - [?] Serving backend (llama.cpp server / llama-cpp-python / MLX / vLLM).
 
 ## Phase 5 — Continuous improvement
@@ -104,3 +109,6 @@ Record decisions here as they are made (date, decision, reason), and reflect the
 - 2026-12-09 — GGUF inference goes through `ragdoll.backends.gguf.GGUFModel`, which renders prompts itself from the GGUF's chat template instead of using llama-cpp-python's chat-completion API. Reason: the exact prompt string must be inspectable (training/inference parity) and `enable_thinking` must be controllable per request.
 - 2026-12-09 — Keep Python 3.14 for the development venv: the `gguf` extra works on it and the `ml` extra resolves to binary wheels. Revisit if `ml` fails to install or load.
 - 2026-12-09 — Three subpackages with one-way dependencies (dataset → files → finetune → model artifacts → engine); facts live in the graph, skills are trained into the weights. Reason: keeps knowledge updatable without retraining and keeps each part testable on its own.
+- 2026-12-09 — KG backend: cheetah (`CheetahGraphStore`), behind the `GraphStore` interface, with the in-process `MemoryGraphStore` as the reference and test backend; `[engine] store` picks one. Reason: cheetah's graph and term recall cover typed edges and lexical seeding, it is local and dependency-free; the memory store keeps tests offline and gives a second implementation to compare against. Search scores are re-computed client-side (IDF-weighted sum of per-term activations) because the server's noisy-OR score saturates.
+- 2026-12-09 — `ragdoll.finetune` may import `ragdoll.engine` (the `retrieved` evaluation mode uses the real retriever); the engine still imports neither dataset nor finetune. Dataset-directory reading moved to the shared `ragdoll.dataset_files` so both can use it.
+- 2026-12-09 — Retrieval evaluation and `retrieved`-mode evaluation skip `unanswerable` records: their withheld fact is in the graph, so retrieving it is correct. Revisit when the dataset generates retrieval-aware unanswerable questions.

@@ -16,10 +16,11 @@ Example::
     n_ctx = 4096
     max_tokens = 64
 
-Sections: ``[inference]`` (all kinds), ``[dataset]`` (required for
-``kind = "dataset"``), ``[eval]`` (required for ``kind = "eval"``). Sections for
-fine-tuning and the engine are added here when those parts land, so every part
-reads the same format. TOML arrays become tuples.
+Sections: ``[inference]`` and ``[retrieval]`` (all kinds, defaults apply),
+``[dataset]`` (required for ``kind = "dataset"``), ``[eval]`` (required for
+``kind = "eval"``), ``[engine]`` (required for ``kind = "engine"`` and for the
+``retrieved`` evaluation mode). A section for fine-tuning is added here when
+that part lands, so every part reads the same format. TOML arrays become tuples.
 """
 
 from __future__ import annotations
@@ -44,8 +45,14 @@ RUN_KINDS = ("smoke", "dataset", "finetune", "eval", "engine")
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
-#: Evaluation modes: answer without any context, or with the record's context.
-EVAL_MODES = ("closed_book", "with_context")
+#: Evaluation modes: answer without any context, with the record's own context,
+#: or with the context the engine retrieves from its graph store.
+EVAL_MODES = ("closed_book", "with_context", "retrieved")
+
+#: Graph store backends of the engine.
+STORE_BACKENDS = ("memory", "cheetah")
+
+_DB_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
 class ConfigError(ValueError):
@@ -131,8 +138,8 @@ class EvalConfig:
     #: Name of a dataset run; its latest run directory is used.
     dataset_run: str | None = None
     split: str = "test"
-    #: Subset of EVAL_MODES to run, in this order.
-    modes: tuple[str, ...] = EVAL_MODES
+    #: Subset of EVAL_MODES to run, in this order (``retrieved`` needs ``[engine]``).
+    modes: tuple[str, ...] = ("closed_book", "with_context")
     #: Evaluate only the first N records of the split.
     limit: int | None = None
 
@@ -150,6 +157,73 @@ class EvalConfig:
 
 
 @dataclass(frozen=True)
+class EngineConfig:
+    """Knowledge sources and graph store of the engine (ragdoll.engine)."""
+
+    #: Knowledge-graph JSON file loaded into the store.
+    kg_path: Path | None = None
+    #: Text/Markdown files or directories (``*.md``, ``*.txt``) ingested as chunks.
+    documents: tuple[Path, ...] = ()
+    #: Licence of the documents; required when ``documents`` is set.
+    document_licence: str | None = None
+    #: Target chunk length in words (paragraphs are never split below it).
+    chunk_words: int = 60
+    #: Store backend: one of :data:`STORE_BACKENDS`.
+    store: str = "memory"
+    #: cheetah server address; without a port a private local server is started.
+    cheetah_host: str = "127.0.0.1"
+    cheetah_port: int | None = None
+    #: cheetah database the graph is written to (reset when the graph changes).
+    cheetah_database: str = "ragdoll"
+
+    def __post_init__(self) -> None:
+        _check(
+            self.kg_path is not None or bool(self.documents),
+            "engine: set kg_path and/or documents",
+        )
+        _check(
+            not self.documents or bool(self.document_licence),
+            "engine.document_licence is required with engine.documents",
+        )
+        _check(10 <= self.chunk_words <= 1000, "engine.chunk_words must be in [10, 1000]")
+        _check(self.store in STORE_BACKENDS, f"engine.store must be one of {STORE_BACKENDS}")
+        _check(
+            self.cheetah_port is None or 0 < self.cheetah_port < 65536,
+            "engine.cheetah_port must be in [1, 65535]",
+        )
+        _check(
+            _DB_NAME_RE.fullmatch(self.cheetah_database) is not None,
+            "engine.cheetah_database must be 1-64 letters, digits, '_' or '-'",
+        )
+
+
+@dataclass(frozen=True)
+class RetrievalConfig:
+    """How the engine retrieves context (ragdoll.engine.retrieval)."""
+
+    #: Lexical candidates fetched per question (at most 64, the query-layer limit).
+    search_limit: int = 16
+    #: Best lexical items whose entities seed the graph expansion.
+    anchors: int = 4
+    #: Graph expansion depth through entities; 0 retrieves lexically only.
+    hops: int = 1
+    #: Activation kept per hop (an item reached in one hop scores anchor x decay).
+    hop_decay: float = 0.5
+    #: Most items in the context.
+    top_k: int = 8
+    #: Most tokens of rendered context (``serialize_context``) handed to the model.
+    token_budget: int = 1024
+
+    def __post_init__(self) -> None:
+        _check(1 <= self.search_limit <= 64, "retrieval.search_limit must be in [1, 64]")
+        _check(0 <= self.anchors <= 64, "retrieval.anchors must be in [0, 64]")
+        _check(0 <= self.hops <= 3, "retrieval.hops must be in [0, 3]")
+        _check(0 < self.hop_decay <= 1, "retrieval.hop_decay must be in (0, 1]")
+        _check(1 <= self.top_k <= 64, "retrieval.top_k must be in [1, 64]")
+        _check(self.token_budget >= 16, "retrieval.token_budget must be >= 16")
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Top-level configuration of one run."""
 
@@ -162,8 +236,10 @@ class RunConfig:
     #: Configuration format version; must equal :data:`CONFIG_SCHEMA_VERSION`.
     schema_version: int = CONFIG_SCHEMA_VERSION
     inference: InferenceConfig = field(default_factory=InferenceConfig)
+    retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
     dataset: DatasetConfig | None = None
     eval: EvalConfig | None = None
+    engine: EngineConfig | None = None
 
     def __post_init__(self) -> None:
         _check(
@@ -184,6 +260,14 @@ class RunConfig:
         )
         _check(
             self.kind != "eval" or self.eval is not None, 'kind "eval" requires an [eval] section'
+        )
+        _check(
+            self.kind != "engine" or self.engine is not None,
+            'kind "engine" requires an [engine] section',
+        )
+        _check(
+            self.eval is None or "retrieved" not in self.eval.modes or self.engine is not None,
+            'eval mode "retrieved" requires an [engine] section',
         )
 
 

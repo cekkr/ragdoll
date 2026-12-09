@@ -6,13 +6,14 @@ import pytest
 
 from ragdoll import paths
 from ragdoll.backends.gguf import Completion
-from ragdoll.config import EvalConfig, run_config_from_dict
+from ragdoll.config import run_config_from_dict
 from ragdoll.context import DO_NOT_KNOW
 from ragdoll.dataset import build
 from ragdoll.finetune import evaluate
 from ragdoll.records import read_records, split_path
 
 TOY_DATASET = paths.REPO_ROOT / "configs" / "toy-dataset.toml"
+TOY_KG = paths.REPO_ROOT / "examples" / "toy-kg.json"
 
 
 @pytest.fixture
@@ -75,40 +76,59 @@ def test_limit_split_and_modes(dataset_dir):
     }
 
 
-def test_dataset_errors(dataset_dir, tmp_path, capsys):
-    with pytest.raises(evaluate.DatasetError, match="no dataset run named 'nope'"):
-        evaluate.resolve_dataset(eval_config(dataset_run="nope").eval)
-    with pytest.raises(evaluate.DatasetError, match="not a dataset directory"):
-        evaluate.resolve_dataset(EvalConfig(dataset_dir=tmp_path))
-
+def test_cli_reports_dataset_errors(dataset_dir, tmp_path, capsys):
     manifest_path = dataset_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["formats"]["prompt"] = 99
-    manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(evaluate.DatasetError, match="differ from this code"):
-        evaluate.load_dataset(dataset_dir, "test")
-    manifest["formats"]["prompt"] = 1
     manifest["validation"]["ok"] = False
     manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(evaluate.DatasetError, match="failed validation"):
-        evaluate.load_dataset(dataset_dir, "test")
-
     config = tmp_path / "e.toml"
     config.write_text('name = "e"\nkind = "eval"\n[eval]\ndataset_run = "toy-dataset"\n')
     assert evaluate.main([str(config)]) == 2
     assert "failed validation" in capsys.readouterr().err
 
 
-@pytest.mark.model
-def test_reference_model_on_two_records(reference_inference_config, dataset_dir):
+def question_oracle(dataset_dir, split="test"):
+    """Fake model: the reference answer of whatever question it is asked.
+
+    An unanswerable record repeats its fact_qa twin's question; the answerable
+    record's answer wins, since retrieval finds the withheld fact.
+    """
+    records = read_records(split_path(dataset_dir, split))
+    answers = {r.question: r.answer for r in records if r.answerable}
+
+    def chat(messages):
+        question = messages[-1]["content"].rsplit("Question: ", 1)[1]
+        text = answers.get(question, DO_NOT_KNOW)
+        return Completion(text, None, text, messages[-1]["content"], 10, 5, "stop")
+
+    return chat
+
+
+def test_retrieved_mode(dataset_dir):
     config = run_config_from_dict(
         {
-            "name": "t-model",
+            "name": "t-retrieved",
             "kind": "eval",
-            "inference": {"n_ctx": 2048, "max_tokens": 200},
-            "eval": {"dataset_run": "toy-dataset", "modes": ["with_context"], "limit": 2},
+            "eval": {"dataset_run": "toy-dataset", "modes": ["retrieved"]},
+            "engine": {"kg_path": str(TOY_KG)},
         }
     )
-    run_dir = evaluate.run(config)
+    run_dir = evaluate.run(config, chat=question_oracle(dataset_dir))
+    records = read_records(split_path(dataset_dir, "test"))
+    predictions = [
+        json.loads(line) for line in (run_dir / evaluate.PREDICTIONS_FILE).read_text().splitlines()
+    ]
+    retrieved = [p for p in predictions if p["mode"] == "retrieved"]
+    assert len(retrieved) == sum(r.answerable for r in records)  # unanswerable skipped
+    assert all(p["context_items"] for p in retrieved)
     metrics = json.loads((run_dir / evaluate.METRICS_FILE).read_text())
-    assert metrics["metrics"]["with_context"]["all"]["n"] == 2
+    cell = metrics["metrics"]["retrieved"]["all"]
+    assert cell["answer_correct"] == 1.0
+    assert cell["invalid_citations"] == 0.0  # the toy test split retrieves every gold item
+    assert metrics["graph"]["kg_id"] == "toy-brennmoor"
+
+
+def test_retrieved_mode_needs_a_retriever(dataset_dir):
+    records = read_records(split_path(dataset_dir, "test"))
+    with pytest.raises(ValueError, match="retrieve function"):
+        evaluate.evaluate_records(records, ["retrieved"], question_oracle(dataset_dir))

@@ -38,6 +38,9 @@ THIRDS_DIR = REPO_ROOT / "thirds"
 #: sync by scripts/setup_env.sh. Its Python client is in binders/python.
 CHEETAH_DIR = THIRDS_DIR / "cheetah"
 
+#: Environment variable overriding the cheetah-server binary.
+CHEETAH_SERVER_ENV = "RAGDOLL_CHEETAH_SERVER"
+
 #: Environment variable overriding the root of run outputs.
 RUNS_DIR_ENV = "RAGDOLL_RUNS_DIR"
 
@@ -85,3 +88,17 @@ def runs_dir() -> Path:
     if override:
         return Path(override).expanduser().resolve()
     return RUNS_DIR
+
+
+def cheetah_server_path() -> Path:
+    """Return the cheetah-server binary the engine starts for a private local server.
+
+    Uses ``$RAGDOLL_CHEETAH_SERVER`` when set, otherwise
+    ``thirds/cheetah/cheetah-server`` as built by ``scripts/setup_env.sh``
+    (``cheetah-server.exe`` on Windows, matching the cheetah launcher).
+    """
+    override = os.environ.get(CHEETAH_SERVER_ENV)
+    if override:
+        return Path(override).expanduser().resolve()
+    name = "cheetah-server.exe" if os.name == "nt" else "cheetah-server"
+    return CHEETAH_DIR / name

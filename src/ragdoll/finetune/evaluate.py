@@ -5,7 +5,9 @@
 Reads a ``kind = "eval"`` run config, loads the dataset split through the
 shared record schema (ragdoll.records; never ragdoll.dataset), runs every
 record in each mode (``closed_book``: question only; ``with_context``: the
-record's retrieved context, rendered by the shared serializer), scores the
+record's gold context plus distractors; ``retrieved``: what the engine
+retrieves from the ``[engine]`` graph, answerable records only — all rendered
+by the shared serializer), scores the
 answers (ragdoll.finetune.metrics) and writes into ``runs/eval/<UTC>-<name>/``::
 
     run.json  predictions.jsonl  metrics.json
@@ -26,62 +28,28 @@ import json
 import sys
 import time
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel, ModelLoadError
-from ragdoll.config import ConfigError, EvalConfig, RunConfig, load_run_config
-from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
-from ragdoll.finetune.metrics import WITH_CONTEXT, aggregate, score_answer
-from ragdoll.records import (
-    MANIFEST_FILE,
-    RECORD_SCHEMA_VERSION,
-    Record,
-    RecordError,
-    read_records,
-    split_path,
-)
-from ragdoll.runs import create_run_dir, latest_run, write_json
+from ragdoll.config import ConfigError, RunConfig, load_run_config
+from ragdoll.context import ContextBundle, build_messages
+from ragdoll.dataset_files import DatasetError, check_graph, load_dataset, resolve_dataset
+from ragdoll.engine.ingest import IngestError, build_engine_kg
+from ragdoll.engine.retrieval import Retriever, estimate_tokens
+from ragdoll.engine.session import open_store
+from ragdoll.engine.store import GraphStoreError, kg_info
+from ragdoll.finetune.metrics import RETRIEVED, WITH_CONTEXT, aggregate, score_answer
+from ragdoll.paths import REPO_ROOT
+from ragdoll.records import Record, RecordError
+from ragdoll.runs import create_run_dir, write_json
 
 PREDICTIONS_FILE = "predictions.jsonl"
 METRICS_FILE = "metrics.json"
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
-
-
-class DatasetError(ValueError):
-    """The dataset to evaluate is missing or incompatible."""
-
-
-def resolve_dataset(settings: EvalConfig) -> Path:
-    if settings.dataset_dir is not None:
-        path = settings.dataset_dir
-    else:
-        path = latest_run("dataset", settings.dataset_run)
-        if path is None:
-            raise DatasetError(
-                f"no dataset run named {settings.dataset_run!r}; build it with "
-                "python -m ragdoll.dataset.build"
-            )
-    if not (path / MANIFEST_FILE).is_file():
-        raise DatasetError(f"{path} is not a dataset directory (no {MANIFEST_FILE})")
-    return path
-
-
-def load_dataset(path: Path, split: str) -> tuple[dict[str, Any], list[Record]]:
-    """Manifest and records of one split, after checking format compatibility."""
-    manifest = json.loads((path / MANIFEST_FILE).read_text())
-    expected = {
-        "record_schema": RECORD_SCHEMA_VERSION,
-        "context": CONTEXT_FORMAT_VERSION,
-        "prompt": PROMPT_FORMAT_VERSION,
-    }
-    found = {k: manifest.get("formats", {}).get(k) for k in expected}
-    if found != expected:
-        raise DatasetError(f"{path}: dataset formats {found} differ from this code's {expected}")
-    if not manifest.get("validation", {}).get("ok", False):
-        raise DatasetError(f"{path}: dataset failed validation; see validation.json")
-    return manifest, read_records(split_path(path, split))
+RetrieveFn = Callable[[str], ContextBundle]
 
 
 def evaluate_records(
@@ -89,38 +57,52 @@ def evaluate_records(
     modes: Sequence[str],
     chat: ChatFn,
     *,
+    retrieve: RetrieveFn | None = None,
     on_prediction: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Run and score every record in every mode; returns the aggregate metrics.
 
     ``chat`` maps prompt messages to a :class:`Completion` (``GGUFModel.chat``
-    or a stand-in). Each prediction is passed to ``on_prediction`` as it is made.
+    or a stand-in). ``retrieve`` maps a question to the context bundle the
+    engine retrieves; ``retrieved`` mode needs it and skips unanswerable
+    records (their withheld fact is in the graph, so retrieval finds it).
+    Each prediction is passed to ``on_prediction`` as it is made.
     """
+    if RETRIEVED in modes and retrieve is None:
+        raise ValueError("retrieved mode needs a retrieve function")
     rows = []
     for mode in modes:
         for record in records:
-            messages = record.prompt_messages(with_context=mode == WITH_CONTEXT)
+            context = None
+            if mode == RETRIEVED:
+                if not record.answerable:
+                    continue
+                context = retrieve(record.question)
+                messages = build_messages(record.question, context)
+            else:
+                messages = record.prompt_messages(with_context=mode == WITH_CONTEXT)
             started = time.perf_counter()
             completion = chat(messages)
             seconds = time.perf_counter() - started
-            score = score_answer(record, completion.text, mode=mode)
+            score = score_answer(record, completion.text, mode=mode, context=context)
             rows.append((mode, record.task_type, score))
             if on_prediction is not None:
-                on_prediction(
-                    {
-                        "record_id": record.id,
-                        "mode": mode,
-                        "task_type": record.task_type,
-                        "answer": completion.text,
-                        "reasoning": completion.reasoning,
-                        "finish_reason": completion.finish_reason,
-                        "prompt_sha256": hashlib.sha256(completion.prompt.encode()).hexdigest(),
-                        "prompt_tokens": completion.prompt_tokens,
-                        "completion_tokens": completion.completion_tokens,
-                        "seconds": round(seconds, 3),
-                        "score": score.to_dict(),
-                    }
-                )
+                prediction = {
+                    "record_id": record.id,
+                    "mode": mode,
+                    "task_type": record.task_type,
+                    "answer": completion.text,
+                    "reasoning": completion.reasoning,
+                    "finish_reason": completion.finish_reason,
+                    "prompt_sha256": hashlib.sha256(completion.prompt.encode()).hexdigest(),
+                    "prompt_tokens": completion.prompt_tokens,
+                    "completion_tokens": completion.completion_tokens,
+                    "seconds": round(seconds, 3),
+                    "score": score.to_dict(),
+                }
+                if context is not None:
+                    prediction["context_items"] = list(context.items)
+                on_prediction(prediction)
     return aggregate(rows)
 
 
@@ -134,12 +116,29 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
     if settings.limit is not None:
         records = records[: settings.limit]
 
+    kg = None
+    if RETRIEVED in settings.modes:
+        assert config.engine is not None  # RunConfig requires [engine] for this mode
+        kg = build_engine_kg(config.engine, root=REPO_ROOT)
+        check_graph(manifest, kg)
+
     model = None
     if chat is None:
         model = GGUFModel(config.inference, seed=config.seed, verbose=verbose)
         chat = model.chat
-    try:
+    with ExitStack() as stack:
+        if model is not None:
+            stack.callback(model.close)
         run_dir = create_run_dir(config)
+        retrieve = None
+        if kg is not None:
+            store = stack.enter_context(open_store(config.engine, kg, workdir=run_dir))
+            count = model.count_tokens if model is not None else estimate_tokens
+            retriever = Retriever(store, config.retrieval, count_tokens=count)
+
+            def retrieve(question: str) -> ContextBundle:
+                return retriever.retrieve(question).bundle
+
         print(f"evaluating {len(records)} {settings.split} records x {len(settings.modes)} modes")
         with (run_dir / PREDICTIONS_FILE).open("w", encoding="utf-8") as out:
 
@@ -149,10 +148,9 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 mark = {True: "ok", False: "x", None: "-"}[prediction["score"]["answer_correct"]]
                 print(f"  [{prediction['mode']}] {prediction['record_id']}: {mark}")
 
-            metrics = evaluate_records(records, settings.modes, chat, on_prediction=save)
-    finally:
-        if model is not None:
-            model.close()
+            metrics = evaluate_records(
+                records, settings.modes, chat, retrieve=retrieve, on_prediction=save
+            )
     write_json(
         run_dir / METRICS_FILE,
         {
@@ -164,6 +162,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 "records": len(records),
             },
             "modes": list(settings.modes),
+            "graph": None if kg is None else kg_info(kg).to_dict(),
             "metrics": metrics,
         },
     )
@@ -201,7 +200,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         run(load_run_config(args.config), verbose=args.verbose)
-    except (ConfigError, DatasetError, RecordError, ModelLoadError, BackendUnavailableError) as exc:
+    except (
+        ConfigError,
+        DatasetError,
+        RecordError,
+        IngestError,
+        GraphStoreError,
+        ModelLoadError,
+        BackendUnavailableError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 0

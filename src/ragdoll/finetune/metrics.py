@@ -17,6 +17,10 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
     step_order         longest common subsequence of expected and cited step
                        order, divided by the number of expected steps
 
+Modes: ``closed_book`` (question only), ``with_context`` (the record's gold
+context plus distractors) and ``retrieved`` (what the engine retrieved for the
+question; citations are checked against that bundle).
+
 Refusal detection and answer-key matching are deliberately simple string
 checks; they are recorded per prediction so a grader (LLM-as-judge, Planned)
 can be compared against them.
@@ -30,12 +34,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, extract_citations
+from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle, extract_citations
 from ragdoll.knowledge import Procedure
 from ragdoll.records import Record
 
 CLOSED_BOOK = "closed_book"
 WITH_CONTEXT = "with_context"
+RETRIEVED = "retrieved"
+MODES = (CLOSED_BOOK, WITH_CONTEXT, RETRIEVED)
 
 REFUSAL_PATTERNS = tuple(
     re.compile(p)
@@ -86,10 +92,20 @@ def lcs_length(a: Sequence[str], b: Sequence[str]) -> int:
     return previous[-1]
 
 
-def score_answer(record: Record, answer: str, *, mode: str) -> Score:
-    """Score ``answer`` (final text, reasoning removed) for ``record`` in ``mode``."""
-    if mode not in (CLOSED_BOOK, WITH_CONTEXT):
+def score_answer(
+    record: Record, answer: str, *, mode: str, context: ContextBundle | None = None
+) -> Score:
+    """Score ``answer`` (final text, reasoning removed) for ``record`` in ``mode``.
+
+    ``with_context`` scores against the record's own context; ``retrieved``
+    against ``context``, the bundle the engine retrieved (required), so
+    invalid citations are those outside what the model was actually shown.
+    """
+    if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
+    if mode == RETRIEVED and context is None:
+        raise ValueError("retrieved mode needs the retrieved context")
+    bundle = {CLOSED_BOOK: None, WITH_CONTEXT: record.context, RETRIEVED: context}[mode]
     refused = is_refusal(answer)
     cited = extract_citations(answer)
     norm = normalize(answer)
@@ -97,8 +113,7 @@ def score_answer(record: Record, answer: str, *, mode: str) -> Score:
     if record.answerable and record.answer_keys:
         answer_correct = not refused and all(normalize(k) in norm for k in record.answer_keys)
 
-    with_context = mode == WITH_CONTEXT and record.context is not None
-    if not with_context:
+    if bundle is None:
         return Score(
             answer_correct=answer_correct,
             refused=refused,
@@ -110,11 +125,11 @@ def score_answer(record: Record, answer: str, *, mode: str) -> Score:
             step_order=None,
         )
 
-    graph = record.context.graph
-    citable = record.context.citable_ids()
+    graph = bundle.graph
+    citable = bundle.citable_ids()
     steps_of = {
         p.id: [s.id for s in p.steps]
-        for p in (graph.node(i) for i in record.context.items)
+        for p in (graph.node(i) for i in bundle.items)
         if isinstance(p, Procedure)
     }
     cited_set = set(cited)
