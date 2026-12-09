@@ -16,7 +16,8 @@ Example::
     n_ctx = 4096
     max_tokens = 64
 
-Sections: ``[inference]`` and ``[retrieval]`` (all kinds, defaults apply),
+Sections: ``[inference]``, ``[retrieval]``, ``[planning]`` and ``[serve]``
+(all kinds, defaults apply),
 ``[dataset]`` (required for ``kind = "dataset"``), ``[eval]`` (required for
 ``kind = "eval"``), ``[engine]`` (required for ``kind = "engine"`` and for the
 ``retrieved`` evaluation mode). A section for fine-tuning is added here when
@@ -26,6 +27,7 @@ that part lands, so every part reads the same format. TOML arrays become tuples.
 from __future__ import annotations
 
 import dataclasses
+import ipaddress
 import re
 import tomllib
 import types
@@ -224,6 +226,59 @@ class RetrievalConfig:
 
 
 @dataclass(frozen=True)
+class PlanningConfig:
+    """Model-driven query planning in the engine (ragdoll.engine.planner)."""
+
+    #: Planning rounds after the first retrieval; 0 answers after retrieval alone.
+    max_rounds: int = 0
+    #: Largest ``limit`` of a planner ``search``/``about`` query (smaller ones are kept).
+    query_limit: int = 5
+    #: Most entities listed in a planning prompt.
+    max_entities: int = 32
+
+    def __post_init__(self) -> None:
+        _check(0 <= self.max_rounds <= 4, "planning.max_rounds must be in [0, 4]")
+        _check(1 <= self.query_limit <= 16, "planning.query_limit must be in [1, 16]")
+        _check(1 <= self.max_entities <= 128, "planning.max_entities must be in [1, 128]")
+
+
+def is_loopback(host: str) -> bool:
+    """Whether ``host`` names this machine only (``localhost`` or a loopback address)."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@dataclass(frozen=True)
+class ServeConfig:
+    """The engine's local HTTP API (ragdoll.engine.serve)."""
+
+    host: str = "127.0.0.1"
+    #: TCP port; 0 picks a free one.
+    port: int = 8765
+    #: Allow a non-loopback ``host``. The API has no authentication.
+    allow_remote: bool = False
+    #: Largest request body accepted, in bytes.
+    max_body_bytes: int = 65536
+
+    def __post_init__(self) -> None:
+        _check(bool(self.host), "serve.host must not be empty")
+        _check(0 <= self.port < 65536, "serve.port must be in [0, 65535]")
+        _check(
+            self.allow_remote or is_loopback(self.host),
+            f"serve.host {self.host!r} is not a loopback address; the API has no "
+            "authentication, set serve.allow_remote = true to expose it anyway",
+        )
+        _check(
+            1024 <= self.max_body_bytes <= 1 << 20,
+            "serve.max_body_bytes must be in [1024, 1048576]",
+        )
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Top-level configuration of one run."""
 
@@ -237,6 +292,8 @@ class RunConfig:
     schema_version: int = CONFIG_SCHEMA_VERSION
     inference: InferenceConfig = field(default_factory=InferenceConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+    planning: PlanningConfig = field(default_factory=PlanningConfig)
+    serve: ServeConfig = field(default_factory=ServeConfig)
     dataset: DatasetConfig | None = None
     eval: EvalConfig | None = None
     engine: EngineConfig | None = None

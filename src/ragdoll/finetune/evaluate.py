@@ -36,8 +36,9 @@ from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel
 from ragdoll.config import ConfigError, RunConfig, load_run_config
 from ragdoll.context import ContextBundle, build_messages
 from ragdoll.dataset_files import DatasetError, check_graph, load_dataset, resolve_dataset
+from ragdoll.engine.answer import Engine
 from ragdoll.engine.ingest import IngestError, build_engine_kg
-from ragdoll.engine.retrieval import Retriever, estimate_tokens
+from ragdoll.engine.retrieval import Retrieval, Retriever, estimate_tokens
 from ragdoll.engine.session import open_store
 from ragdoll.engine.store import GraphStoreError, kg_info
 from ragdoll.finetune.metrics import RETRIEVED, WITH_CONTEXT, aggregate, score_answer
@@ -49,7 +50,7 @@ PREDICTIONS_FILE = "predictions.jsonl"
 METRICS_FILE = "metrics.json"
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
-RetrieveFn = Callable[[str], ContextBundle]
+RetrieveFn = Callable[[str], ContextBundle | Retrieval]
 
 
 def evaluate_records(
@@ -64,20 +65,25 @@ def evaluate_records(
 
     ``chat`` maps prompt messages to a :class:`Completion` (``GGUFModel.chat``
     or a stand-in). ``retrieve`` maps a question to the context bundle the
-    engine retrieves; ``retrieved`` mode needs it and skips unanswerable
-    records (their withheld fact is in the graph, so retrieval finds it).
-    Each prediction is passed to ``on_prediction`` as it is made.
+    engine retrieves (or the whole :class:`Retrieval`, whose context size and
+    planning rounds then go into the prediction); ``retrieved`` mode needs it
+    and skips unanswerable records (their withheld fact is in the graph, so
+    retrieval finds it). Each prediction is passed to ``on_prediction`` as it is made.
     """
     if RETRIEVED in modes and retrieve is None:
         raise ValueError("retrieved mode needs a retrieve function")
     rows = []
     for mode in modes:
         for record in records:
-            context = None
+            context = retrieval = None
             if mode == RETRIEVED:
                 if not record.answerable:
                     continue
-                context = retrieve(record.question)
+                retrieved = retrieve(record.question)
+                if isinstance(retrieved, Retrieval):
+                    retrieval, context = retrieved, retrieved.bundle
+                else:
+                    context = retrieved
                 messages = build_messages(record.question, context)
             else:
                 messages = record.prompt_messages(with_context=mode == WITH_CONTEXT)
@@ -102,6 +108,9 @@ def evaluate_records(
                 }
                 if context is not None:
                     prediction["context_items"] = list(context.items)
+                if retrieval is not None:
+                    prediction["context_tokens"] = retrieval.context_tokens
+                    prediction["planning_rounds"] = len(retrieval.rounds)
                 on_prediction(prediction)
     return aggregate(rows)
 
@@ -135,9 +144,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
             store = stack.enter_context(open_store(config.engine, kg, workdir=run_dir))
             count = model.count_tokens if model is not None else estimate_tokens
             retriever = Retriever(store, config.retrieval, count_tokens=count)
-
-            def retrieve(question: str) -> ContextBundle:
-                return retriever.retrieve(question).bundle
+            retrieve = Engine(retriever, chat, config.planning).retrieve
 
         print(f"evaluating {len(records)} {settings.split} records x {len(settings.modes)} modes")
         with (run_dir / PREDICTIONS_FILE).open("w", encoding="utf-8") as out:
@@ -181,6 +188,7 @@ def format_table(metrics: dict[str, dict[str, dict[str, Any]]]) -> str:
         "citation_precision",
         "invalid_citations",
         "step_order",
+        "context_recall",
     )
     header = f"{'mode':<13}{'task':<14}" + "".join(f"{c[:12]:>13}" for c in columns)
     lines = [header]

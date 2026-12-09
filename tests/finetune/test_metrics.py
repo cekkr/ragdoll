@@ -135,5 +135,9 @@ def test_retrieved_mode_scores_against_the_retrieved_bundle(records):
     assert score.answer_correct and score.citation_recall == 1.0
     assert score.invalid_citations == 1  # f-kaltra-hq was not retrieved
     assert score.refusal_correct is True
+    assert score.context_recall == 1.0
+    missing = ContextBundle.from_graph(kg, ["f-p2-flow"])
+    assert score_answer(r, "42 kPa", mode=RETRIEVED, context=missing).context_recall == 0.0
+    assert score_answer(r, answer, mode=WITH_CONTEXT).context_recall is None
     with pytest.raises(ValueError, match="retrieved context"):
         score_answer(r, answer, mode=RETRIEVED)

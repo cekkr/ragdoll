@@ -77,6 +77,8 @@ class Retrieval:
     skipped: tuple[str, ...]
     context_tokens: int
     trace: tuple[dict[str, Any], ...]
+    #: Model planning rounds (``ragdoll.engine.planner``); empty without planning.
+    rounds: tuple[dict[str, Any], ...] = ()
 
     @property
     def items(self) -> tuple[str, ...]:
@@ -90,6 +92,7 @@ class Retrieval:
             "context_tokens": self.context_tokens,
             "ranked": [r.to_dict() for r in self.ranked],
             "trace": list(self.trace),
+            "rounds": list(self.rounds),
         }
 
 
@@ -174,7 +177,13 @@ class Retriever:
 
     def assemble(self, ranked: list[ScoredItem]) -> tuple[ContextBundle, tuple[str, ...], int]:
         """Pack the best ``top_k`` items into the token budget, in rank order."""
-        candidates = [r.id for r in ranked[: self.settings.top_k]]
+        return self.pack([r.id for r in ranked[: self.settings.top_k]])
+
+    def pack(self, candidates: list[str]) -> tuple[ContextBundle, tuple[str, ...], int]:
+        """Add ``candidates`` in order while the rendered context fits ``token_budget``.
+
+        Returns the bundle, the candidates left out and the context's tokens.
+        """
         if not candidates:
             empty = ContextBundle.from_graph(self.store.subgraph([]), ())
             return empty, (), self.count_tokens(serialize_context(empty))

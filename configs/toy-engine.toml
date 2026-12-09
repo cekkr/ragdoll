@@ -1,5 +1,6 @@
 # Engine over the toy KG plus the toy documents (python -m ragdoll.engine.ingest,
-# python -m ragdoll.engine.answer). The memory store needs no server; set
+# python -m ragdoll.engine.answer, python -m ragdoll.engine.chat,
+# python -m ragdoll.engine.serve). The memory store needs no server; set
 # store = "cheetah" to use a private cheetah-server (built by scripts/setup_env.sh).
 schema_version = 1
 name = "toy-engine"
@@ -21,3 +22,11 @@ store = "memory"
 [retrieval]
 top_k = 8
 token_budget = 1024
+
+[planning]
+# Up to two rounds in which the model may ask for more graph queries; 0 disables.
+max_rounds = 2
+
+[serve]
+host = "127.0.0.1"
+port = 8765

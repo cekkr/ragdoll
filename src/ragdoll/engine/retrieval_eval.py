@@ -103,6 +103,12 @@ def run(config: RunConfig) -> Path:
         records = records[: config.eval.limit]
     kg = build_engine_kg(config.engine, root=REPO_ROOT)
     check_graph(manifest, kg)
+    if config.planning.max_rounds:
+        print(
+            "note: [planning] is ignored here (planning needs the model); "
+            "python -m ragdoll.finetune.evaluate measures it as context_recall",
+            file=sys.stderr,
+        )
     run_dir = create_run_dir(config)
     rows = []
     skipped = 0

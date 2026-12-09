@@ -14,9 +14,10 @@ The knowledge graph backend is [cheetah](https://github.com/Geckos-Ink/cheetah),
 a git submodule in `thirds/cheetah/` (an in-process store is available too).
 
 Status: early (environment, local GGUF inference, knowledge-graph format, dataset
-pipeline, baseline evaluation, document ingestion and graph retrieval; no
-training yet). See [ROADMAP.md](ROADMAP.md) for the plan and
-[AGENTS.md](AGENTS.md) for the contributor/agent reference.
+pipeline, baseline evaluation, document ingestion, graph retrieval with model
+query planning, a chat CLI and a local HTTP API; no training yet). See
+[ROADMAP.md](ROADMAP.md) for the plan and [AGENTS.md](AGENTS.md) for the
+contributor/agent reference.
 
 ## Quick start
 
@@ -48,6 +49,13 @@ Toy engine run (KG + documents → retrieval → answer with citations):
 .venv/bin/python -m ragdoll.engine.ingest configs/toy-engine.toml
 .venv/bin/python -m ragdoll.engine.retrieval_eval configs/toy-retrieval.toml
 .venv/bin/python -m ragdoll.engine.answer configs/toy-engine.toml "What happens if Pump P2 trips?"
+.venv/bin/python -m ragdoll.engine.chat configs/toy-engine.toml    # one question per line
+.venv/bin/python -m ragdoll.engine.serve configs/toy-engine.toml   # JSON API on 127.0.0.1:8765
+```
+
+```bash
+curl -s localhost:8765/v1/answer -H 'Content-Type: application/json' \
+  -d '{"question": "When was the maker of the Zorvex-7 relief valve founded?"}'
 ```
 
 Checks: `.venv/bin/pytest -q` (offline); `--run-model` also loads the local GGUF,

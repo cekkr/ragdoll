@@ -10,7 +10,14 @@ Modules:
   ``neighbors``, ``get``) with a trace;
 * ``retrieval`` — hybrid retrieval and token-budgeted context assembly;
 * ``ingest`` — documents to sources and chunks, merged with a KG file (CLI);
-* ``answer`` — retrieval plus model, with citation checks (CLI);
+* ``planner`` — model query planning: bounded rounds of model-chosen graph
+  queries that grow the context;
+* ``answer`` — retrieval (and planning) plus model, with citation checks and
+  cited sources (CLI);
+* ``service`` — ``open_service``: a loaded, thread-safe engine with a
+  per-request log, shared by the request interfaces;
+* ``chat`` — interactive question session (CLI);
+* ``serve`` — local JSON HTTP API (CLI);
 * ``retrieval_eval`` — retrieval metrics on a dataset split (CLI).
 
 Never imports ``ragdoll.dataset`` or ``ragdoll.finetune``. See ROADMAP.md,

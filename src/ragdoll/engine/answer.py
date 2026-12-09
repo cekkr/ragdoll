@@ -2,18 +2,20 @@
 
     python -m ragdoll.engine.answer CONFIG "QUESTION" [--json] [--verbose]
 
-``Engine.answer(question)`` retrieves a context bundle
-(:class:`~ragdoll.engine.retrieval.Retriever`), renders the prompt with the
+``Engine.answer(question)`` retrieves a context bundle — with
+:class:`~ragdoll.engine.retrieval.Retriever` alone, or, when ``[planning]
+max_rounds`` is above 0, with :class:`~ragdoll.engine.planner.Planner`, which
+lets the model ask for more graph queries first — renders the prompt with the
 shared builder (:func:`ragdoll.context.build_messages`, byte-identical to
 training) and returns the model's answer with its citations checked against
-what the model was shown. The model is any ``chat`` callable returning a
-:class:`~ragdoll.backends.gguf.Completion`; the CLI loads the ``[inference]``
-GGUF. No query planning by the model yet: retrieval runs once per question
-(model-driven queries are Planned, ROADMAP phase 3/4).
+what the model was shown and resolved to their sources. The model is any
+``chat`` callable returning a :class:`~ragdoll.backends.gguf.Completion`.
 
-The CLI takes a ``kind = "engine"`` config, writes nothing to ``runs/`` and
-prints the answer (or, with ``--json``, the answer, citations and retrieval
-trace). Exit status: 0 answered, 2 config, graph, store or model error.
+The CLI takes a ``kind = "engine"`` config, loads the ``[inference]`` GGUF
+(:func:`ragdoll.engine.service.open_service`), writes nothing to ``runs/`` and
+prints the answer with its sources (or, with ``--json``, the whole result
+including the retrieval and planning trace). Exit status: 0 answered, 2
+config, graph, store or model error.
 """
 
 from __future__ import annotations
@@ -21,16 +23,56 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import Completion
-from ragdoll.context import build_messages, extract_citations
+from ragdoll.config import PlanningConfig
+from ragdoll.context import ContextBundle, build_messages, extract_citations
+from ragdoll.engine.planner import Planner
 from ragdoll.engine.retrieval import Retrieval, Retriever
+from ragdoll.knowledge import Chunk, Fact, Procedure
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
+
+
+def cited_sources(bundle: ContextBundle, citations: Iterable[str]) -> list[dict[str, Any]]:
+    """Sources behind ``citations`` (ids not in the bundle are ignored), in citation order.
+
+    Each entry: ``id``, ``title``, ``licence``, ``uri`` and ``cited_by`` (the
+    cited ids it supports). A cited procedure step resolves through its procedure.
+    """
+    kg = bundle.graph
+    citable = bundle.citable_ids()
+    entries: dict[str, dict[str, Any]] = {}
+    for cited in citations:
+        if cited not in citable:
+            continue
+        node = kg.node(cited) if cited in bundle.items else kg.procedure_of_step(cited)
+        if isinstance(node, (Fact, Procedure)):
+            source_ids = node.sources
+        elif isinstance(node, Chunk):
+            source_ids = (node.source,)
+        else:  # pragma: no cover - bundle items are facts, procedures or chunks
+            continue
+        for source_id in source_ids:
+            source = kg.node(source_id)
+            entry = entries.setdefault(
+                source_id,
+                {
+                    "id": source.id,
+                    "title": source.title,
+                    "licence": source.licence,
+                    "uri": source.uri,
+                    "cited_by": [],
+                },
+            )
+            if cited not in entry["cited_by"]:
+                entry["cited_by"].append(cited)
+    return list(entries.values())
 
 
 @dataclass(frozen=True)
@@ -43,6 +85,10 @@ class EngineAnswer:
     invalid_citations: tuple[str, ...]
     retrieval: Retrieval
     completion: Completion
+    #: Sources of the valid citations (:func:`cited_sources`).
+    sources: tuple[dict[str, Any], ...] = ()
+    #: Seconds spent retrieving (planning included) and generating the answer.
+    timings: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,27 +96,40 @@ class EngineAnswer:
             "answer": self.text,
             "citations": list(self.citations),
             "invalid_citations": list(self.invalid_citations),
+            "sources": [dict(s) for s in self.sources],
             "reasoning": self.completion.reasoning,
             "prompt_tokens": self.completion.prompt_tokens,
             "completion_tokens": self.completion.completion_tokens,
             "finish_reason": self.completion.finish_reason,
+            "timings": dict(self.timings),
             "retrieval": self.retrieval.to_dict(),
         }
 
 
 class Engine:
-    """Retrieval plus model: one :meth:`answer` per question."""
+    """Retrieval (with optional model planning) plus model: one :meth:`answer` per question."""
 
-    def __init__(self, retriever: Retriever, chat: ChatFn) -> None:
+    def __init__(
+        self, retriever: Retriever, chat: ChatFn, planning: PlanningConfig | None = None
+    ) -> None:
         self.retriever = retriever
         self.chat = chat
+        self.planning = planning or PlanningConfig()
+
+    def retrieve(self, question: str) -> Retrieval:
+        if self.planning.max_rounds > 0:
+            return Planner(self.retriever, self.chat, self.planning).retrieve(question)
+        return self.retriever.retrieve(question)
 
     def answer(self, question: str) -> EngineAnswer:
         question = question.strip()
         if not question:
             raise ValueError("empty question")
-        retrieval = self.retriever.retrieve(question)
+        started = time.perf_counter()
+        retrieval = self.retrieve(question)
+        retrieved = time.perf_counter()
         completion = self.chat(build_messages(question, retrieval.bundle))
+        finished = time.perf_counter()
         citations = tuple(dict.fromkeys(extract_citations(completion.text)))
         citable = retrieval.bundle.citable_ids()
         return EngineAnswer(
@@ -80,16 +139,32 @@ class Engine:
             invalid_citations=tuple(c for c in citations if c not in citable),
             retrieval=retrieval,
             completion=completion,
+            sources=tuple(cited_sources(retrieval.bundle, citations)),
+            timings={
+                "retrieve_s": round(retrieved - started, 3),
+                "generate_s": round(finished - retrieved, 3),
+                "total_s": round(finished - started, 3),
+            },
         )
 
 
+def format_answer(result: EngineAnswer) -> str:
+    """Human-readable answer: text, sources, context and citation problems."""
+    lines = [result.text, ""]
+    for source in result.sources:
+        where = f" <{source['uri']}>" if source.get("uri") else ""
+        lines.append(f"[{', '.join(source['cited_by'])}] {source['title']}{where}")
+    lines.append(f"context: {', '.join(result.retrieval.items) or '(none)'}")
+    if result.retrieval.rounds:
+        lines.append(f"planning rounds: {len(result.retrieval.rounds)}")
+    if result.invalid_citations:
+        lines.append(f"citations not in the context: {', '.join(result.invalid_citations)}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
-    from ragdoll.backends.gguf import BackendUnavailableError, GGUFModel, ModelLoadError
     from ragdoll.config import ConfigError, load_run_config
-    from ragdoll.engine.ingest import IngestError, build_engine_kg
-    from ragdoll.engine.session import open_store
-    from ragdoll.engine.store import GraphStoreError
-    from ragdoll.paths import REPO_ROOT
+    from ragdoll.engine.service import SERVICE_ERRORS, open_service
 
     parser = argparse.ArgumentParser(
         prog="python -m ragdoll.engine.answer",
@@ -104,30 +179,15 @@ def main(argv: list[str] | None = None) -> int:
         config = load_run_config(args.config)
         if config.engine is None:
             raise ConfigError("answering needs an [engine] section")
-        kg = build_engine_kg(config.engine, root=REPO_ROOT)
-        with (
-            GGUFModel(config.inference, seed=config.seed, verbose=args.verbose) as model,
-            open_store(config.engine, kg) as store,
-        ):
-            retriever = Retriever(store, config.retrieval, count_tokens=model.count_tokens)
-            result = Engine(retriever, model.chat).answer(args.question)
-    except (
-        ConfigError,
-        IngestError,
-        GraphStoreError,
-        ModelLoadError,
-        BackendUnavailableError,
-        ValueError,
-    ) as exc:
+        with open_service(config, verbose=args.verbose) as service:
+            result = service.answer(args.question).answer
+    except (*SERVICE_ERRORS, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
     else:
-        print(result.text)
-        print(f"\ncontext: {', '.join(result.retrieval.items) or '(none)'}")
-        if result.invalid_citations:
-            print(f"citations not in the context: {', '.join(result.invalid_citations)}")
+        print(format_answer(result))
     return 0
 
 

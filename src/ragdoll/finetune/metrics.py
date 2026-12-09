@@ -16,6 +16,9 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
     step_recall        share of expected procedure steps cited
     step_order         longest common subsequence of expected and cited step
                        order, divided by the number of expected steps
+    context_recall     retrieved mode only: share of required citations the
+                       retrieved context contains (a retrieval miss caps the
+                       answer, whatever the model does)
 
 Modes: ``closed_book`` (question only), ``with_context`` (the record's gold
 context plus distractors) and ``retrieved`` (what the engine retrieved for the
@@ -68,6 +71,7 @@ class Score:
     invalid_citations: int
     step_recall: float | None
     step_order: float | None
+    context_recall: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -148,6 +152,9 @@ def score_answer(
         cited_steps = [c for c in cited if c in set(record.steps)]
         step_recall = len(set(cited_steps)) / len(record.steps)
         step_order = lcs_length(record.steps, cited_steps) / len(record.steps)
+    context_recall = None
+    if mode == RETRIEVED and record.answerable and record.citations:
+        context_recall = sum(1 for c in record.citations if c in citable) / len(record.citations)
     return Score(
         answer_correct=answer_correct,
         refused=refused,
@@ -157,6 +164,7 @@ def score_answer(
         invalid_citations=sum(1 for c in cited if c not in citable),
         step_recall=step_recall,
         step_order=step_order,
+        context_recall=context_recall,
     )
 
 
@@ -169,6 +177,7 @@ METRIC_FIELDS = (
     "invalid_citations",
     "step_recall",
     "step_order",
+    "context_recall",
 )
 
 

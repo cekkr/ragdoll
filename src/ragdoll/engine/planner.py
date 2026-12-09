@@ -1,0 +1,193 @@
+"""Model-driven query planning: retrieve, let the model ask for more, repeat.
+
+``Planner.retrieve(question)`` starts like :meth:`Retriever.retrieve` (hybrid
+ranking, then the best ``top_k`` items packed under ``token_budget``) and then
+runs up to ``[planning] max_rounds`` planning rounds. In each round the model
+gets the planning prompt (:func:`ragdoll.planning.build_planning_messages`:
+question, current context, entities it may query, its earlier queries) and
+replies with a plan (:func:`ragdoll.planning.parse_plan`):
+
+* ``{"action": "answer"}`` ends planning;
+* ``{"action": "query", "queries": [...]}`` runs the queries through the same
+  :class:`~ragdoll.engine.query.QueryRunner` as the first retrieval, so one
+  :class:`~ragdoll.engine.query.QueryBudget` bounds the whole request.
+
+Query results grow the context: facts, procedures and chunks found are added
+after the items already there (still packed under ``token_budget``, so an item
+that does not fit is skipped); entities found by ``search`` are listed in the
+next prompt so the model can ask ``about`` them. Planner searches also match
+entities unless the query names ``kinds``; ``search`` and ``about`` limits are
+capped at ``[planning] query_limit``.
+
+Planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
+plan, when a round finds nothing new, or when the query budget runs out. Bad
+queries inside a valid plan are skipped and reported; nothing a model replies
+raises. Every round is recorded in :attr:`Retrieval.rounds` (prompt and reply
+tokens, the reply, the plan, the queries run, errors and new items).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from ragdoll.backends.gguf import Completion
+from ragdoll.config import PlanningConfig
+from ragdoll.context import ContextBundle
+from ragdoll.engine.query import (
+    About,
+    BudgetExceeded,
+    Get,
+    QueryBudget,
+    QueryError,
+    QueryResult,
+    QueryRunner,
+    Search,
+    parse_query,
+    query_to_dict,
+)
+from ragdoll.engine.retrieval import Retrieval, Retriever
+from ragdoll.engine.store import ITEM_KINDS
+from ragdoll.knowledge import Entity
+from ragdoll.planning import PlanError, build_planning_messages, parse_plan
+
+ChatFn = Callable[[list[dict[str, str]]], Completion]
+
+
+class Planner:
+    """Retrieval with model planning rounds; see the module docstring."""
+
+    def __init__(
+        self, retriever: Retriever, chat: ChatFn, settings: PlanningConfig | None = None
+    ) -> None:
+        self.retriever = retriever
+        self.chat = chat
+        self.settings = settings or PlanningConfig()
+
+    def retrieve(self, question: str, *, budget: QueryBudget | None = None) -> Retrieval:
+        runner = QueryRunner(self.retriever.store, budget or QueryBudget())
+        ranked = self.retriever.rank(question, runner)
+        candidates = [r.id for r in ranked[: self.retriever.settings.top_k]]
+        bundle, skipped, tokens = self.retriever.pack(candidates)
+        found_entities: dict[str, Entity] = {}
+        queries_run: list[dict[str, Any]] = []
+        seen_queries: set[str] = set()
+        rounds: list[dict[str, Any]] = []
+
+        for number in range(1, self.settings.max_rounds + 1):
+            messages = build_planning_messages(
+                question, bundle, self._entities(bundle, found_entities), queries_run
+            )
+            completion = self.chat(messages)
+            record: dict[str, Any] = {
+                "round": number,
+                "prompt_tokens": completion.prompt_tokens,
+                "completion_tokens": completion.completion_tokens,
+                "reply": completion.text,
+                "plan": None,
+                "queries": [],
+                "errors": [],
+                "new_items": [],
+                "new_entities": [],
+            }
+            rounds.append(record)
+            try:
+                plan = parse_plan(completion.text)
+            except PlanError as exc:
+                record["errors"].append(f"plan: {exc}")
+                break
+            record["plan"] = plan.to_dict()
+            if plan.action == "answer":
+                break
+
+            out_of_budget = False
+            for raw in plan.queries:
+                try:
+                    query = self._query(raw)
+                except QueryError as exc:
+                    record["errors"].append(f"{json.dumps(raw, ensure_ascii=False)}: {exc}")
+                    continue
+                key = json.dumps(query_to_dict(query), sort_keys=True)
+                if key in seen_queries:
+                    record["errors"].append(f"{key}: already run")
+                    continue
+                seen_queries.add(key)
+                queries_run.append(dict(raw))
+                try:
+                    result = runner.run(query)
+                    items, entities = self._classify(result, runner)
+                except BudgetExceeded as exc:
+                    record["errors"].append(str(exc))
+                    out_of_budget = True
+                    break
+                record["queries"].append(result.to_dict())
+                for item in items:
+                    if item not in candidates:
+                        candidates.append(item)
+                        record["new_items"].append(item)
+                for entity in entities:
+                    if entity.id not in found_entities and entity.id not in bundle.graph:
+                        found_entities[entity.id] = entity
+                        record["new_entities"].append(entity.id)
+            if record["new_items"]:
+                bundle, skipped, tokens = self.retriever.pack(candidates)
+            if out_of_budget or not (record["new_items"] or record["new_entities"]):
+                break
+
+        return Retrieval(
+            question=question,
+            bundle=bundle,
+            ranked=tuple(ranked),
+            skipped=skipped,
+            context_tokens=tokens,
+            trace=tuple(r.to_dict() for r in runner.trace),
+            rounds=tuple(rounds),
+        )
+
+    def _query(self, raw: Any) -> Search | About | Get:
+        """Validate one planned query; default and cap its kinds and limit."""
+        query = parse_query(raw)
+        if isinstance(query, Search):
+            if "kinds" not in raw:
+                query = dataclasses.replace(query, kinds=("entity", *ITEM_KINDS))
+            return dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
+        if isinstance(query, About):
+            return dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
+        if isinstance(query, Get):
+            return query
+        raise QueryError(f"the planner may not run {query.op!r} queries")
+
+    @staticmethod
+    def _classify(result: QueryResult, runner: QueryRunner) -> tuple[list[str], list[Entity]]:
+        """Context items and entities among a query's result ids, in result order."""
+        if not result.ids:
+            return [], []
+        if isinstance(result.query, About):
+            return list(result.ids), []
+        records = result.records or runner.run(Get(ids=result.ids)).records
+        items, entities = [], []
+        for node_id in result.ids:
+            node = records.get(node_id)
+            if node is None:
+                continue
+            if node.kind in ITEM_KINDS:
+                items.append(node_id)
+            elif node.kind == "entity":
+                data = node.data
+                entities.append(
+                    Entity(
+                        id=data["id"],
+                        type=data["type"],
+                        name=data["name"],
+                        sources=tuple(data.get("sources", ())),
+                    )
+                )
+        return items, entities
+
+    def _entities(self, bundle: ContextBundle, found: dict[str, Entity]) -> Sequence[Entity]:
+        """Entities of the context, then those found by searches, capped."""
+        listed = list(bundle.graph.entities)
+        listed.extend(e for e in found.values() if e.id not in bundle.graph)
+        return listed[: self.settings.max_entities]

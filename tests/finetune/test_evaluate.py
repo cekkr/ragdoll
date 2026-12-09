@@ -128,6 +128,27 @@ def test_retrieved_mode(dataset_dir):
     assert metrics["graph"]["kg_id"] == "toy-brennmoor"
 
 
+def test_retrieved_mode_with_planning(dataset_dir):
+    """Planning prompts reach the model; an answer that is not a plan ends planning."""
+    config = run_config_from_dict(
+        {
+            "name": "t-planning",
+            "kind": "eval",
+            "eval": {"dataset_run": "toy-dataset", "modes": ["retrieved"]},
+            "engine": {"kg_path": str(TOY_KG)},
+            "planning": {"max_rounds": 2},
+        }
+    )
+    run_dir = evaluate.run(config, chat=question_oracle(dataset_dir))
+    predictions = [
+        json.loads(line) for line in (run_dir / evaluate.PREDICTIONS_FILE).read_text().splitlines()
+    ]
+    assert predictions
+    assert all(p["planning_rounds"] == 1 and p["context_tokens"] > 0 for p in predictions)
+    metrics = json.loads((run_dir / evaluate.METRICS_FILE).read_text())
+    assert metrics["metrics"]["retrieved"]["all"]["context_recall"] == 1.0
+
+
 def test_retrieved_mode_needs_a_retriever(dataset_dir):
     records = read_records(split_path(dataset_dir, "test"))
     with pytest.raises(ValueError, match="retrieve function"):

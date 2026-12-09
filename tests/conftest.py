@@ -67,3 +67,38 @@ def cheetah_server():
         pytest.skip(f"{cheetah_server_path()} missing; run scripts/setup_env.sh")
     with LocalCheetahServer() as server:
         yield server
+
+
+@pytest.fixture
+def toy_engine_config():
+    """An engine config over the toy KG and documents (memory store, no model)."""
+    from ragdoll.config import run_config_from_dict
+    from ragdoll.paths import REPO_ROOT
+
+    return run_config_from_dict(
+        {
+            "name": "toy-engine-test",
+            "kind": "engine",
+            "engine": {
+                "kg_path": str(REPO_ROOT / "examples" / "toy-kg.json"),
+                "documents": [str(REPO_ROOT / "examples" / "toy-docs")],
+                "document_licence": "Apache-2.0",
+            },
+        }
+    )
+
+
+@pytest.fixture
+def citing_chat():
+    """A chat stand-in that answers by citing the first context line of the prompt."""
+    import re
+
+    from ragdoll.backends.gguf import Completion
+
+    def chat(messages):
+        prompt = messages[-1]["content"]
+        found = re.search(r"^\[([^\]]+)\]", prompt, re.MULTILINE)
+        text = f"See [{found.group(1)}]." if found else "The context does not contain the answer."
+        return Completion(text, None, text, prompt, len(prompt) // 4, 5, "stop")
+
+    return chat

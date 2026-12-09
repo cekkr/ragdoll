@@ -1,0 +1,32 @@
+# Model query planning on retrieved context, with a deliberately small context
+# (top_k = 3, where two-hop questions lose their second fact): compare
+# context_recall and citation_recall against the same file with max_rounds = 0.
+#   python -m ragdoll.finetune.evaluate configs/toy-planning.toml
+schema_version = 1
+name = "toy-planning"
+kind = "eval"
+seed = 0
+
+[inference]
+n_ctx = 4096
+max_tokens = 384
+temperature = 0.0
+enable_thinking = false
+
+[eval]
+dataset_run = "toy-dataset"
+split = "test"
+modes = ["retrieved"]
+
+[engine]
+kg_path = "../examples/toy-kg.json"
+documents = ["../examples/toy-docs"]
+document_licence = "Apache-2.0"
+store = "memory"
+
+[retrieval]
+top_k = 3
+token_budget = 1024
+
+[planning]
+max_rounds = 2

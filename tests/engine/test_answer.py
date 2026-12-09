@@ -37,6 +37,41 @@ def test_answer_renders_shared_prompt_and_checks_citations(retriever):
     assert data["prompt_tokens"] == 100
 
 
+def test_answer_resolves_cited_sources(retriever):
+    def chat(messages):
+        text = "Step one [p-replace-seal.s1], valve [f-zorvex7-open], bogus [nope]."
+        return Completion(text, None, text, "prompt", 10, 5, "stop")
+
+    engine = answer.Engine(retriever, chat)
+    result = engine.answer("How do I replace the seal of the Zorvex-7 relief valve?")
+    assert "p-replace-seal" in result.retrieval.items
+    by_id = {s["id"]: s for s in result.sources}
+    assert by_id["src-valve-manual"]["cited_by"][0] == "p-replace-seal.s1"
+    assert "nope" not in str(result.sources)
+    assert set(result.timings) == {"retrieve_s", "generate_s", "total_s"}
+    assert result.to_dict()["sources"] == [dict(s) for s in result.sources]
+
+
+def test_answer_with_planning(retriever):
+    from ragdoll.config import PlanningConfig
+    from ragdoll.planning import PLANNER_SYSTEM_PROMPT
+
+    calls = []
+
+    def chat(messages):
+        calls.append(messages[0]["content"])
+        text = '{"action": "answer"}' if len(calls) == 1 else "1987 [f-kaltra-founded]"
+        return Completion(text, None, text, "prompt", 10, 5, "stop")
+
+    engine = answer.Engine(retriever, chat, PlanningConfig(max_rounds=2))
+    result = engine.answer(
+        "What is the founding year of the manufacturer of Zorvex-7 relief valve?"
+    )
+    assert calls == [PLANNER_SYSTEM_PROMPT, RAG_SYSTEM_PROMPT]
+    assert result.retrieval.rounds[0]["plan"] == {"action": "answer"}
+    assert "planning rounds: 1" in answer.format_answer(result)
+
+
 def test_empty_question(retriever):
     with pytest.raises(ValueError, match="empty"):
         answer.Engine(retriever, lambda m: None).answer("   ")

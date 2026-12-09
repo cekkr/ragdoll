@@ -32,7 +32,7 @@ Exit criteria: a versioned dataset with train/validation/test splits, a validati
   - fact QA grounded in retrieved graph context;
   - multi-hop questions needing several graph queries;
   - procedure retrieval and step-by-step execution/explanation;
-  - query-generation traces (question → graph query → result → answer) — not yet: needs the phase 3 query language;
+  - query-generation traces (question → graph query → result → answer) — not yet: the query language (phase 3) and the planning prompt (`ragdoll.planning`, phase 4) exist; the generator does not;
   - unanswerable/insufficient-context cases (the model must say so);
   - conflicting or stale context cases — not yet: needs source dates/versions in the KG.
 - [x] **Graph-context serializer** shared by dataset generation and the engine, so training and inference prompts are identical: `ragdoll.context` (`serialize_context`, `build_messages`), versioned, golden-tested.
@@ -71,7 +71,7 @@ Status: exit criteria met on the toy data (2026-12-09): `examples/toy-docs/` is 
 
 - [x] Graph store abstraction (`ragdoll.engine.store.GraphStore`) with two backends: in-process `MemoryGraphStore` (BM25) and `CheetahGraphStore` (cheetah server, `GRAPH_RECALL` lexical seeds); backend-agnostic tests compare them.
 - [ ] Ingestion pipeline: documents → chunks → entities/relations/procedures (rule-based and LLM-assisted), with provenance. Done: Markdown/text documents → one source + paragraph-packed chunks each, stable ids, merged with a KG file (`ragdoll.engine.ingest`). Missing: entity/relation/procedure extraction (needs the phase 1 teacher LLM).
-- [ ] Graph query layer: typed query operations the model can emit (neighbourhood, path, procedure lookup, filtered search) with validation and limits. Done: `search`, `about` (with predicate filter), `neighbors`, `get` with strict JSON parsing, per-query limits, a per-request query/node budget and a trace (`ragdoll.engine.query`). Missing: path queries, procedure step lookup by condition, and the model emitting queries (phase 4).
+- [ ] Graph query layer: typed query operations the model can emit (neighbourhood, path, procedure lookup, filtered search) with validation and limits. Done: `search`, `about` (with predicate filter), `neighbors`, `get` with strict JSON parsing, per-query limits, a per-request query/node budget and a trace (`ragdoll.engine.query`); the model emits `search`/`about`/`get` through the phase 4 planner. Missing: path queries, procedure step lookup by condition.
 - [ ] Hybrid retrieval: graph traversal + embedding similarity, with re-ranking. Done: lexical search → entity anchors → `about` expansion with hop decay → noisy-OR re-ranking (`ragdoll.engine.retrieval`). Missing: embedding similarity.
 - [x] Context assembly using the shared serializer, with a token budget (`Retriever.assemble`: rank order, skip what does not fit; model tokenizer when loaded, conservative estimate otherwise).
 - [x] Graph backend: cheetah, with the in-process memory store kept as the reference and test backend (decided 2026-12-09, see *Decisions*).
@@ -84,11 +84,17 @@ Status: exit criteria met on the toy data (2026-12-09): `examples/toy-docs/` is 
 
 Exit criteria: a user can ask a question through the interface and receive an answer with cited graph sources, served entirely locally.
 
-- [ ] Request loop: question → query planning by the model → graph queries → context assembly → answer with citations; bounded number of query rounds. Done: single-round loop without model query planning (`ragdoll.engine.answer.Engine`: retrieve → shared prompt → answer → citation check).
-- [ ] CLI interface. Done: `python -m ragdoll.engine.answer CONFIG QUESTION [--json]`; missing: interactive session, query planning.
-- [ ] HTTP API.
-- [ ] Observability: per-request trace of queries, retrieved nodes and prompt sizes. Done for retrieval (`Retrieval.to_dict()`: query trace, ranking, skipped items, context tokens; printed by `--json`).
-- [?] Serving backend (llama.cpp server / llama-cpp-python / MLX / vLLM).
+Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engine.serve` (HTTP), `python -m ragdoll.engine.chat` and `python -m ragdoll.engine.answer` answer from the local GGUF and the local graph with citations resolved to sources; model query planning measured on the toy test split (see AGENTS.md).
+
+- [x] Request loop: question → retrieval → query planning by the model → graph queries → context assembly → answer with citations; bounded number of query rounds (`ragdoll.engine.planner.Planner`, `[planning] max_rounds`, shared planning prompt `ragdoll.planning`, one `QueryBudget` per request).
+- [x] CLI interface: `python -m ragdoll.engine.answer CONFIG QUESTION [--json]` and the interactive `python -m ragdoll.engine.chat CONFIG`.
+- [x] HTTP API: `python -m ragdoll.engine.serve CONFIG` (stdlib, loopback by default): `GET /health`, `POST /v1/answer`, `POST /v1/query`.
+- [x] Observability: per-request trace of queries, retrieved nodes, planning rounds, prompt sizes and timings, logged to `requests.jsonl` per session (`EngineService`) and returned with `--json` / `"trace": true`.
+- [x] Serving backend: llama-cpp-python in process behind the stdlib HTTP server (decided 2026-12-09, see *Decisions*).
+- [ ] Query-trace training records: generate `query_trace` records (question → planning replies → results → answer) with the shared planning prompt so the model learns to plan (moves the query JSON schema into a shared module, since `ragdoll.dataset` may not import the engine). The untrained model sometimes repeats a satisfied query instead of following the next hop.
+- [ ] Conversation memory (follow-up questions), streaming responses, concurrent requests (several model instances or a batched server) — only if a use case needs them.
+- [ ] Authentication and TLS before the API is exposed beyond loopback.
+- [ ] Measure planning with the cheetah store and on a real domain; tune `[planning]` on a validation split.
 
 ## Phase 5 — Continuous improvement
 
@@ -111,4 +117,6 @@ Record decisions here as they are made (date, decision, reason), and reflect the
 - 2026-12-09 — Three subpackages with one-way dependencies (dataset → files → finetune → model artifacts → engine); facts live in the graph, skills are trained into the weights. Reason: keeps knowledge updatable without retraining and keeps each part testable on its own.
 - 2026-12-09 — KG backend: cheetah (`CheetahGraphStore`), behind the `GraphStore` interface, with the in-process `MemoryGraphStore` as the reference and test backend; `[engine] store` picks one. Reason: cheetah's graph and term recall cover typed edges and lexical seeding, it is local and dependency-free; the memory store keeps tests offline and gives a second implementation to compare against. Search scores are re-computed client-side (IDF-weighted sum of per-term activations) because the server's noisy-OR score saturates.
 - 2026-12-09 — `ragdoll.finetune` may import `ragdoll.engine` (the `retrieved` evaluation mode uses the real retriever); the engine still imports neither dataset nor finetune. Dataset-directory reading moved to the shared `ragdoll.dataset_files` so both can use it.
+- 2026-12-09 — Serving: the GGUF runs in process through llama-cpp-python (`GGUFModel`) behind a standard-library `ThreadingHTTPServer`; requests are serialized by `EngineService`. Reason: no new dependency, the exact prompt stays inspectable (training/inference parity), and one consumer machine serves one model; revisit (llama.cpp server, MLX, vLLM) if concurrency or streaming is needed. The API binds loopback only unless `[serve] allow_remote` is set, because it has no authentication.
+- 2026-12-09 — Query planning: after the first hybrid retrieval the model may run up to `[planning] max_rounds` rounds of JSON-planned `search`/`about`/`get` queries (prompt and reply format in the shared `ragdoll.planning`, versioned with `PLANNING_FORMAT_VERSION`); found items are added after the retrieved ones under the same token budget. Reason: retrieval stays cheap and deterministic for easy questions, the model only adds what it asks for, and the same prompt can be used for query-trace training data. `max_rounds` defaults to 0 so existing baselines are unchanged.
 - 2026-12-09 — Retrieval evaluation and `retrieved`-mode evaluation skip `unanswerable` records: their withheld fact is in the graph, so retrieving it is correct. Revisit when the dataset generates retrieval-aware unanswerable questions.

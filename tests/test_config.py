@@ -249,3 +249,40 @@ def test_invalid_sections(data, message):
 def test_configs_dir_examples_load():
     for path in sorted((paths.REPO_ROOT / "configs").glob("*.toml")):
         load_run_config(path)
+
+
+def test_planning_and_serve_sections():
+    config = run_config_from_dict(
+        {
+            "name": "e",
+            "kind": "smoke",
+            "planning": {"max_rounds": 2, "query_limit": 3},
+            "serve": {"host": "::1", "port": 0},
+        }
+    )
+    assert config.planning.max_rounds == 2
+    assert config.planning.query_limit == 3
+    assert config.serve.port == 0
+    assert RunConfig(name="e", kind="smoke").planning.max_rounds == 0
+    assert RunConfig(name="e", kind="smoke").serve.host == "127.0.0.1"
+    remote = run_config_from_dict(
+        {"name": "e", "kind": "smoke", "serve": {"host": "0.0.0.0", "allow_remote": True}}
+    )
+    assert remote.serve.allow_remote
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ({"planning": {"max_rounds": 5}}, "planning.max_rounds"),
+        ({"planning": {"query_limit": 0}}, "planning.query_limit"),
+        ({"planning": {"max_entities": 0}}, "planning.max_entities"),
+        ({"serve": {"port": 70000}}, "serve.port"),
+        ({"serve": {"host": "0.0.0.0"}}, "not a loopback address"),
+        ({"serve": {"host": "example.org"}}, "not a loopback address"),
+        ({"serve": {"max_body_bytes": 10}}, "serve.max_body_bytes"),
+    ],
+)
+def test_invalid_planning_and_serve(section, message):
+    with pytest.raises(ConfigError, match=message):
+        run_config_from_dict({"name": "e", "kind": "smoke", **section})
