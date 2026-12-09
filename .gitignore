@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ragdoll: third-party checkouts and model weights (see thirds/README.md)
+thirds/*
+!thirds/README.md
+!thirds/*.pin

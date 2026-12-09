@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragdoll"
+version = "0.0.1"
+description = "Graph-backed RAG system built on a small fine-tuned LLM"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+# Developer tooling: tests and lint.
+dev = ["pytest", "ruff"]
+# Inference on the quantized GGUF reference model (builds llama.cpp from source).
+# Unpinned until the first engine code lands; the bundled llama.cpp MUST
+# support the qwen3_5 architecture.
+gguf = ["llama-cpp-python"]
+# Fine-tuning on the BF16 base model. Unpinned until the first training script
+# lands; the installed transformers MUST support model_type "qwen3_5".
+ml = ["torch", "transformers", "accelerate", "safetensors"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
