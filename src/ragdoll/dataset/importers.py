@@ -52,7 +52,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change.
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 
 
 class ImportFailed(ValueError):
@@ -193,7 +193,7 @@ def _musique_groups(path: Path) -> dict[str, str]:
     for number, data in _lines(path, None):
         try:
             example = "e:" + str(data["id"])
-            keys = ["q:" + " ".join(str(data["question"]).lower().split())]
+            keys = ["q:" + " ".join(detokenize(str(data["question"])).lower().split())]
             keys += ["h:" + str(step["id"]) for step in data["question_decomposition"]]
         except (KeyError, TypeError) as exc:
             raise ImportFailed(f"{path}:{number}: malformed MuSiQue example: {exc}") from exc
@@ -214,12 +214,12 @@ def _musique_record(
     paragraphs = sorted(data["paragraphs"], key=lambda p: int(p["idx"]))
     steps = list(data["question_decomposition"])
     answerable = bool(data.get("answerable", True))
-    question = str(data["question"])
-    answer = str(data["answer"])
-    aliases = [str(a) for a in data.get("answer_aliases", ())]
-    texts = {int(p["idx"]): str(p["paragraph_text"]) for p in paragraphs}
-    step_questions = [str(s["question"]) for s in steps]
-    step_answers = [str(s["answer"]) for s in steps]
+    question = detokenize(str(data["question"]))
+    answer = detokenize(str(data["answer"]))
+    aliases = [detokenize(str(a)) for a in data.get("answer_aliases", ())]
+    texts = {int(p["idx"]): detokenize(str(p["paragraph_text"])) for p in paragraphs}
+    step_questions = [detokenize(str(s["question"])) for s in steps]
+    step_answers = [detokenize(str(s["answer"])) for s in steps]
     supports = [s.get("paragraph_support_idx") for s in steps]
     if answerable and any(s is None or int(s) not in texts for s in supports):
         return None, "skipped_missing_support"
@@ -230,10 +230,13 @@ def _musique_record(
         if not substitutions:
             return None, "skipped_no_names"
         sub = _substituter(substitutions)
+        before = texts
         texts = {k: sub(v) for k, v in texts.items()}
         question, answer = sub(question), sub(answer)
         step_questions = [sub(q) for q in step_questions]
         step_answers = [sub(a) for a in step_answers]
+        if texts == before:
+            return None, "skipped_no_names"  # no paragraph names them: not counterfactual
         if answerable and any(
             a.lower() not in texts[int(s)].lower() for a, s in zip(step_answers, supports)
         ):
@@ -241,13 +244,17 @@ def _musique_record(
 
     titles: dict[str, str] = {}
     for p in paragraphs:
-        titles.setdefault(str(p["title"]), f"s{len(titles):02d}")
+        titles.setdefault(detokenize(str(p["title"])), f"s{len(titles):02d}")
     sources = tuple(
         Source(id=sid, title=title, licence=licence, uri=MUSIQUE_URL)
         for title, sid in titles.items()
     )
     chunks = tuple(
-        Chunk(id=f"c{int(p['idx']):02d}", source=titles[str(p["title"])], text=texts[int(p["idx"])])
+        Chunk(
+            id=f"c{int(p['idx']):02d}",
+            source=titles[detokenize(str(p["title"]))],
+            text=texts[int(p["idx"])],
+        )
         for p in paragraphs
     )
     graph = KnowledgeGraph(
@@ -313,6 +320,29 @@ def _musique_record(
         trace=Trace(pattern="decomposed", graph=graph, rounds=tuple(rounds)),
     )
     return record, "converted" if answerable else "converted_unanswerable"
+
+
+_PTB_QUOTED_RE = re.compile(r"\s*``\s*(.*?)\s*''\s*", re.DOTALL)
+_CONTRACTION_RE = re.compile(r"(\w) (n't|'s|'re|'ve|'ll|'d|'m)\b", re.IGNORECASE)
+_SPACE_BEFORE_RE = re.compile(r"\s+([,.;:!?%)\]])")
+_SPACE_AFTER_RE = re.compile(r"([(\[])\s+")
+
+
+def detokenize(text: str) -> str:
+    """Undo Penn-Treebank tokenization in MuSiQue text.
+
+    ````quoted''`` (with spaces on either side, as the source has them) becomes
+    ``"quoted"``; ``wo n't`` -> ``won't``, ``is n't`` -> ``isn't``, ``it 's`` ->
+    ``it's``; no space before ``,.;:!?%)]`` or after ``([``. Hyphens spaced as
+    `` - `` are left alone (they are also dashes).
+    """
+    text = _PTB_QUOTED_RE.sub(lambda m: f' "{m.group(1)}" ', text)
+    text = text.replace("``", '"').replace("''", '"')
+    text = _CONTRACTION_RE.sub(r"\1\2", text)
+    text = re.sub(r"\b([Ww])o n't\b", r"\1on't", text).replace("ca n't", "can't")
+    text = _SPACE_BEFORE_RE.sub(r"\1", text)
+    text = _SPACE_AFTER_RE.sub(r"\1", text)
+    return " ".join(text.split())
 
 
 def _resolve(question: str, answers: list[str]) -> str:

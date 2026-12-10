@@ -124,3 +124,54 @@ def test_counterfactual_variant_is_not_a_duplicate():
     report = validate_records(plain + variants, allowed_licences=["CC-BY-4.0"])
     codes = {issue["code"] for issue in report.to_dict()["issues"]}
     assert not codes & {"exact_duplicate", "exact_duplicate_split"}, codes
+
+
+def test_detokenize_ptb_text():
+    from ragdoll.dataset.importers import detokenize
+
+    assert detokenize("the ``general clause ''and the`` proper clause'' gave") == (
+        'the "general clause" and the "proper clause" gave'
+    )
+    assert detokenize("finale, ``The Job, ''she left") == 'finale, "The Job," she left'
+    assert detokenize("it wo n't , is n't Pam 's ( 1990 ) ?") == "it won't, isn't Pam's (1990)?"
+    assert detokenize("next - to - last") == "next - to - last"
+    assert detokenize("plain text.") == "plain text."
+
+
+def test_counterfactual_without_effect_is_skipped():
+    from ragdoll.dataset.importers import _musique_record
+
+    data = {
+        "id": "2hop__1_2",
+        "question": "What genre is the band known for?",
+        "answer": "Gangsta rap",
+        "answer_aliases": [],
+        "answerable": True,
+        "paragraphs": [
+            {
+                "idx": 0,
+                "title": "Band",
+                "paragraph_text": "The band plays rap.",
+                "is_supporting": True,
+            },
+            {
+                "idx": 1,
+                "title": "Rap",
+                "paragraph_text": "Its style is gangsta rap.",
+                "is_supporting": True,
+            },
+        ],
+        "question_decomposition": [
+            {"id": 1, "question": "band genre", "answer": "rap", "paragraph_support_idx": 0},
+            {
+                "id": 2,
+                "question": "style of #1",
+                "answer": "gangsta rap",
+                "paragraph_support_idx": 1,
+            },
+        ],
+    }
+    record, status = _musique_record(data, "CC-BY-4.0", True, "g")
+    assert record is None and status == "skipped_no_names"
+    record, status = _musique_record(data, "CC-BY-4.0", False, "g")
+    assert record is not None

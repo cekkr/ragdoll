@@ -1,0 +1,13 @@
+# Release step 3: apply the teacher patches to the selected subset.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-1k.toml
+# Then: .venv/bin/python -m ragdoll.finetune.traces configs/agentic-1k-render.toml
+# and:  .venv/bin/python -m ragdoll.dataset.release <dataset dir> --replay <replay.json> --out datasets/<name>
+name = "agentic-1k"
+kind = "dataset"
+
+[curate]
+base_run = "agentic-1k-selected"
+teacher_run = "agentic-1k-recheck"
+allowed_licences = ["Apache-2.0", "CC-BY-4.0"]
+# Applied after the teacher patches: answer rewrites rejected on hand review.
+patches = ["../datasets/patches/agentic-1k-review.jsonl"]

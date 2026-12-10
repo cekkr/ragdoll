@@ -1,0 +1,15 @@
+# Render the latest agentic-1k run as training conversations, replaying every
+# query trace through the engine planner (memory store).
+# Run: .venv/bin/python -m ragdoll.finetune.traces configs/agentic-1k-render.toml
+name = "agentic-1k-render"
+kind = "finetune"
+
+[render]
+dataset_run = "agentic-1k"
+
+[retrieval]
+token_budget = 4096  # generous: packing must not depend on the tokenizer
+
+[planning]
+query_limit = 5
+max_entities = 32

@@ -50,6 +50,7 @@ from typing import Any
 
 from ragdoll.config import ConfigError, CurateConfig, RunConfig, load_run_config
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
+from ragdoll.dataset.select import select_records
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
 from ragdoll.records import (
@@ -249,6 +250,22 @@ def render_patch_files(settings: CurateConfig, base_dir: Path) -> list[Path]:
     return files
 
 
+def teacher_patch_files(settings: CurateConfig, base_dir: Path) -> list[Path]:
+    """The patches of the latest ``teacher_run``, which must have read ``base_dir``."""
+    if settings.teacher_run is None:
+        return []
+    run = latest_run("teacher", settings.teacher_run)
+    if run is None:
+        raise PatchError(f"no teacher run named {settings.teacher_run!r}")
+    try:
+        read = json.loads((run / "teacher.json").read_text(encoding="utf-8"))["dataset_dir"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise PatchError(f"{run}: no teacher report: {exc}") from exc
+    if Path(read).resolve() != base_dir.resolve():
+        raise PatchError(f"{run} rewrote {read}, not the base dataset {base_dir}")
+    return [run / "patches.jsonl"]
+
+
 def curate(config: RunConfig) -> tuple[Path, bool]:
     """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
     if config.curate is None:
@@ -259,13 +276,20 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     records: list[Record] = []
     for split in SPLITS:
         records += read_records(split_path(base_dir, split))
-    patch_files = [*render_patch_files(settings, base_dir), *settings.patches]
+    patch_files = [
+        *render_patch_files(settings, base_dir),
+        *teacher_patch_files(settings, base_dir),
+        *settings.patches,
+    ]
     patches: list[Patch] = []
     for path in patch_files:
         if not path.is_file():
             raise PatchError(f"patch file {path} not found")
         patches += read_patches(path)
     curated, statuses = apply_patches(records, patches)
+    selection = None
+    if settings.select is not None:
+        curated, selection = select_records(curated, settings.select)
     report = validate_records(
         curated,
         allowed_licences=settings.allowed_licences,
@@ -288,6 +312,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             "patch_files": files,
             "applied": applied,
             "rejected": len(statuses) - applied,
+            **({"select": selection} if selection is not None else {}),
         },
     ]
     manifest = build_manifest(

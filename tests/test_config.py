@@ -346,7 +346,10 @@ def test_dataset_sources_curate_and_render(tmp_path):
             "task_types: unknown",
         ),
         ({"curate": {"patches": ["p"], "allowed_licences": ["MIT"]}}, "base_dir and base_run"),
-        ({"curate": {"base_run": "w", "allowed_licences": ["MIT"]}}, "patches and/or render_run"),
+        (
+            {"curate": {"base_run": "w", "allowed_licences": ["MIT"]}},
+            "patches, render_run, teacher_run",
+        ),
         (
             {
                 "dataset": {

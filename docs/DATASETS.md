@@ -81,6 +81,12 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 - **Keep provenance honest.** Set `author` to the real model id or person; give the reason. Records written by a model should carry `teacher_model` in their provenance (`add`).
 - **Prefer improving the generator** when the same defect repeats across many records: change `ragdoll.dataset.worlds` or the importer, bump its `GENERATOR_VERSION`, and rebuild.
 
+## Teacher rewrites and releases
+
+`python -m ragdoll.dataset.teacher CONFIG` (`kind = "teacher"`) asks a chat model (default: the local reference GGUF) to rewrite template text of `train`/`validation` records — world questions into natural questions, MuSiQue answers into plain sentences — and keeps a rewrite only if `check_question` / `check_answer` find nothing wrong (see the module docstring for the list). Accepted rewrites become `edit` patches in `runs/teacher/<UTC>-<name>/patches.jsonl`; `results.jsonl` keeps every attempt with its problems, so a reviewer can see what was refused and why. `[curate] teacher_run` applies them. The checks are mechanical: they catch invented names, numbers, lost citations, dropped predicates and flipped comparisons, not every change of meaning — review a sample by hand before publishing.
+
+`[curate.select]` keeps a stratified subset (`ragdoll.dataset.select`), and `python -m ragdoll.dataset.release` copies a validated, fully replayed dataset into `datasets/<name>-v<n>/`, the only data the repository commits. Each release has a hand-written data card (`README.md`). The first release, `datasets/agentic-1k-v1`, is built by `configs/agentic-1k-select.toml` → `agentic-1k-teacher.toml` → `agentic-1k.toml` → `agentic-1k-render.toml` → `release`.
+
 ## Next sources (not implemented)
 
 Ordered plan and source references with licence status: [`DATASETS_NEXT.md`](DATASETS_NEXT.md).

@@ -10,6 +10,10 @@ The Python package lives in `src/ragdoll/`:
 - `ragdoll.finetune` — fine-tuning and evaluation
 - `ragdoll.engine` — graph queries, retrieval and the request interface
 
+A first reviewed dataset release, 1,000 query-trace records from fictional worlds
+and MuSiQue, is committed in [`datasets/agentic-1k-v1/`](datasets/agentic-1k-v1)
+(read its data card before using it).
+
 The knowledge graph backend is [cheetah](https://github.com/Geckos-Ink/cheetah),
 a git submodule in `thirds/cheetah/` (an in-process store is available too).
 

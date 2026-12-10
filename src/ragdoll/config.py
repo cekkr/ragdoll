@@ -45,7 +45,7 @@ from ragdoll.records import SPLITS
 CONFIG_SCHEMA_VERSION = 1
 
 #: Allowed values of ``RunConfig.kind``; also the first level under the runs dir.
-RUN_KINDS = ("smoke", "dataset", "finetune", "eval", "engine")
+RUN_KINDS = ("smoke", "dataset", "finetune", "eval", "engine", "teacher")
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
@@ -229,6 +229,56 @@ class DatasetConfig:
 
 
 @dataclass(frozen=True)
+class SelectConfig:
+    """A stratified subset taken after patching (``ragdoll.dataset.select``)."""
+
+    #: Records to keep (fewer only if the dataset is smaller).
+    size: int
+    #: Seed of the hash order records are picked in.
+    seed: int = 0
+    #: Shares of the splits (train, validation, test); renormalized to sum to 1.
+    train_share: float = 0.7
+    validation_share: float = 0.1
+    test_share: float = 0.2
+
+    def __post_init__(self) -> None:
+        _check(self.size > 0, "curate.select.size must be > 0")
+        shares = (self.train_share, self.validation_share, self.test_share)
+        _check(all(x >= 0 for x in shares) and sum(shares) > 0, "curate.select shares must be >= 0")
+
+
+@dataclass(frozen=True)
+class TeacherConfig:
+    """Model-written patches for a dataset (``ragdoll.dataset.teacher``)."""
+
+    dataset_dir: Path | None = None
+    dataset_run: str | None = None
+    #: Splits to write patches for; never ``test`` (test records change only to fix defects).
+    splits: tuple[str, ...] = ("train", "validation")
+    #: Attempts per record: greedy first, then sampled at ``retry_temperature``.
+    attempts: int = 2
+    retry_temperature: float = 0.7
+    #: At most this many records (in dataset order), for trial runs.
+    limit: int | None = None
+    #: Ask no model: check again the replies recorded by the latest teacher run of this
+    #: name (on the same dataset) with the current checks.
+    reuse_run: str | None = None
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.dataset_dir is None) != (self.dataset_run is None),
+            "teacher: set exactly one of dataset_dir and dataset_run",
+        )
+        _check(
+            bool(self.splits) and set(self.splits) <= {"train", "validation"},
+            'teacher.splits must be "train" and/or "validation" (never test)',
+        )
+        _check(1 <= self.attempts <= 5, "teacher.attempts must be in 1..5")
+        _check(0 <= self.retry_temperature <= 2, "teacher.retry_temperature must be in [0, 2]")
+        _check(self.limit is None or self.limit > 0, "teacher.limit must be > 0")
+
+
+@dataclass(frozen=True)
 class CurateConfig:
     """Apply reviewed patch files to a dataset, producing a new one (ragdoll.dataset.curate)."""
 
@@ -243,6 +293,11 @@ class CurateConfig:
     #: ``repairs.jsonl`` (and, with ``drops``, ``drops.jsonl``) are applied before ``patches``.
     render_run: str | None = None
     drops: bool = True
+    #: Latest teacher run (``ragdoll.dataset.teacher``) of the base dataset whose
+    #: ``patches.jsonl`` is applied after the render patches.
+    teacher_run: str | None = None
+    #: Keep a stratified subset after all patches.
+    select: SelectConfig | None = None
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -251,8 +306,11 @@ class CurateConfig:
             "curate: set exactly one of base_dir and base_run",
         )
         _check(
-            bool(self.patches) or self.render_run is not None,
-            "curate: set patches and/or render_run",
+            bool(self.patches)
+            or self.render_run is not None
+            or self.teacher_run is not None
+            or self.select is not None,
+            "curate: set patches, render_run, teacher_run and/or select",
         )
         _check(bool(self.allowed_licences), "curate.allowed_licences must not be empty")
         _check(
@@ -454,6 +512,7 @@ class RunConfig:
     eval: EvalConfig | None = None
     engine: EngineConfig | None = None
     render: RenderConfig | None = None
+    teacher: TeacherConfig | None = None
 
     def __post_init__(self) -> None:
         _check(
@@ -486,6 +545,10 @@ class RunConfig:
 
         _check(
             self.kind != "eval" or self.eval is not None, 'kind "eval" requires an [eval] section'
+        )
+        _check(
+            self.kind != "teacher" or self.teacher is not None,
+            'kind "teacher" requires a [teacher] section',
         )
         _check(
             self.kind != "engine" or self.engine is not None,

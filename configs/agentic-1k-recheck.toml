@@ -1,0 +1,12 @@
+# Release step 2b: no model — check the replies recorded by the latest agentic-1k-teacher run
+# again with the current checks (TEACHER_CHECKS_VERSION) and write patches from those that pass.
+# Run: .venv/bin/python -m ragdoll.dataset.teacher configs/agentic-1k-recheck.toml
+name = "agentic-1k-recheck"
+kind = "teacher"
+seed = 11
+
+[teacher]
+dataset_run = "agentic-1k-selected"
+reuse_run = "agentic-1k-teacher"
+attempts = 2
+retry_temperature = 0.7

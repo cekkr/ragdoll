@@ -1,0 +1,14 @@
+# Release step 2: checked rewrites by the local reference model (ragdoll.dataset.teacher):
+# paraphrased world questions and plain-sentence MuSiQue answers, train and validation only.
+# Run: .venv/bin/python -m ragdoll.dataset.teacher configs/agentic-1k-teacher.toml  (~1-2 h)
+name = "agentic-1k-teacher"
+kind = "teacher"
+seed = 11
+
+[teacher]
+dataset_run = "agentic-1k-selected"
+attempts = 2
+retry_temperature = 0.7
+
+[inference]
+max_tokens = 300

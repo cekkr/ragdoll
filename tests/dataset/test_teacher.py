@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ragdoll import paths
+from ragdoll.backends.gguf import Completion
+from ragdoll.config import ImportConfig, TeacherConfig, WorldsConfig, run_config_from_dict
+from ragdoll.dataset import teacher
+from ragdoll.dataset.importers import import_records
+from ragdoll.dataset.worlds import generate_worlds_records
+
+SAMPLE = paths.REPO_ROOT / "tests" / "data" / "musique-sample.jsonl"
+SETTINGS = TeacherConfig(dataset_run="x")
+
+
+def world_record(pattern="chain"):
+    return next(
+        r
+        for r in generate_worlds_records(WorldsConfig(count=1), seed=2)
+        if r.trace is not None and r.trace.pattern == pattern
+    )
+
+
+def musique_record():
+    return import_records(ImportConfig(format="musique", path=SAMPLE))[0][0]
+
+
+def scripted(*replies):
+    queue = list(replies)
+
+    def chat(messages, temperature=0.0):
+        text = queue.pop(0)
+        return Completion(text, None, text, messages[-1]["content"], 10, 5, "stop")
+
+    return chat
+
+
+def test_kinds():
+    assert teacher.kind_of(world_record()) == "question"
+    assert teacher.kind_of(musique_record()) == "answer"
+
+
+def test_question_checks():
+    record = world_record()
+    names = [e.name for e in record.trace.graph.entities if e.name in record.question]
+    assert names
+    name = names[0]
+    good = f"Could you tell me about {name} — {record.question.rstrip('?.')}?"
+    assert teacher.check_question(record, record.question) == ["unchanged"]
+    problems = teacher.check_question(record, record.question.replace(name, "Someone Else"))
+    assert any("names changed" in p for p in problems)
+    assert any("words or numbers" in p for p in problems)
+    assert any("one question" in p for p in teacher.check_question(record, good + " And?"))
+    leak = f"{record.question.rstrip('?.')} — is it {record.answer_keys[0]}?"
+    assert any("answer in the question" in p for p in teacher.check_question(record, leak))
+
+
+def test_answer_checks():
+    record = musique_record()  # Mirela Dovan designed the Halvor Bridge; she was born in Carvo
+    good = (
+        "Carvo: the Halvor Bridge was designed by Mirela Dovan [c00], who was born in Carvo [c02]."
+    )
+    assert teacher.check_answer(record, good) == []
+    invented = good.replace("who was born", "a Danish engineer born")
+    assert any("not in the question" in p for p in teacher.check_answer(record, invented))
+    assert any("citations" in p for p in teacher.check_answer(record, good.replace("[c02]", "")))
+    no_key = good.replace("Carvo: t", "T").replace("in Carvo", "there")
+    assert any("answer keys" in p for p in teacher.check_answer(record, no_key))
+    assert "markup" in teacher.check_answer(record, "**" + good)
+    with_year = good.replace("Dovan [c00]", "Dovan in 1911 [c00]")
+    assert teacher.check_answer(record, with_year) == []  # 1911 is in the excerpt
+    wrong_year = good.replace("Dovan [c00]", "Dovan in 1912 [c00]")
+    assert any("1912" in p for p in teacher.check_answer(record, wrong_year))
+
+
+def test_rewrite_retries_then_gives_up():
+    record = musique_record()
+    good = "Carvo: Mirela Dovan designed the Halvor Bridge [c00] and was born in Carvo [c02]."
+    text, attempts = teacher.rewrite(record, scripted("Carvo.", good), SETTINGS)
+    assert text == good and len(attempts) == 2 and attempts[1]["temperature"] == 0.7
+    text, attempts = teacher.rewrite(record, scripted("Carvo.", "Carvo [c00]."), SETTINGS)
+    assert text is None and all(a["problems"] for a in attempts)
+
+
+def test_patches_skip_test_split_and_carry_provenance():
+    import dataclasses
+
+    good_q = world_record()
+    test_record = dataclasses.replace(world_record("known"), split="test")
+    name = next(e.name for e in good_q.trace.graph.entities if e.name in good_q.question)
+    paraphrase = f"Regarding {name}: {good_q.question.rstrip('?.')}?"
+    results = []
+    patches, summary = teacher.teacher_patches(
+        [good_q, test_record], scripted(paraphrase), SETTINGS, "agent:test", results.append
+    )
+    assert [p["record"] for p in patches] == [good_q.id]
+    assert patches[0]["set"] == {"question": paraphrase} and patches[0]["author"] == "agent:test"
+    assert summary["counts"]["question:accepted"] == 1 and len(results) == 1
+
+
+def test_run_writes_patches_that_curate_applies(monkeypatch, tmp_path):
+    from ragdoll.dataset import build, curate
+    from ragdoll.records import read_records, split_path
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset = run_config_from_dict(
+        {
+            "name": "d",
+            "kind": "dataset",
+            "dataset": {
+                "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+                "imports": [{"format": "musique", "path": str(SAMPLE), "splits": ["train"]}],
+            },
+        }
+    )
+    dataset_dir, ok = build.build(dataset)
+    assert ok
+    good = "Carvo: Mirela Dovan designed the Halvor Bridge [c00] and was born in Carvo [c02]."
+
+    def chat(messages, temperature=0.0):
+        text = good if "Halvor" in messages[-1]["content"] else "x"
+        return Completion(text, None, text, "", 1, 1, "stop")
+
+    config = run_config_from_dict(
+        {"name": "t", "kind": "teacher", "teacher": {"dataset_dir": str(dataset_dir)}}
+    )
+    run_dir = teacher.run(config, chat=chat, author="agent:stand-in")
+    report = json.loads((run_dir / "teacher.json").read_text())
+    assert report["patches"] == 1 and report["prompt_version"] == teacher.TEACHER_PROMPT_VERSION
+    curate_config = tmp_path / "c.toml"
+    curate_config.write_text(
+        f'name = "c"\nkind = "dataset"\n[curate]\nbase_dir = "{dataset_dir}"\n'
+        'teacher_run = "t"\nallowed_licences = ["CC-BY-4.0"]\n'
+    )
+    assert curate.main([str(curate_config)]) == 0
+    (curated,) = (tmp_path / "runs").glob("dataset/*-c")
+    record = next(r for r in read_records(split_path(curated, "train")) if "Halvor" in r.question)
+    assert record.answer == good and record.provenance.lineage[-1]["author"] == "agent:stand-in"
+
+
+def test_config_refuses_test_split():
+    from ragdoll.config import ConfigError
+
+    with pytest.raises(ConfigError, match="never test"):
+        TeacherConfig(dataset_run="x", splits=("train", "test"))
+
+
+def test_question_predicates_direction_and_possessives():
+    from ragdoll.records import Record
+
+    base = world_record()
+    name = next(e.name for e in base.trace.graph.entities if e.name in base.question)
+    import dataclasses
+
+    def check(original, paraphrase):
+        return teacher.check_question(dataclasses.replace(base, question=original), paraphrase)
+
+    assert isinstance(base, Record)
+    assert teacher.asked_predicates("Find the founding year of the home town of X.") == [
+        "founding year",
+        "home town",
+    ]
+    assert check(f"What is the birth year of {name}?", f"When was {name} born?") == []
+    assert (
+        check(
+            f"Find the founding year of the employer of {name}.",
+            f"When was {name}'s employer founded?",
+        )
+        == []
+    )
+    dropped = check(f"Find the sector of the employer of {name}.", f"Who employs {name}?")
+    assert any("asks no longer about" in p for p in dropped)
+    flipped = check(
+        f"Which has the higher mass, {name} or {name}?", f"Which is lighter, {name} or {name}?"
+    )
+    assert any("direction" in p for p in flipped)
+    two = check(
+        f"Find the sector of the maker of {name}.",
+        f"Who is the maker of {name} and what sector is it in?",
+    )
+    assert "more than one question" in two
+
+
+def test_answer_meta_negation_and_position():
+    record = musique_record()
+    good = "Carvo: Mirela Dovan designed the Halvor Bridge [c00] and was born in Carvo [c02]."
+    meta = good.replace("Carvo: ", "The rewritten answer is Carvo: ")
+    assert any("talks about the task" in p for p in teacher.check_answer(record, meta))
+    negated = good.replace("was born", "was not born")
+    assert any("negation" in p for p in teacher.check_answer(record, negated))
+    middle = (
+        "Mirela Dovan designed the Halvor Bridge [c00]. She was born in Carvo [c02]. "
+        "She designed it well."
+    )
+    assert "answer not in the first or last sentence" in teacher.check_answer(record, middle)
+
+
+def test_question_who_and_literal_relations():
+    import dataclasses
+
+    base = world_record()
+    name = next(e.name for e in base.trace.graph.entities if e.name in base.question)
+
+    def check(original, paraphrase):
+        return teacher.check_question(dataclasses.replace(base, question=original), paraphrase)
+
+    assert any(
+        "'who' asks" in p
+        for p in check(
+            f"What is the profession of the designer of {name}?",
+            f"Who is the profession of the designer of {name}?",
+        )
+    )
+    assert (
+        check(
+            f"What is the profession of the designer of {name}?",
+            f"What does the designer of {name} do for a living, by profession?",
+        )
+        == []
+    )
+    moved = check(
+        f"Find the length of the river of the mouth settlement of {name}.",
+        f"How long is the river at the mouth of the {name} settlement?",
+    )
+    assert any("asks no longer about" in p for p in moved)
+
+
+def test_reuse_run_rechecks_recorded_replies(monkeypatch, tmp_path):
+    from ragdoll.dataset import build
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset = run_config_from_dict(
+        {
+            "name": "d",
+            "kind": "dataset",
+            "dataset": {
+                "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+                "imports": [{"format": "musique", "path": str(SAMPLE), "splits": ["train"]}],
+            },
+        }
+    )
+    dataset_dir, ok = build.build(dataset)
+    assert ok
+    first = "Mirela Dovan designed it [c00]. The draft says she was born in Carvo [c02]."
+
+    def chat(messages, temperature=0.0):
+        text = first if "Halvor" in messages[-1]["content"] else "x"
+        return Completion(text, None, text, "", 1, 1, "stop")
+
+    config = {"kind": "teacher", "teacher": {"dataset_dir": str(dataset_dir), "attempts": 1}}
+    teacher.run(run_config_from_dict({"name": "t", **config}), chat=chat, author="agent:a")
+    again = run_config_from_dict(
+        {"name": "t2", **config, "teacher": {**config["teacher"], "reuse_run": "t"}}
+    )
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("no model may be asked")
+
+    monkeypatch.setattr(teacher, "GGUFModel", refuse)
+    run_dir = teacher.run(again)
+    report = json.loads((run_dir / "teacher.json").read_text())
+    assert report["author"] == "agent:a" and report["reused_replies_from"].endswith("-t")
+    assert report["patches"] == 0 and report["checks_version"] == teacher.TEACHER_CHECKS_VERSION

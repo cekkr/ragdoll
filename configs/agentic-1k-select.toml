@@ -1,0 +1,13 @@
+# Release step 1: a stratified 1,000-record subset of the latest agentic-curated dataset
+# (every trace replays there). Shares and strata: ragdoll.dataset.select.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-1k-select.toml
+name = "agentic-1k-selected"
+kind = "dataset"
+
+[curate]
+base_run = "agentic-curated"
+allowed_licences = ["Apache-2.0", "CC-BY-4.0"]
+
+[curate.select]
+size = 1000
+seed = 11
