@@ -141,3 +141,19 @@ def test_retrieved_mode_scores_against_the_retrieved_bundle(records):
     assert score_answer(r, answer, mode=WITH_CONTEXT).context_recall is None
     with pytest.raises(ValueError, match="needs the context"):
         score_answer(r, answer, mode=RETRIEVED)
+
+
+def test_with_context_scores_traces_against_their_gold_context():
+    from ragdoll.config import WorldsConfig
+    from ragdoll.dataset.worlds import generate_worlds_records
+
+    traces = [
+        r
+        for r in generate_worlds_records(WorldsConfig(count=2, questions=1), seed=1)
+        if r.trace is not None and r.trace.pattern == "chain"
+    ]
+    record = traces[0]
+    found = [c for c in record.citations if c not in record.context.citable_ids()]
+    assert found, "a chain's answer cites facts only the queries find"
+    score = score_answer(record, record.answer, mode=WITH_CONTEXT)
+    assert score.invalid_citations == 0 and score.citation_recall == 1.0

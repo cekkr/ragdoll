@@ -122,7 +122,8 @@ def score_answer(
 ) -> Score:
     """Score ``answer`` (final text, reasoning removed) for ``record`` in ``mode``.
 
-    ``with_context`` scores against the record's own context; ``retrieved``
+    ``with_context`` scores against the record's gold context (the context its
+    prompt shows: for a trace, the first context plus every expected item); ``retrieved``
     against ``context``, the bundle the engine retrieved (required), so
     invalid citations are those outside what the model was actually shown.
     """
@@ -130,7 +131,10 @@ def score_answer(
         raise ValueError(f"unknown mode {mode!r}")
     if mode in ASSEMBLED and context is None:
         raise ValueError(f"{mode} mode needs the context the model was shown")
-    bundle = record.context if mode == WITH_CONTEXT else context if mode in ASSEMBLED else None
+    if mode == WITH_CONTEXT:
+        bundle = record.gold_context()
+    else:
+        bundle = context if mode in ASSEMBLED else None
     refused = is_refusal(answer)
     cited = extract_citations(answer)
     norm = normalize(answer)
