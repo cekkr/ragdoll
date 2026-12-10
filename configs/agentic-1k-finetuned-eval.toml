@@ -1,0 +1,21 @@
+# Fine-tuning step 4: the exported model on the release test split, with exactly the settings of
+# configs/agentic-1k-planning-eval.toml (the reference baseline). Then compare the two runs:
+#   .venv/bin/python -m ragdoll.finetune.compare runs/eval/<baseline> runs/eval/<this run>
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-finetuned-eval.toml
+name = "agentic-1k-finetuned-eval"
+kind = "eval"
+seed = 11
+
+[inference]
+gguf_run = "agentic-1k-export"
+
+[eval]
+dataset_dir = "../datasets/agentic-1k-v1"
+split = "test"
+modes = ["with_context", "planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

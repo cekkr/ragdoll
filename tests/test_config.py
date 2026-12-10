@@ -379,3 +379,52 @@ def test_planned_eval_mode_needs_planning_rounds():
         run_config_from_dict(data)
     config = run_config_from_dict({**data, "planning": {"max_rounds": 4}})
     assert config.eval.modes == ("planned",)
+
+
+def test_finetune_sections():
+    sft = run_config_from_dict(
+        {"name": "s", "kind": "finetune", "sft": {"dataset_dir": "d"}}, base_dir=Path("/x")
+    )
+    assert sft.sft.dataset_dir == Path("/x/d") and sft.sft.splits == ("train", "validation")
+    train = run_config_from_dict({"name": "t", "kind": "finetune", "train": {"sft_run": "s"}})
+    assert train.train.lora_r == 16 and train.train.device == "auto"
+    with pytest.raises(ConfigError, match="only one"):
+        run_config_from_dict(
+            {
+                "name": "t",
+                "kind": "finetune",
+                "train": {"sft_run": "s"},
+                "sft": {"dataset_run": "d"},
+            }
+        )
+    with pytest.raises(ConfigError, match="finetune"):
+        run_config_from_dict(
+            {
+                "name": "t",
+                "kind": "eval",
+                "eval": {"dataset_run": "d"},
+                "export": {"train_run": "t"},
+            }
+        )
+    with pytest.raises(ConfigError, match="test"):
+        run_config_from_dict(
+            {"name": "s", "kind": "finetune", "sft": {"dataset_run": "d", "splits": ["test"]}}
+        )
+    with pytest.raises(ConfigError, match="regex"):
+        run_config_from_dict(
+            {"name": "t", "kind": "finetune", "train": {"sft_run": "s", "lora_targets": "("}}
+        )
+    with pytest.raises(ConfigError, match="at most one"):
+        run_config_from_dict(
+            {"name": "e", "kind": "smoke", "inference": {"gguf_path": "a.gguf", "gguf_run": "x"}}
+        )
+
+
+def test_gguf_run_resolves_latest_export(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGDOLL_RUNS_DIR", str(tmp_path))
+    config = InferenceConfig(gguf_run="exp")
+    with pytest.raises(ConfigError, match="no finetune run"):
+        config.resolved_gguf_path()
+    run = tmp_path / "finetune" / "20260101T000000Z-exp"
+    run.mkdir(parents=True)
+    assert config.resolved_gguf_path() == run / "model.gguf"

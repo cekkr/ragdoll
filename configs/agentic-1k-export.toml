@@ -1,0 +1,11 @@
+# Fine-tuning step 3: merge the best adapter of the latest agentic-1k-train run into the base,
+# keep the training chat template, convert with llama.cpp (scripts/setup_env.sh --with-llama-cpp),
+# quantize to Q4_K_M like the reference GGUF and verify tokenizer, template and end-of-turn id.
+# Run: .venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-export.toml
+name = "agentic-1k-export"
+kind = "finetune"
+seed = 11
+
+[export]
+train_run = "agentic-1k-train"
+quant = "Q4_K_M"

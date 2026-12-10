@@ -1,5 +1,8 @@
-# Planned-mode baseline on the committed release's test split (planned mode scores the 188
-# query_trace records: 68 world traces, 120 MuSiQue dev traces). Loads the reference GGUF; ~2 h.
+# Evaluation on the committed release's test split (200 records): with_context scores the answer
+# given the gold context (all 200), planned scores the model's own planning on the 188
+# query_trace records (68 world traces, 120 MuSiQue dev traces). The reference GGUF by default;
+# configs/agentic-1k-finetuned-eval.toml runs the fine-tuned GGUF with the same settings, then
+# compare: python -m ragdoll.finetune.compare <baseline run> <new run>. ~2-3 h on the M1 Pro.
 # Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-planning-eval.toml
 name = "agentic-1k-planning-eval"
 kind = "eval"
@@ -8,7 +11,7 @@ seed = 11
 [eval]
 dataset_dir = "../datasets/agentic-1k-v1"
 split = "test"
-modes = ["planned"]
+modes = ["with_context", "planned"]
 
 [retrieval]
 token_budget = 4096

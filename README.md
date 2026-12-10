@@ -56,6 +56,18 @@ memory; see [docs/DATASETS.md](docs/DATASETS.md), including how agents improve t
 .venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml   # apply patch files -> new version
 ```
 
+Fine-tuning on the committed release, on a ROCm or CUDA machine (token-exact
+training data → LoRA → GGUF → comparison with the unmodified model; full runbook
+in [docs/FINETUNE.md](docs/FINETUNE.md)):
+
+```bash
+.venv/bin/python -m ragdoll.finetune.sft configs/agentic-1k-sft.toml
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml --check
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml
+.venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-export.toml
+.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-finetuned-eval.toml
+```
+
 Toy engine run (KG + documents → retrieval → answer with citations):
 
 ```bash

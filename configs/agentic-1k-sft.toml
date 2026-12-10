@@ -1,0 +1,17 @@
+# Fine-tuning step 1: token-exact training data from the committed release (train + validation),
+# replayed with the same [retrieval]/[planning] settings as configs/agentic-1k-planning-eval.toml and
+# tokenized by the reference GGUF (vocab only, no weights loaded).
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-1k-sft.toml
+name = "agentic-1k-sft"
+kind = "finetune"
+seed = 11
+
+[sft]
+dataset_dir = "../datasets/agentic-1k-v1"
+max_tokens = 8192
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

@@ -1,0 +1,469 @@
+"""LoRA fine-tuning of the BF16 base model on token-exact SFT data.
+
+    python -m ragdoll.finetune.train CONFIG            # kind = "finetune" with a [train] section
+    python -m ragdoll.finetune.train CONFIG --check    # load, verify, measure; train nothing
+
+Reads an ``ragdoll.finetune.sft`` run (``sft-train.jsonl``, ``sft-validation.jsonl``,
+``sft.json``) and trains LoRA adapters on the base model in
+``[train] base_model_dir`` (default: ``ragdoll.paths.reference_model_dir()``,
+filled by ``scripts/setup_env.sh --with-base``). Runs on any PyTorch device:
+ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
+
+- One example is one SFT step: ``prompt_ids + completion_ids``; the loss is the
+  token-average cross-entropy over completion tokens only (prompt tokens carry
+  no loss), averaged over the ``grad_accumulation`` examples of an optimizer
+  step. Only the completion logits are computed (``logits_to_keep``), which
+  keeps memory independent of the 248k-token vocabulary for long prompts.
+- LoRA adapters go on every ``nn.Linear`` whose module name fully matches
+  ``[train] lora_targets`` (default: attention, linear-attention and MLP
+  projections of the language model; never the vision tower or ``lm_head``).
+  Adapter weights are float32, the base stays BF16 (or 4-bit with
+  ``load_in_4bit``, unverified on ROCm).
+- AdamW, linear warmup then cosine decay, gradient clipping, gradient
+  checkpointing; examples are shuffled per epoch with the run seed.
+- Before training the base model's Hugging Face tokenizer is checked against
+  the llama.cpp ids of ``sft.json``'s parity samples: a mismatch means the
+  exported GGUF would tokenize differently than training did, so training stops.
+
+Writes to ``runs/finetune/<UTC>-<name>/``: ``adapter/`` (lowest validation
+loss), ``adapter-last/``, ``train_log.jsonl`` (every optimizer step and
+evaluation), ``train.json`` (settings, data, base model commit, devices,
+library versions, losses, durations). ``--check`` writes ``check.json`` instead:
+LoRA modules, parameter counts, parity, peak memory and seconds for two
+optimizer steps on the longest examples, and an estimate of the full run.
+Exit status: 0 done, 1 tokenizer mismatch, 2 config, data or model error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import re
+import sys
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ragdoll import paths
+from ragdoll.config import ConfigError, RunConfig, TrainConfig, config_to_dict, load_run_config
+from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
+from ragdoll.runs import create_run_dir, git_state, latest_run, package_versions, write_json
+
+TRAIN_REPORT = "train.json"
+CHECK_REPORT = "check.json"
+TRAIN_LOG = "train_log.jsonl"
+ADAPTER_DIR = "adapter"
+LAST_ADAPTER_DIR = "adapter-last"
+
+
+class TrainError(RuntimeError):
+    """Training cannot start or continue (bad data, model or environment)."""
+
+
+@dataclass
+class Example:
+    prompt_ids: list[int]
+    completion_ids: list[int]
+
+    @property
+    def tokens(self) -> int:
+        return len(self.prompt_ids) + len(self.completion_ids)
+
+
+def locate_sft(settings: TrainConfig) -> Path:
+    if settings.sft_dir is not None:
+        return settings.sft_dir
+    run = latest_run("finetune", settings.sft_run or "")
+    if run is None:
+        raise ConfigError(f"train.sft_run: no finetune run named {settings.sft_run!r}")
+    return run
+
+
+def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
+    """``sft.json`` and the examples of each exported split."""
+    report_path = sft_dir / SFT_REPORT
+    if not report_path.is_file():
+        raise TrainError(f"{sft_dir} is not an sft run (no {SFT_REPORT})")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    if report.get("version") != SFT_VERSION:
+        raise TrainError(f"{report_path}: sft version {report.get('version')} != {SFT_VERSION}")
+    splits: dict[str, list[Example]] = {}
+    for split in report["splits"]:
+        examples = []
+        with (sft_dir / sft_file(split)).open(encoding="utf-8") as lines:
+            for line in lines:
+                row = json.loads(line)
+                examples.append(Example(row["prompt_ids"], row["completion_ids"]))
+        splits[split] = examples
+    if not splits.get("train"):
+        raise TrainError(f"{sft_dir}: no train examples")
+    return report, splits
+
+
+def lr_factor(step: int, total: int, warmup: int) -> float:
+    """Linear warmup to 1, then cosine decay to 0 (``step`` counts from 0)."""
+    if warmup and step < warmup:
+        return (step + 1) / warmup
+    span = max(1, total - warmup)
+    return 0.5 * (1 + math.cos(math.pi * min(1.0, (step - warmup) / span)))
+
+
+def parity_problems(tokenizer: Any, samples: Sequence[dict[str, Any]]) -> list[str]:
+    """Samples the Hugging Face ``tokenizer`` tokenizes differently than llama.cpp did."""
+    problems = []
+    for sample in samples:
+        for part in ("prompt", "completion"):
+            ids = tokenizer(sample[part], add_special_tokens=False)["input_ids"]
+            if list(ids) != sample[f"{part}_ids"]:
+                problems.append(f"{sample['record']} step {sample['step']} {part}")
+    return problems
+
+
+def pick_device(name: str) -> str:
+    import torch
+
+    if name != "auto":
+        return name
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def device_info(device: str) -> dict[str, Any]:
+    import torch
+
+    info: dict[str, Any] = {
+        "device": device,
+        "torch": torch.__version__,
+        "hip": getattr(torch.version, "hip", None),
+        "cuda": torch.version.cuda,
+    }
+    if device == "cuda":
+        props = torch.cuda.get_device_properties(0)
+        info.update(name=props.name, memory_bytes=props.total_memory)
+    return info
+
+
+def load_base(base_dir: Path, settings: TrainConfig, device: str) -> Any:
+    """The base model in BF16 (or 4-bit) on ``device``, class from its ``config.json``."""
+    import torch
+    import transformers
+
+    config_path = base_dir / "config.json"
+    if not config_path.is_file():
+        raise TrainError(
+            f"{base_dir} has no config.json: run scripts/setup_env.sh --with-base "
+            "or set [train] base_model_dir"
+        )
+    architectures = json.loads(config_path.read_text(encoding="utf-8")).get("architectures") or []
+    cls = getattr(transformers, architectures[0], None) if architectures else None
+    if cls is None:
+        raise TrainError(
+            f"transformers {transformers.__version__} has no class {architectures!r} "
+            f"for {base_dir}; upgrade transformers"
+        )
+    kwargs: dict[str, Any] = {"dtype": torch.bfloat16}
+    if settings.load_in_4bit:
+        kwargs["quantization_config"] = transformers.BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.bfloat16,
+        )
+        kwargs["device_map"] = {"": device}
+    model = cls.from_pretrained(str(base_dir), **kwargs)
+    if not settings.load_in_4bit:
+        model.to(device)
+    model.config.use_cache = False
+    return model
+
+
+def lora_targets(model: Any, pattern: str) -> list[str]:
+    """Names of the ``nn.Linear`` modules ``pattern`` fully matches."""
+    import torch
+
+    regex = re.compile(pattern)
+    return [
+        name
+        for name, module in model.named_modules()
+        if isinstance(module, torch.nn.Linear) and regex.fullmatch(name)
+    ]
+
+
+def add_lora(model: Any, settings: TrainConfig, seed: int) -> tuple[Any, list[str]]:
+    import torch
+    from peft import LoraConfig, get_peft_model
+
+    targets = lora_targets(model, settings.lora_targets)
+    if not targets:
+        raise TrainError(f"train.lora_targets {settings.lora_targets!r} matches no nn.Linear")
+    if settings.gradient_checkpointing:
+        kwargs = {"use_reentrant": False}
+        if hasattr(model, "activation_checkpointing_enable"):  # transformers 5 name
+            model.activation_checkpointing_enable(activation_checkpointing_kwargs=kwargs)
+        else:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs=kwargs)
+    torch.manual_seed(seed)
+    lora = LoraConfig(
+        r=settings.lora_r,
+        lora_alpha=settings.lora_alpha,
+        lora_dropout=settings.lora_dropout,
+        target_modules=settings.lora_targets,
+        bias="none",
+        task_type="CAUSAL_LM",
+    )
+    model = get_peft_model(model, lora)
+    for parameter in model.parameters():
+        if parameter.requires_grad:
+            parameter.data = parameter.data.float()
+    return model, targets
+
+
+def example_loss(model: Any, example: Example, device: str) -> Any:
+    """Summed cross-entropy of the completion tokens of ``example`` (a 0-dim tensor)."""
+    import torch
+    import torch.nn.functional as F
+
+    ids = torch.tensor([example.prompt_ids + example.completion_ids], device=device)
+    keep = len(example.completion_ids) + 1
+    try:
+        logits = model(input_ids=ids, logits_to_keep=keep).logits
+    except TypeError:  # a model without logits_to_keep
+        logits = model(input_ids=ids).logits[:, -keep:]
+    predicted = logits[0, :-1].float()
+    target = torch.tensor(example.completion_ids, device=device)
+    return F.cross_entropy(predicted, target, reduction="sum")
+
+
+def evaluate_loss(model: Any, examples: Sequence[Example], device: str) -> float | None:
+    """Token-average completion loss over ``examples`` (``None`` without examples)."""
+    import torch
+
+    if not examples:
+        return None
+    model.eval()
+    total = 0.0
+    tokens = 0
+    with torch.no_grad():
+        for example in examples:
+            total += float(example_loss(model, example, device))
+            tokens += len(example.completion_ids)
+    model.train()
+    return total / tokens
+
+
+def optimizer_step(
+    model: Any,
+    batch: Sequence[Example],
+    optimizer: Any,
+    scheduler: Any,
+    settings: TrainConfig,
+    device: str,
+) -> float:
+    """One optimizer step over ``batch``; returns its token-average loss."""
+    import torch
+
+    tokens = sum(len(e.completion_ids) for e in batch)
+    total = 0.0
+    for example in batch:
+        loss = example_loss(model, example, device) / tokens
+        loss.backward()
+        total += float(loss.detach())
+    torch.nn.utils.clip_grad_norm_(
+        [p for p in model.parameters() if p.requires_grad], settings.max_grad_norm
+    )
+    optimizer.step()
+    scheduler.step()
+    optimizer.zero_grad(set_to_none=True)
+    return total
+
+
+def peak_memory(device: str) -> int | None:
+    import torch
+
+    if device == "cuda":
+        return int(torch.cuda.max_memory_allocated())
+    if device == "mps":
+        return int(torch.mps.driver_allocated_memory())
+    return None
+
+
+def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
+    """Train (or ``check``) as ``[train]`` says; returns (run dir, success)."""
+    if config.train is None:
+        raise ConfigError('training needs kind = "finetune" and a [train] section')
+    import torch
+    from transformers import AutoTokenizer
+
+    settings = config.train
+    sft_dir = locate_sft(settings)
+    report, splits = load_sft(sft_dir)
+    base_dir = settings.base_model_dir or paths.reference_model_dir()
+    device = pick_device(settings.device)
+    random.seed(config.seed)
+    torch.manual_seed(config.seed)
+
+    run_dir = create_run_dir(config)
+    started = time.time()
+    tokenizer = AutoTokenizer.from_pretrained(str(base_dir))
+    mismatches = parity_problems(tokenizer, report.get("parity_samples", []))
+    common: dict[str, Any] = {
+        "sft_dir": str(sft_dir),
+        "dataset_version": report.get("dataset_version"),
+        "sft_tokenizer": report.get("tokenizer"),
+        "base_model_dir": str(base_dir),
+        "base_model_commit": git_state(base_dir).get("commit"),
+        "settings": config_to_dict(config)["train"],
+        "seed": config.seed,
+        "device": device_info(device),
+        "packages": package_versions(),
+        "parity": {
+            "samples": len(report.get("parity_samples", [])),
+            "mismatches": mismatches,
+        },
+        "examples": {split: len(examples) for split, examples in splits.items()},
+    }
+    if mismatches:
+        write_json(run_dir / (CHECK_REPORT if check else TRAIN_REPORT), {**common, "ok": False})
+        return run_dir, False
+
+    model = load_base(base_dir, settings, device)
+    model, targets = add_lora(model, settings, config.seed)
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total_params = sum(p.numel() for p in model.parameters())
+    common["lora"] = {"modules": len(targets), "first": targets[:8], "trainable": trainable}
+    common["parameters"] = total_params
+    common["load_seconds"] = round(time.time() - started, 1)
+
+    train = splits["train"]
+    validation = splits.get("validation", [])
+    accumulation = settings.grad_accumulation
+    steps_per_epoch = math.ceil(len(train) / accumulation)
+    total_steps = settings.max_steps or max(1, math.ceil(settings.epochs * steps_per_epoch))
+    warmup = int(total_steps * settings.warmup_ratio)
+    optimizer = torch.optim.AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=settings.learning_rate,
+        weight_decay=settings.weight_decay,
+    )
+    scheduler = torch.optim.lr_scheduler.LambdaLR(
+        optimizer, lambda step: lr_factor(step, total_steps, warmup)
+    )
+    model.train()
+
+    if check:
+        longest = sorted(train, key=lambda e: e.tokens, reverse=True)[: 2 * accumulation]
+        if device == "cuda":
+            torch.cuda.reset_peak_memory_stats()
+        timed = time.time()
+        losses = [
+            optimizer_step(
+                model, longest[i : i + accumulation], optimizer, scheduler, settings, device
+            )
+            for i in range(0, len(longest), accumulation)
+        ]
+        seconds = time.time() - timed
+        tokens = sum(e.tokens for e in longest)
+        per_token = seconds / tokens
+        epoch_tokens = sum(e.tokens for e in train)
+        write_json(
+            run_dir / CHECK_REPORT,
+            {
+                **common,
+                "ok": all(math.isfinite(x) for x in losses),
+                "check_losses": losses,
+                "check_tokens": tokens,
+                "check_seconds": round(seconds, 1),
+                "peak_memory_bytes": peak_memory(device),
+                "steps_planned": total_steps,
+                "estimated_hours": round(
+                    per_token * epoch_tokens * total_steps / steps_per_epoch / 3600, 2
+                ),
+            },
+        )
+        return run_dir, True
+
+    log = (run_dir / TRAIN_LOG).open("w", encoding="utf-8")
+    best: float | None = None
+    best_step = None
+    history = []
+    order: list[Example] = []
+    step = 0
+    try:
+        while step < total_steps:
+            if len(order) < accumulation:
+                shuffled = list(train)
+                random.shuffle(shuffled)
+                order += shuffled
+            batch, order = order[:accumulation], order[accumulation:]
+            loss = optimizer_step(model, batch, optimizer, scheduler, settings, device)
+            step += 1
+            entry = {
+                "step": step,
+                "loss": round(loss, 5),
+                "lr": scheduler.get_last_lr()[0],
+                "elapsed_s": round(time.time() - started, 1),
+            }
+            if (settings.eval_every and step % settings.eval_every == 0) or step == total_steps:
+                validation_loss = evaluate_loss(model, validation, device)
+                entry["validation_loss"] = validation_loss
+                history.append({"step": step, "validation_loss": validation_loss})
+                if validation_loss is None or best is None or validation_loss < best:
+                    best, best_step = validation_loss, step
+                    model.save_pretrained(str(run_dir / ADAPTER_DIR))
+            log.write(json.dumps(entry) + "\n")
+            log.flush()
+            print(json.dumps(entry), flush=True)
+    finally:
+        log.close()
+    model.save_pretrained(str(run_dir / LAST_ADAPTER_DIR))
+    write_json(
+        run_dir / TRAIN_REPORT,
+        {
+            **common,
+            "ok": True,
+            "steps": total_steps,
+            "steps_per_epoch": steps_per_epoch,
+            "warmup_steps": warmup,
+            "best_validation_loss": best,
+            "best_step": best_step,
+            "validation_history": history,
+            "peak_memory_bytes": peak_memory(device),
+            "seconds": round(time.time() - started, 1),
+            "adapter": ADAPTER_DIR,
+            "chat_template_file": str(sft_dir / "chat_template.jinja"),
+        },
+    )
+    return run_dir, True
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m ragdoll.finetune.train",
+        description="LoRA fine-tuning of the base model on token-exact SFT data.",
+    )
+    parser.add_argument("config", type=Path)
+    parser.add_argument(
+        "--check", action="store_true", help="load, verify and time two steps; train nothing"
+    )
+    args = parser.parse_args(argv)
+    try:
+        run_dir, ok = run(load_run_config(args.config), check=args.check)
+    except (ConfigError, TrainError, OSError, ValueError, ImportError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    report = run_dir / (CHECK_REPORT if args.check else TRAIN_REPORT)
+    if not ok:
+        print(f"tokenizer parity failed: see {report}", file=sys.stderr)
+        return 1
+    print(f"{'check' if args.check else 'training'} written to {run_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

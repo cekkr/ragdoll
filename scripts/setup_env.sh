@@ -29,6 +29,10 @@ GGUF_DIR="${REPO_ROOT}/thirds/${GGUF_REPO#*/}"
 BASE_DIR="${REPO_ROOT}/thirds/${MODEL_ID#*/}"
 CHEETAH_DIR="${REPO_ROOT}/thirds/cheetah"
 CHEETAH_SERVER="${CHEETAH_DIR}/cheetah-server"
+LLAMA_CPP_DIR="${REPO_ROOT}/thirds/llama.cpp"
+LLAMA_CPP_URL="https://github.com/ggml-org/llama.cpp"
+TORCH_INDEX=""
+DO_LLAMA_CPP=0
 EXTRAS="dev"
 PYTHON_BIN=""
 DO_VENV=1
@@ -48,6 +52,8 @@ Environment:
   --venv DIR        Virtualenv directory (default: .venv)
   --extras LIST     Comma-separated extras to install (default: dev; e.g. dev,ml)
   --skip-venv       Do not create the virtualenv or install packages
+  --torch-index URL Install torch from this wheel index first (e.g. ROCm:
+                    https://download.pytorch.org/whl/rocm6.4); use with --extras dev,ml
 
 Quantized model (default, from ${GGUF_REPO}):
   --quant NAME      GGUF quantization to download (default: ${GGUF_QUANT};
@@ -64,6 +70,10 @@ Graph database (cheetah, git submodule at thirds/cheetah):
   --skip-cheetah-build
                     Initialize/update the submodule and install the client,
                     but do not build the server (no Go toolchain needed)
+
+Fine-tuning export (llama.cpp, for ragdoll.finetune.export):
+  --with-llama-cpp  Clone llama.cpp into thirds/llama.cpp (or fast-forward with --update),
+                    build llama-quantize (cmake) and install its gguf-py into the venv
 
 Other:
   --skip-model      Same as --skip-gguf and no --with-base
@@ -92,6 +102,8 @@ while [[ $# -gt 0 ]]; do
     --venv) VENV_DIR="$(abspath "${2:?--venv needs a value}")"; shift 2 ;;
     --extras) EXTRAS="${2?--extras needs a value}"; shift 2 ;;
     --skip-venv) DO_VENV=0; shift ;;
+    --torch-index) TORCH_INDEX="${2:?--torch-index needs a value}"; shift 2 ;;
+    --with-llama-cpp) DO_LLAMA_CPP=1; shift ;;
     --quant) GGUF_QUANT="${2:?--quant needs a value}"; shift 2 ;;
     --gguf-dest) GGUF_DIR="$(abspath "${2:?--gguf-dest needs a value}")"; shift 2 ;;
     --skip-gguf) DO_GGUF=0; shift ;;
@@ -150,6 +162,10 @@ setup_venv() {
   "$vpy" -m pip install --upgrade pip
   local target="${REPO_ROOT}"
   [[ -n "$EXTRAS" ]] && target="${REPO_ROOT}[${EXTRAS}]"
+  if [[ -n "$TORCH_INDEX" ]]; then
+    log "Installing torch from ${TORCH_INDEX}"
+    "$vpy" -m pip install --index-url "$TORCH_INDEX" torch
+  fi
   log "Installing ragdoll (editable) with extras: ${EXTRAS:-none}"
   "$vpy" -m pip install -e "$target"
   log "Activate with: source ${VENV_DIR#"${REPO_ROOT}/"}/bin/activate"
@@ -294,6 +310,33 @@ install_cheetah_client() {
   "$vpy" -m pip install --quiet -e "${CHEETAH_DIR}/binders/python"
 }
 
+# --- llama.cpp (GGUF conversion and quantization) ---------------------------
+
+setup_llama_cpp() {
+  command -v git >/dev/null 2>&1 || die "git is required"
+  if [[ ! -d "${LLAMA_CPP_DIR}/.git" ]]; then
+    log "Cloning llama.cpp into ${LLAMA_CPP_DIR#"${REPO_ROOT}/"}"
+    git clone --depth 1 "$LLAMA_CPP_URL" "$LLAMA_CPP_DIR"
+  elif [[ "$DO_UPDATE" -eq 1 ]]; then
+    log "Updating llama.cpp"
+    git -C "$LLAMA_CPP_DIR" pull --ff-only || warn "llama.cpp: fast-forward failed, left as is"
+  fi
+  command -v cmake >/dev/null 2>&1 || die "cmake is required to build llama-quantize"
+  log "Building llama-quantize (CPU build; quantization needs no GPU)"
+  cmake -S "$LLAMA_CPP_DIR" -B "${LLAMA_CPP_DIR}/build" -DCMAKE_BUILD_TYPE=Release \
+    -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF >/dev/null
+  cmake --build "${LLAMA_CPP_DIR}/build" --target llama-quantize -j 8 >/dev/null \
+    || die "llama-quantize build failed"
+  local vpy="${VENV_DIR}/bin/python"
+  if [[ -x "$vpy" ]]; then
+    log "Installing llama.cpp gguf-py (editable) and sentencepiece into the venv"
+    "$vpy" -m pip install --quiet -e "${LLAMA_CPP_DIR}/gguf-py" sentencepiece
+  else
+    warn "no virtualenv at ${VENV_DIR}: gguf-py not installed"
+  fi
+  log "llama.cpp at $(git -C "$LLAMA_CPP_DIR" rev-parse --short HEAD)"
+}
+
 # --- Main ---------------------------------------------------------------------
 
 if [[ "$DO_VENV" -eq 1 ]]; then setup_venv; fi
@@ -306,4 +349,5 @@ fi
 if [[ "$DO_GGUF" -eq 1 || "$DO_BASE" -eq 1 ]]; then require_git_lfs; fi
 if [[ "$DO_GGUF" -eq 1 ]]; then fetch_gguf; fi
 if [[ "$DO_BASE" -eq 1 ]]; then fetch_base; fi
+if [[ "$DO_LLAMA_CPP" -eq 1 ]]; then setup_llama_cpp; fi
 log "Done"

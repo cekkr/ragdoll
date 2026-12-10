@@ -87,7 +87,16 @@ def import_llama_cpp() -> ModuleType:
 class GGUFModel:
     """A GGUF model loaded with llama.cpp, used through its own chat template."""
 
-    def __init__(self, config: InferenceConfig, *, seed: int = 0, verbose: bool = False):
+    def __init__(
+        self,
+        config: InferenceConfig,
+        *,
+        seed: int = 0,
+        verbose: bool = False,
+        vocab_only: bool = False,
+    ):
+        """Load the GGUF; ``vocab_only`` loads only tokenizer and metadata (no weights:
+        ``render_prompt`` and ``tokenize`` work, ``chat`` does not)."""
         path = config.resolved_gguf_path()
         if not path.is_file():
             raise ModelLoadError(
@@ -107,12 +116,14 @@ class GGUFModel:
             n_threads=config.n_threads,
             seed=seed,
             verbose=verbose,
+            vocab_only=vocab_only,
         )
         template = self.metadata.get("tokenizer.chat_template")
         if not template:
             self.close()
             raise ModelLoadError(f"{path} has no embedded chat template")
         eos_id = self._llm.token_eos()
+        self.eos_id = eos_id
         self.eos_token = self._llm._model.token_get_text(eos_id) if eos_id != -1 else ""
         bos_id = self._llm.token_bos()
         bos_token = self._llm._model.token_get_text(bos_id) if bos_id != -1 else ""
@@ -137,6 +148,19 @@ class GGUFModel:
     def count_tokens(self, text: str) -> int:
         """Number of tokens in ``text``, special tokens parsed as in prompts."""
         return len(self._tokenize(text))
+
+    def tokenize(self, text: str) -> list[int]:
+        """Token ids of ``text`` exactly as ``chat`` feeds prompts (special tokens parsed, no BOS)."""
+        return self._tokenize(text)
+
+    @property
+    def chat_template(self) -> str:
+        """The chat template embedded in the GGUF."""
+        return self.metadata.get("tokenizer.chat_template", "")
+
+    @property
+    def vocab_size(self) -> int:
+        return self._llm.n_vocab()
 
     def render_prompt(
         self, messages: Sequence[Message], *, enable_thinking: bool | None = None

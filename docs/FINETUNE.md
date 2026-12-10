@@ -1,0 +1,169 @@
+# Fine-tuning on the committed release (ROCm / CUDA runbook)
+
+This is how to train the reference model on [`datasets/agentic-1k-v1`](../datasets/agentic-1k-v1) on a machine with an AMD (ROCm) or NVIDIA (CUDA) GPU, turn the result into a GGUF the engine loads, and measure it against the unmodified model on the release's held-out test split. Every step is a ragdoll CLI with a tracked config. Every output lands in a run directory with its provenance.
+
+```text
+datasets/agentic-1k-v1 ──sft──▶ token ids ──train──▶ LoRA adapter ──export──▶ model.gguf ──evaluate──▶ metrics ──compare──▶ table
+(train+validation)       (llama.cpp tokenizer)     (BF16 base, GPU)       (merge, convert, Q4_K_M)   (test split)    (vs reference)
+```
+
+## What makes the result trustworthy
+
+- **Token-exact training data.** `ragdoll.finetune.sft` replays every record through the engine planner and renders each step with the chat template embedded in the reference GGUF. It then tokenizes with llama.cpp, the tokenizer inference uses. Training consumes those ids directly, so the model trains on exactly the token sequence it will see and produce at inference, with thinking off.
+- **Loss only on what the model writes.** Each step is one example: the prompt (system, context, entities, queries already run, question) carries no loss. The completion (a canonical JSON plan, or the cited answer) followed by `<|im_end|>` carries all of it. Long contexts cost no vocabulary-sized logits (`logits_to_keep`).
+- **The test split stays unseen.** `[sft]` refuses the `test` split. The release's test split is MuSiQue *dev* plus unseen worlds, and it is what `evaluate` scores.
+- **Parity is checked, not assumed.**
+  - `train` stops if the base model's Hugging Face tokenizer differs from the llama.cpp ids on the parity samples.
+  - `export` writes the training chat template into the merged model, so the GGUF keeps it.
+  - `export` then verifies the final GGUF: architecture, end-of-turn id and template are the SFT run's, and every parity sample tokenizes to the training ids.
+- **Same evaluation, same settings.** [`configs/agentic-1k-finetuned-eval.toml`](../configs/agentic-1k-finetuned-eval.toml) differs from the baseline config [`configs/agentic-1k-planning-eval.toml`](../configs/agentic-1k-planning-eval.toml) only in the model. `compare` refuses runs on different dataset versions or splits.
+
+Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cannot hold the BF16 base: everything below was verified except a full-size training run.
+
+- The SFT export of the release: 2,795 train and 401 validation steps, none left out.
+- 407 real prompts from 100 records render byte-identically with the GGUF template and with the base model's `chat_template.jinja` (Hugging Face `apply_chat_template`, thinking off). The two templates differ only in tool-call rendering and in how the `enable_thinking` test is written; ragdoll uses neither difference.
+- Base tokenizer parity on all 24 samples.
+- The LoRA target regex on the real checkpoint's module names. Built on the meta device without weights, it matches 200 modules (40.1M parameters at `r = 16`).
+- Training, adapter saving and merging on a tiny random model of the same architecture (`tests/finetune/test_train.py`).
+- GGUF verification against the reference file.
+
+**Not yet verified:**
+
+- a full training run;
+- ROCm itself;
+- `convert_hf_to_gguf.py` and `llama-quantize` on a merged model;
+- any result of the trained model.
+
+## Hardware
+
+- **GPU memory.** The BF16 base is about 18.8 GB of weights. LoRA adds 40M float32 parameters (about 0.5 GB with AdamW states). Activations are kept small by gradient checkpointing and one sequence per forward pass. The longest example is 3,400 tokens, the median 755. Plan for at least 24 GB (tight) and preferably 32–48 GB (e.g. Radeon PRO W7800/W7900, Instinct MI-series, RX 7900 XTX at 24 GB with care). `--check` measures the real peak.
+- **Less memory.** `load_in_4bit = true` (QLoRA with bitsandbytes) roughly halves the weights. bitsandbytes support on ROCm varies by version and is unverified here.
+- **CPU RAM.** The export merges on the CPU in BF16, so it needs at least 32 GB of RAM and about 60 GB of free disk for the merged model, the BF16 GGUF and the quantized GGUF.
+- **Linear-attention kernels.** Qwen3.5 interleaves 24 gated-delta-net (linear-attention) layers with 8 full-attention layers. Without the `flash-linear-attention` and `causal-conv1d` packages, transformers runs those layers with reference PyTorch code. That code is correct but much slower, and it prints a warning on load.
+  - `flash-linear-attention` is Triton-based and may work on ROCm's Triton.
+  - `causal-conv1d` is CUDA-only.
+  - Try `pip install flash-linear-attention` and compare `--check` timings with and without it.
+
+## 1. Set up the machine
+
+On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
+
+```bash
+git clone --recurse-submodules <ragdoll url> ragdoll && cd ragdoll
+# PyTorch ROCm wheels: pick the index matching your ROCm from https://pytorch.org/get-started/locally/
+scripts/setup_env.sh --extras dev,ml,gguf --torch-index https://download.pytorch.org/whl/rocm6.4 \
+    --with-base --with-llama-cpp --skip-cheetah
+.venv/bin/python -c "import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```
+
+- `--with-base` clones `Qwen/Qwen3.5-9B` (about 19.3 GB) into `thirds/Qwen3.5-9B`.
+- `--with-llama-cpp` clones llama.cpp into `thirds/llama.cpp`, builds `llama-quantize` and installs its `gguf-py`.
+- On ROCm, torch reports the GPU through the `cuda` API, and `torch.version.hip` is set.
+- On CUDA, use the matching CUDA wheel index instead, or leave out `--torch-index`.
+
+The `gguf` extra builds llama-cpp-python for the evaluation. By default it builds for the CPU, which evaluates the 188 planned traces slowly. To evaluate on the GPU, rebuild it with HIP:
+
+```bash
+CMAKE_ARGS="-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1100" .venv/bin/pip install --force-reinstall --no-cache-dir 'llama-cpp-python>=0.3.38,<0.4'
+```
+
+`gfx1100` is the RX 7900 / W7900; use your GPU's target from `rocminfo`. On CUDA use `-DGGML_CUDA=ON`. The model GGUF comes with the default setup (`scripts/setup_env.sh` without `--skip-model`).
+
+## 2. Export the training data
+
+```bash
+.venv/bin/python -m ragdoll.finetune.sft configs/agentic-1k-sft.toml
+```
+
+This runs in about a minute and loads only the GGUF's vocabulary, no weights. It writes these files to `runs/finetune/<UTC>-agentic-1k-sft/`:
+
+- `sft-train.jsonl` and `sft-validation.jsonl`: one step per line, with `prompt_ids` and `completion_ids`;
+- `sft.json`: counts, length statistics, left-out steps, tokenizer identity and parity samples;
+- `chat_template.jinja`.
+
+Exit 1 means some steps were left out, because a trace no longer replays or a step is longer than `max_tokens`. Read `left_out` in `sft.json` before training on it. Expected counts for `agentic-1k-v1`:
+
+| Split | Steps | Plan | Answer | Tokens | Completion tokens |
+|---|---|---|---|---|---|
+| train | 2,795 | 2,095 | 700 | 2.57M | 89k |
+| validation | 401 | 301 | 100 | 0.35M | 12.5k |
+
+The longest step is 3,400 tokens; the median is 755 and p95 2,105.
+
+## 3. Check, then train
+
+```bash
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml --check
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml
+```
+
+`--check` writes `check.json` without training. It loads the base, verifies tokenizer parity, lists the LoRA modules, and runs two optimizer steps on the longest examples. It reports their losses, peak GPU memory, seconds and an estimate of the full run's hours. If it fails on memory, use a GPU with more memory or try `load_in_4bit`. Do not shorten the data.
+
+The training run:
+
+- With the defaults in `configs/agentic-1k-train.toml`, it does 350 optimizer steps (2 epochs × 175, 16 examples per step), at learning rate 1e-4 with cosine decay and LoRA `r = 16`, `alpha = 32` on every attention, linear-attention and MLP projection of the language model.
+- It writes to `runs/finetune/<UTC>-agentic-1k-train/`:
+  - `train_log.jsonl`, one line per optimizer step, with validation loss every 50 steps;
+  - `adapter/`, the adapter with the lowest validation loss;
+  - `adapter-last/`;
+  - `train.json`, holding settings, base-model commit, device (incl. HIP version), package versions, losses and durations.
+
+Watch the validation loss. If it rises while the train loss keeps falling, the model is memorizing the 700 training records. `adapter/` keeps the best checkpoint anyway; a second run with `epochs = 1` is the cheap comparison.
+
+## 4. Export the GGUF
+
+```bash
+.venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-export.toml
+```
+
+This step runs on the CPU, needs at least 32 GB of RAM and takes tens of minutes. It works in five stages:
+
+1. merges `adapter/` into the BF16 base;
+2. writes the SFT run's chat template into the merged model;
+3. converts it with `thirds/llama.cpp/convert_hf_to_gguf.py` (BF16);
+4. quantizes it with `llama-quantize` to Q4_K_M, the reference quantization, so the comparison measures training and not quantization;
+5. verifies the result.
+
+The output is `runs/finetune/<UTC>-agentic-1k-export/model.gguf` plus `export.json`, which records hashes, the llama.cpp commit and the verification. Exit 1 means verification failed: the merged model and the BF16 GGUF are then kept for inspection.
+
+The base checkpoint's multi-token-prediction head (`mtp.*`, 15 tensors) is not loaded by transformers, so it is not in the merged model. The reference GGUF has no MTP head either: it has 32 blocks.
+
+## 5. Evaluate and compare
+
+```bash
+.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-planning-eval.toml   # baseline, if not already recorded
+.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-finetuned-eval.toml  # [inference] gguf_run = "agentic-1k-export"
+.venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-planning-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
+```
+
+Both evaluations score 388 rows on the test split:
+
+- **`with_context`:** 200 records. Is the answer right and cited, given the gold context?
+- **`planned`:** 188 traces. The model plans its own graph queries for up to 5 rounds on the record's trace graph, then answers.
+
+`compare` prints every metric per mode and group: all, task type, trace pattern (`known`, `chain`, `compare`, `missing`, `conflict`, `decomposed`). The baseline's weak points are what the data trains, so look at these first:
+
+- `first_action_correct` on `known`: answer at once when the context already has the answer;
+- `query_errors` on `missing`: no repeated queries;
+- `answer_correct` on `conflict`: report both values;
+- `refusal_correct`;
+- `answer_correct` on `decomposed`: the MuSiQue dev multi-hop questions, the only non-template part of the test split.
+
+Small groups move by whole records, so read `n`. Then record the run ids, the commits in both `run.json` files and the table in `AGENTS.md` (*Evaluation harness*). An improvement is claimed only from this comparison, never from training loss.
+
+## Running the model
+
+```toml
+[inference]
+gguf_run = "agentic-1k-export"   # or gguf_path = "/path/to/model.gguf"
+[planning]
+max_rounds = 5
+```
+
+Put this in any engine config, such as a copy of `configs/toy-engine.toml`, and the answer, chat and HTTP interfaces use the fine-tuned model.
+
+## Known limits of this first training run
+
+- 700 training records (2,795 steps) is a small set. It teaches the planning format and behaviour, not world knowledge, which by design stays in the graph. Expect gains on the behaviours above, not on general QA.
+- About 5% of the accepted teacher answer rewrites in the training split are estimated to contain wrong inferences (see the data card). They are in train and validation only.
+- World questions and plans are template-generated. Planning on real, free-form questions is measured only by the `decomposed` MuSiQue dev traces.

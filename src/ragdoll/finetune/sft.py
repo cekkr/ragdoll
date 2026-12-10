@@ -1,0 +1,289 @@
+"""Token-exact supervised fine-tuning data: what the model sees at inference, as token ids.
+
+    python -m ragdoll.finetune.sft CONFIG     # kind = "finetune" with an [sft] section
+
+Every record of the ``[sft]`` dataset splits is replayed through the engine
+(:func:`ragdoll.finetune.traces.replay_record`, with the run's ``[retrieval]``
+and ``[planning]`` settings and the model's own token counts), so each step's
+messages are the engine's. Each step is then rendered with the chat template
+embedded in ``[inference]``'s GGUF (thinking off, as the engine runs it) and
+tokenized by llama.cpp:
+
+``prompt_ids``      the rendered prompt, ending with the assistant turn;
+``completion_ids``  the reference reply (canonical plan text or answer)
+                    followed by the end-of-turn token: the only tokens with loss.
+
+Training on these ids (``ragdoll.finetune.train``) means training sees exactly
+the token sequence inference feeds and generates; the Hugging Face tokenizer of
+the base model is only checked against them (``parity_samples`` in ``sft.json``),
+never used to make training data. The chat template is saved as
+``chat_template.jinja`` so the exported model carries the same template
+(``ragdoll.finetune.export``).
+
+Writes ``sft-<split>.jsonl`` (one step a line: ``record``, ``split``, ``step``,
+``kind``, ``prompt_ids``, ``completion_ids``), ``sft.json`` (dataset version,
+settings, tokenizer identity, counts, length statistics, left-out steps,
+parity samples) and ``chat_template.jinja`` to ``runs/finetune/<UTC>-<name>/``.
+A step longer than ``max_tokens`` or a trace that no longer replays is left
+out and listed. Exit status: 0 every step written, 1 some left out (files are
+still written), 2 config, dataset or model error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import statistics
+import sys
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from ragdoll.backends.gguf import BackendUnavailableError, GGUFModel, ModelLoadError
+from ragdoll.config import (
+    ConfigError,
+    PlanningConfig,
+    RetrievalConfig,
+    RunConfig,
+    SftConfig,
+    config_to_dict,
+    load_run_config,
+)
+from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
+from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, locate_dataset
+from ragdoll.finetune.traces import replay_record
+from ragdoll.planning import PLANNING_FORMAT_VERSION
+from ragdoll.records import Record, RecordError
+from ragdoll.runs import create_run_dir, model_state, write_json
+
+#: Layout of an ``sft-<split>.jsonl`` line and of ``sft.json``.
+SFT_VERSION = 1
+SFT_REPORT = "sft.json"
+TEMPLATE_FILE = "chat_template.jinja"
+
+
+def sft_file(split: str) -> str:
+    return f"sft-{split}.jsonl"
+
+
+class Tokenizer(Protocol):
+    """What the exporter needs from a model: ``GGUFModel`` (vocab only) or a stand-in."""
+
+    eos_id: int
+    eos_token: str
+    chat_template: str
+    vocab_size: int
+
+    def render_prompt(
+        self, messages: Sequence[dict[str, str]], *, enable_thinking: bool
+    ) -> str: ...
+
+    def tokenize(self, text: str) -> list[int]: ...
+
+    def count_tokens(self, text: str) -> int: ...
+
+
+@dataclass
+class StepIds:
+    prompt: str
+    completion: str
+    prompt_ids: list[int]
+    completion_ids: list[int]
+
+
+def tokenize_step(step: dict[str, Any], tokenizer: Tokenizer) -> StepIds:
+    """Prompt and completion ids of one replay step (completion ends with end-of-turn)."""
+    prompt = tokenizer.render_prompt(step["messages"], enable_thinking=False)
+    completion = step["target"] + tokenizer.eos_token
+    prompt_ids = tokenizer.tokenize(prompt)
+    completion_ids = tokenizer.tokenize(completion)
+    if not completion_ids or completion_ids[-1] != tokenizer.eos_id:
+        raise ValueError(f"completion does not end with the end-of-turn token: {completion!r}")
+    return StepIds(prompt, completion, prompt_ids, completion_ids)
+
+
+def export_steps(
+    records: Iterable[Record],
+    tokenizer: Tokenizer,
+    retrieval: RetrievalConfig,
+    planning: PlanningConfig,
+    settings: SftConfig,
+    write: Callable[[dict[str, Any]], None],
+) -> dict[str, Any]:
+    """Write every step of ``records`` with ``write``; return counts, lengths and left-outs."""
+    counts: Counter[str] = Counter()
+    lengths: list[int] = []
+    completion_lengths: list[int] = []
+    left_out: list[dict[str, Any]] = []
+    samples: list[dict[str, Any]] = []
+    for record in records:
+        replay = replay_record(record, retrieval, planning, count_tokens=tokenizer.count_tokens)
+        if not replay.ok:
+            left_out.append({"record": record.id, "reason": "replay", "problems": replay.problems})
+            counts["left_out_records"] += 1
+            continue
+        for number, step in enumerate(replay.steps):
+            ids = tokenize_step(step, tokenizer)
+            total = len(ids.prompt_ids) + len(ids.completion_ids)
+            if total > settings.max_tokens:
+                left_out.append(
+                    {"record": record.id, "step": number, "reason": "length", "tokens": total}
+                )
+                counts["left_out_steps"] += 1
+                continue
+            write(
+                {
+                    "version": SFT_VERSION,
+                    "record": record.id,
+                    "split": record.split,
+                    "step": number,
+                    "kind": step["kind"],
+                    "prompt_ids": ids.prompt_ids,
+                    "completion_ids": ids.completion_ids,
+                }
+            )
+            counts[f"{record.split}:steps"] += 1
+            counts[f"{record.split}:{step['kind']}"] += 1
+            counts[f"{record.split}:completion_tokens"] += len(ids.completion_ids)
+            counts[f"{record.split}:tokens"] += total
+            lengths.append(total)
+            completion_lengths.append(len(ids.completion_ids))
+            if len(samples) < settings.parity_samples and number in (0, len(replay.steps) - 1):
+                samples.append(
+                    {
+                        "record": record.id,
+                        "step": number,
+                        "prompt": ids.prompt,
+                        "completion": ids.completion,
+                        "prompt_ids": ids.prompt_ids,
+                        "completion_ids": ids.completion_ids,
+                    }
+                )
+        counts["records"] += 1
+
+    def stats(values: list[int]) -> dict[str, float]:
+        if not values:
+            return {}
+        ordered = sorted(values)
+        return {
+            "max": ordered[-1],
+            "mean": round(statistics.fmean(ordered), 1),
+            "p50": ordered[len(ordered) // 2],
+            "p95": ordered[min(len(ordered) - 1, int(len(ordered) * 0.95))],
+        }
+
+    return {
+        "counts": dict(sorted(counts.items())),
+        "lengths": stats(lengths),
+        "completion_lengths": stats(completion_lengths),
+        "left_out": left_out,
+        "parity_samples": samples,
+    }
+
+
+def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path, bool]:
+    """Export the ``[sft]`` dataset; returns (run dir, nothing left out)."""
+    if config.sft is None:
+        raise ConfigError('sft export needs kind = "finetune" and an [sft] section')
+    settings = config.sft
+    dataset_dir = locate_dataset(settings.dataset_dir, settings.dataset_run)
+    manifest = load_manifest(dataset_dir)
+    records: list[Record] = []
+    for split in settings.splits:
+        records += load_dataset(dataset_dir, split)[1]
+
+    model = None
+    gguf_info: dict[str, Any] = {}
+    if tokenizer is None:
+        model = GGUFModel(config.inference, seed=config.seed, vocab_only=True)
+        tokenizer = model
+        gguf = config.inference.resolved_gguf_path()
+        state = model_state(gguf)
+        gguf_info = {
+            "gguf_path": gguf.name,
+            "repo_commit": state.get("repo_commit"),
+            "size_bytes": state.get("size_bytes"),
+            "architecture": model.architecture,
+        }
+    try:
+        run_dir = create_run_dir(config)
+        handles = {s: (run_dir / sft_file(s)).open("w", encoding="utf-8") for s in settings.splits}
+        try:
+
+            def write(line: dict[str, Any]) -> None:
+                handles[line["split"]].write(json.dumps(line, separators=(",", ":")) + "\n")
+
+            result = export_steps(
+                records, tokenizer, config.retrieval, config.planning, settings, write
+            )
+        finally:
+            for handle in handles.values():
+                handle.close()
+        template = tokenizer.chat_template
+        (run_dir / TEMPLATE_FILE).write_text(template, encoding="utf-8")
+        report = {
+            "version": SFT_VERSION,
+            "dataset_dir": str(dataset_dir),
+            "dataset_version": manifest.get("dataset_version"),
+            "dataset_name": manifest.get("name"),
+            "splits": list(settings.splits),
+            "max_tokens": settings.max_tokens,
+            "retrieval": config_to_dict(config)["retrieval"],
+            "planning": config_to_dict(config)["planning"],
+            "formats": {
+                "sft": SFT_VERSION,
+                "context": CONTEXT_FORMAT_VERSION,
+                "prompt": PROMPT_FORMAT_VERSION,
+                "planning": PLANNING_FORMAT_VERSION,
+            },
+            "tokenizer": {
+                **gguf_info,
+                "eos_id": tokenizer.eos_id,
+                "eos_token": tokenizer.eos_token,
+                "vocab_size": tokenizer.vocab_size,
+                "chat_template_sha256": hashlib.sha256(template.encode()).hexdigest(),
+                "enable_thinking": False,
+            },
+            "files": {s: sft_file(s) for s in settings.splits},
+            **result,
+        }
+        write_json(run_dir / SFT_REPORT, report)
+    finally:
+        if model is not None:
+            model.close()
+    return run_dir, not result["left_out"]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m ragdoll.finetune.sft",
+        description="Export token-exact training data (llama.cpp ids) from a dataset.",
+    )
+    parser.add_argument("config", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        run_dir, complete = run(load_run_config(args.config))
+    except (
+        ConfigError,
+        DatasetError,
+        RecordError,
+        ModelLoadError,
+        BackendUnavailableError,
+        ValueError,
+    ) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    report = json.loads((run_dir / SFT_REPORT).read_text(encoding="utf-8"))
+    print(json.dumps({"counts": report["counts"], "lengths": report["lengths"]}, indent=2))
+    print(f"sft data written to {run_dir}")
+    if not complete:
+        print(f"{len(report['left_out'])} left out: see {run_dir / SFT_REPORT}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

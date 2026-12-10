@@ -37,6 +37,8 @@ THIRDS_DIR = REPO_ROOT / "thirds"
 #: Clone of the cheetah graph database (github.com/Geckos-Ink/cheetah), kept in
 #: sync by scripts/setup_env.sh. Its Python client is in binders/python.
 CHEETAH_DIR = THIRDS_DIR / "cheetah"
+#: llama.cpp checkout used to convert and quantize exported models.
+LLAMA_CPP_DIR = THIRDS_DIR / "llama.cpp"
 
 #: Environment variable overriding the cheetah-server binary.
 CHEETAH_SERVER_ENV = "RAGDOLL_CHEETAH_SERVER"

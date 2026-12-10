@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import json
+
+from ragdoll import paths
+from ragdoll.config import SftConfig, run_config_from_dict
+from ragdoll.dataset import build
+from ragdoll.finetune import sft
+from ragdoll.records import read_records, split_path
+
+SAMPLE = paths.REPO_ROOT / "tests" / "data" / "musique-sample.jsonl"
+
+
+class CharTokenizer:
+    """One id per character, the end-of-turn text as one id: enough to check alignment."""
+
+    eos_id = 1
+    eos_token = "<|im_end|>"
+    chat_template = "TEMPLATE"
+    vocab_size = 0x110000
+
+    def render_prompt(self, messages, *, enable_thinking):
+        assert enable_thinking is False
+        turns = "".join(f"<{m['role']}>{m['content']}{self.eos_token}" for m in messages)
+        return turns + "<assistant>"
+
+    def tokenize(self, text):
+        ids = []
+        for number, part in enumerate(text.split(self.eos_token)):
+            if number:
+                ids.append(self.eos_id)
+            ids += [ord(c) + 2 for c in part]
+        return ids
+
+    def count_tokens(self, text):
+        return len(self.tokenize(text))
+
+
+def decode(ids):
+    return "".join("<|im_end|>" if i == 1 else chr(i - 2) for i in ids)
+
+
+def build_dataset(tmp_path, imports=True):
+    dataset = {
+        "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+        "worlds": {"count": 2, "questions": 1},
+    }
+    if imports:
+        dataset["imports"] = [{"format": "musique", "path": str(SAMPLE)}]
+    config = run_config_from_dict({"name": "mix", "kind": "dataset", "seed": 1, "dataset": dataset})
+    run_dir, ok = build.build(config)
+    assert ok
+    return run_dir
+
+
+def sft_config(dataset_dir, **settings):
+    return run_config_from_dict(
+        {
+            "name": "s",
+            "kind": "finetune",
+            "sft": {"dataset_dir": str(dataset_dir), **settings},
+        }
+    )
+
+
+def test_steps_are_prompt_plus_completion_ending_with_eos(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    run_dir, complete = sft.run(sft_config(dataset_dir), tokenizer=CharTokenizer())
+    assert complete
+    report = json.loads((run_dir / sft.SFT_REPORT).read_text())
+    assert (run_dir / sft.TEMPLATE_FILE).read_text() == "TEMPLATE"
+    assert report["tokenizer"]["eos_id"] == 1 and report["left_out"] == []
+    train = [json.loads(line) for line in (run_dir / sft.sft_file("train")).open()]
+    records = {r.id: r for r in read_records(split_path(dataset_dir, "train"))}
+    assert train and report["counts"]["train:steps"] == len(train)
+    for line in train:
+        assert line["completion_ids"][-1] == 1
+        completion = decode(line["completion_ids"])
+        prompt = decode(line["prompt_ids"])
+        assert prompt.endswith("<assistant>") and "<system>" in prompt
+        if line["kind"] == "answer":
+            assert completion == records[line["record"]].answer + "<|im_end|>"
+        else:
+            assert completion.startswith('{"action": ')
+    # the last step of each record is its answer; plan steps come first
+    by_record = {}
+    for line in train:
+        by_record.setdefault(line["record"], []).append(line["kind"])
+    assert all(kinds[-1] == "answer" for kinds in by_record.values())
+    sample = report["parity_samples"][0]
+    assert CharTokenizer().tokenize(sample["prompt"]) == sample["prompt_ids"]
+
+
+def test_long_steps_and_failed_replays_are_left_out(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path)
+    run_dir, complete = sft.run(sft_config(dataset_dir, max_tokens=900), tokenizer=CharTokenizer())
+    report = json.loads((run_dir / sft.SFT_REPORT).read_text())
+    reasons = {entry["reason"] for entry in report["left_out"]}
+    assert not complete and "length" in reasons
+    assert report["lengths"]["max"] <= 900
+
+
+def test_test_split_is_refused():
+    import pytest
+
+    from ragdoll.config import ConfigError
+
+    with pytest.raises(ConfigError):
+        SftConfig(dataset_run="x", splits=("train", "test"))

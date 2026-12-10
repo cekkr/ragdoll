@@ -1,0 +1,21 @@
+# Fine-tuning step 2: LoRA on the BF16 base (scripts/setup_env.sh --with-base) with the token ids
+# of the latest agentic-1k-sft run. Meant for a ROCm/CUDA GPU with >= 32 GB (see docs/FINETUNE.md).
+# Check first:  .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml --check
+# Train:        .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml
+# 2,795 train steps / 16 per optimizer step = 175 optimizer steps per epoch, 2 epochs = 350.
+name = "agentic-1k-train"
+kind = "finetune"
+seed = 11
+
+[train]
+sft_run = "agentic-1k-sft"
+lora_r = 16
+lora_alpha = 32
+lora_dropout = 0.05
+learning_rate = 1e-4
+epochs = 2.0
+grad_accumulation = 16
+warmup_ratio = 0.03
+eval_every = 50
+gradient_checkpointing = true
+device = "auto"

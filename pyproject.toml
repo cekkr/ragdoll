@@ -20,7 +20,7 @@ dev = ["pytest", "ruff"]
 gguf = ["llama-cpp-python>=0.3.38,<0.4"]
 # Fine-tuning on the BF16 base model. Unpinned until the first training script
 # lands; the installed transformers MUST support model_type "qwen3_5".
-ml = ["torch", "transformers", "accelerate", "safetensors"]
+ml = ["torch>=2.6", "transformers>=5.27", "accelerate", "safetensors", "peft>=0.22"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

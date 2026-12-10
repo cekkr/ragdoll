@@ -45,6 +45,8 @@ from ragdoll.records import SPLITS
 CONFIG_SCHEMA_VERSION = 1
 
 #: Allowed values of ``RunConfig.kind``; also the first level under the runs dir.
+#: File name of the GGUF an export run writes (``ragdoll.finetune.export``).
+EXPORTED_GGUF = "model.gguf"
 RUN_KINDS = ("smoke", "dataset", "finetune", "eval", "engine", "teacher")
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -79,8 +81,10 @@ class ConfigError(ValueError):
 class InferenceConfig:
     """Settings for local inference on a GGUF model (llama.cpp backend)."""
 
-    #: GGUF file; ``None`` means ``ragdoll.paths.reference_gguf_path()``.
+    #: GGUF file; ``None`` (and no ``gguf_run``) means ``ragdoll.paths.reference_gguf_path()``.
     gguf_path: Path | None = None
+    #: Latest export run (``ragdoll.finetune.export``) of this name: its ``model.gguf``.
+    gguf_run: str | None = None
     #: Context window in tokens.
     n_ctx: int = 8192
     #: Layers offloaded to the GPU (Metal/CUDA); -1 offloads all of them.
@@ -100,10 +104,23 @@ class InferenceConfig:
         _check(self.n_threads is None or self.n_threads > 0, "inference.n_threads must be > 0")
         _check(self.max_tokens > 0, "inference.max_tokens must be > 0")
         _check(self.temperature >= 0, "inference.temperature must be >= 0")
+        _check(
+            self.gguf_path is None or self.gguf_run is None,
+            "inference: set at most one of gguf_path and gguf_run",
+        )
 
     def resolved_gguf_path(self) -> Path:
-        """Return the GGUF file to load: the configured one or the reference model."""
-        return self.gguf_path if self.gguf_path is not None else paths.reference_gguf_path()
+        """Return the GGUF file to load: the configured one, an export run's, or the reference."""
+        if self.gguf_path is not None:
+            return self.gguf_path
+        if self.gguf_run is not None:
+            from ragdoll.runs import latest_run  # runs imports this module
+
+            run = latest_run("finetune", self.gguf_run)
+            if run is None:
+                raise ConfigError(f"inference.gguf_run: no finetune run named {self.gguf_run!r}")
+            return run / EXPORTED_GGUF
+        return paths.reference_gguf_path()
 
 
 @dataclass(frozen=True)
@@ -342,6 +359,120 @@ class RenderConfig:
 
 
 @dataclass(frozen=True)
+class SftConfig:
+    """Token-exact supervised training data (``ragdoll.finetune.sft``, ``kind = "finetune"``).
+
+    Steps are replayed with the run's ``[retrieval]`` and ``[planning]`` settings,
+    rendered with the chat template of ``[inference]``'s GGUF and tokenized by
+    llama.cpp, so training sees exactly the token ids inference sees.
+    """
+
+    dataset_dir: Path | None = None
+    dataset_run: str | None = None
+    splits: tuple[str, ...] = ("train", "validation")
+    #: Longest prompt + completion in tokens; longer steps are left out and reported.
+    max_tokens: int = 8192
+    #: Prompt/completion texts kept in ``sft.json`` for the tokenizer parity check.
+    parity_samples: int = 24
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.dataset_dir is None) != (self.dataset_run is None),
+            "sft: set exactly one of dataset_dir and dataset_run",
+        )
+        _check(bool(self.splits), "sft.splits must not be empty")
+        _check("test" not in self.splits, "sft.splits: the test split is never training data")
+        unknown = sorted(set(self.splits) - set(SPLITS))
+        _check(not unknown, f"sft.splits: unknown {unknown}; known: {SPLITS}")
+        _check(256 <= self.max_tokens <= 262144, "sft.max_tokens must be in 256..262144")
+        _check(0 <= self.parity_samples <= 1000, "sft.parity_samples must be in 0..1000")
+
+
+@dataclass(frozen=True)
+class TrainConfig:
+    """LoRA fine-tuning of the BF16 base model (``ragdoll.finetune.train``)."""
+
+    #: Token data: exactly one of an ``sft`` run directory or the latest run of that name.
+    sft_dir: Path | None = None
+    sft_run: str | None = None
+    #: Base model directory (Hugging Face layout); ``None`` = ``ragdoll.paths.reference_model_dir()``.
+    base_model_dir: Path | None = None
+    #: Regex (full match) of module names that get LoRA adapters.
+    lora_targets: str = (
+        r"model\.language_model\.layers\.\d+\."
+        r"(self_attn\.(q|k|v|o)_proj|linear_attn\.(in_proj_qkv|in_proj_z|out_proj)"
+        r"|mlp\.(gate|up|down)_proj)"
+    )
+    lora_r: int = 16
+    lora_alpha: int = 32
+    lora_dropout: float = 0.05
+    learning_rate: float = 1e-4
+    epochs: float = 2.0
+    #: Optimizer steps limit (``None`` = from ``epochs``); for smoke runs.
+    max_steps: int | None = None
+    #: Examples (prompt + completion) per optimizer step; one sequence per forward pass.
+    grad_accumulation: int = 16
+    warmup_ratio: float = 0.03
+    weight_decay: float = 0.0
+    max_grad_norm: float = 1.0
+    gradient_checkpointing: bool = True
+    #: ``auto`` (CUDA/ROCm, then MPS, then CPU), ``cuda``, ``mps`` or ``cpu``.
+    device: str = "auto"
+    #: Validation loss every N optimizer steps (0 = only at the end).
+    eval_every: int = 50
+    #: Load the base in 4 bits (bitsandbytes; QLoRA). Unverified on ROCm.
+    load_in_4bit: bool = False
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.sft_dir is None) != (self.sft_run is None),
+            "train: set exactly one of sft_dir and sft_run",
+        )
+        _check(1 <= self.lora_r <= 512, "train.lora_r must be in 1..512")
+        _check(self.lora_alpha > 0, "train.lora_alpha must be > 0")
+        _check(0 <= self.lora_dropout < 1, "train.lora_dropout must be in [0, 1)")
+        _check(0 < self.learning_rate < 1, "train.learning_rate must be in (0, 1)")
+        _check(self.epochs > 0, "train.epochs must be > 0")
+        _check(self.max_steps is None or self.max_steps > 0, "train.max_steps must be > 0")
+        _check(self.grad_accumulation >= 1, "train.grad_accumulation must be >= 1")
+        _check(0 <= self.warmup_ratio < 1, "train.warmup_ratio must be in [0, 1)")
+        _check(self.weight_decay >= 0, "train.weight_decay must be >= 0")
+        _check(self.max_grad_norm > 0, "train.max_grad_norm must be > 0")
+        _check(self.device in ("auto", "cuda", "mps", "cpu"), "train.device: auto|cuda|mps|cpu")
+        _check(self.eval_every >= 0, "train.eval_every must be >= 0")
+        try:
+            re.compile(self.lora_targets)
+        except re.error as exc:
+            raise ConfigError(f"train.lora_targets is not a regex: {exc}") from exc
+
+
+@dataclass(frozen=True)
+class ExportConfig:
+    """Merge a LoRA adapter and export a GGUF for the engine (``ragdoll.finetune.export``)."""
+
+    #: Adapter: exactly one of a train run directory or the latest train run of that name.
+    train_dir: Path | None = None
+    train_run: str | None = None
+    base_model_dir: Path | None = None
+    #: llama.cpp checkout with ``convert_hf_to_gguf.py`` and a built ``llama-quantize``.
+    llama_cpp_dir: Path | None = None
+    #: llama-quantize type of ``model.gguf``.
+    quant: str = "Q4_K_M"
+    #: Keep the merged Hugging Face model and the BF16 GGUF (large) in the run directory.
+    keep_intermediate: bool = False
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.train_dir is None) != (self.train_run is None),
+            "export: set exactly one of train_dir and train_run",
+        )
+        _check(
+            re.fullmatch(r"[A-Za-z0-9_]+", self.quant) is not None,
+            "export.quant must be a llama-quantize type such as Q4_K_M",
+        )
+
+
+@dataclass(frozen=True)
 class EvalConfig:
     """Settings for evaluating a model on a dataset split (ragdoll.finetune.evaluate)."""
 
@@ -513,6 +644,9 @@ class RunConfig:
     engine: EngineConfig | None = None
     render: RenderConfig | None = None
     teacher: TeacherConfig | None = None
+    sft: SftConfig | None = None
+    train: TrainConfig | None = None
+    export: ExportConfig | None = None
 
     def __post_init__(self) -> None:
         _check(
@@ -550,6 +684,14 @@ class RunConfig:
             self.kind != "teacher" or self.teacher is not None,
             'kind "teacher" requires a [teacher] section',
         )
+        finetune = [
+            name for name in ("render", "sft", "train", "export") if getattr(self, name) is not None
+        ]
+        _check(
+            not finetune or self.kind == "finetune",
+            f'[{", ".join(finetune)}] need kind = "finetune"',
+        )
+        _check(len(finetune) <= 1, f"set only one of [{'], ['.join(finetune)}]")
         _check(
             self.kind != "engine" or self.engine is not None,
             'kind "engine" requires an [engine] section',

@@ -1,0 +1,215 @@
+"""Training and merging on a tiny random model of the reference architecture (no download).
+
+Skipped unless torch, transformers (with qwen3_5) and peft are installed (the ``ml`` extra).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+torch = pytest.importorskip("torch")
+transformers = pytest.importorskip("transformers")
+pytest.importorskip("peft")
+if not hasattr(transformers, "Qwen3_5ForConditionalGeneration"):
+    pytest.skip("transformers without qwen3_5", allow_module_level=True)
+
+from ragdoll import paths
+from ragdoll.config import run_config_from_dict
+from ragdoll.finetune import train
+from ragdoll.finetune.export import merge
+from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, TEMPLATE_FILE, sft_file
+
+WORDS = [
+    "the",
+    "river",
+    "of",
+    "is",
+    "long",
+    "how",
+    "answer",
+    "query",
+    "plan",
+    "about",
+    "search",
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+]
+SPECIAL = ["<|im_start|>", "<|im_end|>", "<pad>", "<unk>"]
+
+
+def tiny_tokenizer():
+    from tokenizers import Tokenizer, models, pre_tokenizers
+
+    vocab = {w: i for i, w in enumerate(SPECIAL + WORDS)}
+    tok = Tokenizer(models.WordLevel(vocab=vocab, unk_token="<unk>"))
+    tok.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    fast = transformers.PreTrainedTokenizerFast(
+        tokenizer_object=tok, unk_token="<unk>", pad_token="<pad>", eos_token="<|im_end|>"
+    )
+    fast.add_special_tokens({"additional_special_tokens": ["<|im_start|>"]})
+    return fast
+
+
+def tiny_base(directory: Path) -> Path:
+    config = transformers.Qwen3_5Config(
+        text_config={
+            "vocab_size": 64,
+            "hidden_size": 32,
+            "intermediate_size": 64,
+            "num_hidden_layers": 4,
+            "num_attention_heads": 2,
+            "num_key_value_heads": 1,
+            "head_dim": 16,
+            "linear_key_head_dim": 8,
+            "linear_value_head_dim": 8,
+            "linear_num_key_heads": 2,
+            "linear_num_value_heads": 2,
+            "layer_types": ["linear_attention"] * 3 + ["full_attention"],
+            "max_position_embeddings": 256,
+        },
+        vision_config={
+            "depth": 1,
+            "hidden_size": 16,
+            "intermediate_size": 32,
+            "num_heads": 2,
+            "out_hidden_size": 32,
+        },
+    )
+    config.architectures = ["Qwen3_5ForConditionalGeneration"]
+    torch.manual_seed(0)
+    model = transformers.Qwen3_5ForConditionalGeneration(config).to(torch.bfloat16)
+    model.save_pretrained(str(directory))
+    tiny_tokenizer().save_pretrained(str(directory))
+    return directory
+
+
+def tiny_sft(directory: Path, tokenizer, parity_ok: bool = True) -> Path:
+    directory.mkdir(parents=True)
+    texts = [
+        ("<|im_start|> how long is the river", "the river is long <|im_end|>"),
+        ("<|im_start|> query plan about a", "search a b <|im_end|>"),
+        ("<|im_start|> answer c d", "e f g <|im_end|>"),
+    ]
+
+    def ids(text):
+        return tokenizer(text, add_special_tokens=False)["input_ids"]
+
+    rows = [{"prompt_ids": ids(p), "completion_ids": ids(c)} for p, c in texts]
+    for split, chosen in (("train", rows * 4), ("validation", rows[:1])):
+        with (directory / sft_file(split)).open("w") as out:
+            for number, row in enumerate(chosen):
+                out.write(json.dumps({"record": f"r{number}", "step": 0, **row}) + "\n")
+    sample = {"record": "r0", "step": 0, "prompt": texts[0][0], "completion": texts[0][1]}
+    sample["prompt_ids"] = ids(texts[0][0]) if parity_ok else [1, 2, 3]
+    sample["completion_ids"] = ids(texts[0][1])
+    report = {
+        "version": SFT_VERSION,
+        "splits": ["train", "validation"],
+        "dataset_version": "tiny",
+        "tokenizer": {"eos_id": tokenizer.convert_tokens_to_ids("<|im_end|>")},
+        "parity_samples": [sample],
+    }
+    (directory / SFT_REPORT).write_text(json.dumps(report))
+    (directory / TEMPLATE_FILE).write_text("{{ messages }}")
+    return directory
+
+
+def config(tmp_path, sft_dir, base_dir, name="t", **train_settings):
+    return run_config_from_dict(
+        {
+            "name": name,
+            "kind": "finetune",
+            "seed": 3,
+            "train": {
+                "sft_dir": str(sft_dir),
+                "base_model_dir": str(base_dir),
+                "device": "cpu",
+                "grad_accumulation": 2,
+                "learning_rate": 0.01,
+                "lora_r": 4,
+                "lora_alpha": 8,
+                "lora_dropout": 0.0,
+                "warmup_ratio": 0.0,
+                "gradient_checkpointing": False,
+                **train_settings,
+            },
+        }
+    )
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    base = tiny_base(tmp_path / "base")
+    tokenizer = transformers.AutoTokenizer.from_pretrained(str(base))
+    return base, tokenizer
+
+
+def test_lr_schedule():
+    assert train.lr_factor(0, 10, 2) == 0.5
+    assert train.lr_factor(1, 10, 2) == 1.0
+    assert train.lr_factor(2, 10, 2) == pytest.approx(1.0)
+    assert train.lr_factor(10, 10, 2) == pytest.approx(0.0)
+
+
+def test_lora_targets_cover_both_attention_kinds(setup):
+    base, _ = setup
+    model = transformers.Qwen3_5ForConditionalGeneration.from_pretrained(str(base))
+    from ragdoll.config import TrainConfig
+
+    names = train.lora_targets(model, TrainConfig(sft_run="x").lora_targets)
+    assert any("linear_attn.in_proj_qkv" in n for n in names)
+    assert any("self_attn.q_proj" in n for n in names)
+    assert any("mlp.down_proj" in n for n in names)
+    assert not any("visual" in n or "lm_head" in n or "in_proj_a" in n for n in names)
+
+
+def test_train_reduces_loss_saves_adapter_and_merges(setup, tmp_path):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    run_dir, ok = train.run(config(tmp_path, sft_dir, base, max_steps=30, eval_every=10))
+    assert ok
+    report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
+    log = [json.loads(line) for line in (run_dir / train.TRAIN_LOG).read_text().splitlines()]
+    assert len(log) == 30 and report["steps"] == 30
+    first = sum(e["loss"] for e in log[:5]) / 5
+    last = sum(e["loss"] for e in log[-5:]) / 5
+    assert last < first - 0.4  # random tiny base, frozen except rank-4 adapters
+    history = [h["validation_loss"] for h in report["validation_history"]]
+    assert history[-1] < history[0]
+    assert report["parity"]["mismatches"] == [] and report["lora"]["modules"] > 0
+    assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()
+
+    merged = merge(base, run_dir / train.ADAPTER_DIR, "TEMPLATE", tmp_path / "merged")
+    assert (merged / "chat_template.jinja").read_text() == "TEMPLATE"
+    assert (merged / "tokenizer.json").is_file()
+    model = transformers.Qwen3_5ForConditionalGeneration.from_pretrained(str(merged))
+    original = transformers.Qwen3_5ForConditionalGeneration.from_pretrained(str(base))
+    assert not any("lora" in name for name, _ in model.named_parameters())
+    name = "model.language_model.layers.0.mlp.down_proj.weight"
+    changed = dict(model.named_parameters())[name]
+    assert not torch.equal(changed, dict(original.named_parameters())[name])
+
+
+def test_check_mode_and_parity_failure(setup, tmp_path):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    run_dir, ok = train.run(
+        config(tmp_path, sft_dir, base, epochs=1.0, gradient_checkpointing=True), check=True
+    )
+    check = json.loads((run_dir / train.CHECK_REPORT).read_text())
+    assert ok and check["ok"] and check["estimated_hours"] >= 0
+    assert not (run_dir / train.ADAPTER_DIR).exists()
+
+    bad = tiny_sft(tmp_path / "sft-bad", tokenizer, parity_ok=False)
+    run_dir, ok = train.run(config(tmp_path, bad, base, name="bad", max_steps=1))
+    report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
+    assert not ok and report["parity"]["mismatches"] == ["r0 step 0 prompt"]
