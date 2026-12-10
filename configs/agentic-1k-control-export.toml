@@ -1,0 +1,13 @@
+# Quantization-matched control: the unmodified BF16 base through exactly the export pipeline of
+# configs/agentic-1k-export.toml (same template, llama.cpp commit, --no-mtp, Q4_K_M without an
+# importance matrix). The reference GGUF was quantized by a third party with an importance matrix,
+# so a fine-tuned export is compared first with this control (docs/FINETUNE.md).
+# Run: .venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-control-export.toml
+name = "agentic-1k-control-export"
+kind = "finetune"
+seed = 11
+
+[export]
+control = true
+sft_run = "agentic-1k-sft"
+quant = "Q4_K_M"

@@ -240,6 +240,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
                 "planning": PLANNING_FORMAT_VERSION,
             },
             "tokenizer": {
+                "architecture": getattr(tokenizer, "architecture", None),
                 **gguf_info,
                 "eos_id": tokenizer.eos_id,
                 "eos_token": tokenizer.eos_token,

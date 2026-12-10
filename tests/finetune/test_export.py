@@ -40,3 +40,144 @@ def test_verify_gguf_against_sft_tokenizer(reference_inference_config: Inference
     sft["parity_samples"][0]["completion_ids"] = [0]
     result = export.verify_gguf(gguf, sft, template + " ")
     assert not result["ok"] and len(result["problems"]) == 2
+
+
+def test_stage_base_links_weights_and_never_writes_into_the_base(tmp_path):
+    import json
+
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "model.safetensors").write_bytes(b"weights")
+    (base / "chat_template.jinja").write_text("BASE")
+    (base / "tokenizer_config.json").write_text(json.dumps({"chat_template": "BASE", "x": 1}))
+    (base / "config.json").write_text(json.dumps({"text_config": {"num_hidden_layers": 32}}))
+    (base / ".gitattributes").write_text("")
+    staged = export.stage_base(base, "TRAINING", tmp_path / "staged")
+    assert (staged / "model.safetensors").is_symlink()
+    assert not (staged / ".gitattributes").exists()
+    assert (staged / "chat_template.jinja").read_text() == "TRAINING"
+    assert json.loads((staged / "tokenizer_config.json").read_text())["chat_template"] == "TRAINING"
+    assert (base / "chat_template.jinja").read_text() == "BASE"
+    assert json.loads((base / "tokenizer_config.json").read_text())["chat_template"] == "BASE"
+    assert export.text_layers(staged) == 32
+
+
+def test_control_export_settings():
+    from ragdoll.config import ConfigError, ExportConfig
+
+    assert ExportConfig(control=True, sft_run="s").control
+    for bad in (
+        {"control": True, "train_run": "t", "sft_run": "s"},
+        {"control": True},
+        {"train_run": "t", "sft_run": "s"},
+    ):
+        with pytest.raises(ConfigError):
+            ExportConfig(**bad)
+
+
+@pytest.mark.model
+def test_train_and_export_tiny_model_with_real_tokenizer(
+    reference_inference_config: InferenceConfig, tmp_path, monkeypatch
+):
+    """sft → train → export (fine-tuned and control) → load, on a tiny Qwen3.5 with the real
+    tokenizer and template, so the llama.cpp conversion and verification run for real."""
+    import json
+    import shutil
+
+    transformers = pytest.importorskip("transformers")
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("peft")
+    pytest.importorskip("gguf")
+    from ragdoll import paths
+    from ragdoll.backends.gguf import GGUFModel
+    from ragdoll.config import run_config_from_dict
+    from ragdoll.dataset import build
+    from ragdoll.finetune import sft, train
+
+    real = paths.reference_model_dir()
+    if not (real / "config.json").is_file() or (real / "tokenizer.json").stat().st_size < 1_000_000:
+        pytest.skip("base model config/tokenizer files missing (setup_env.sh --with-base)")
+    try:
+        export.llama_tools(paths.LLAMA_CPP_DIR)
+    except export.ExportError:
+        pytest.skip("llama.cpp not built (setup_env.sh --with-llama-cpp)")
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+
+    config = json.loads((real / "config.json").read_text())
+    config["text_config"].update(
+        hidden_size=256, intermediate_size=512, num_hidden_layers=4, num_attention_heads=4,
+        num_key_value_heads=2, head_dim=64, linear_key_head_dim=64, linear_value_head_dim=64,
+        linear_num_key_heads=2, linear_num_value_heads=4,
+        layer_types=["linear_attention"] * 3 + ["full_attention"],
+    )  # fmt: skip
+    config["vision_config"].update(
+        depth=1, hidden_size=64, intermediate_size=128, num_heads=2, out_hidden_size=256
+    )
+    architectures = config.pop("architectures")
+    config.pop("transformers_version", None)
+    tiny = transformers.Qwen3_5Config(**config)
+    tiny.architectures = architectures
+    torch.manual_seed(0)
+    base = tmp_path / "base"
+    transformers.Qwen3_5ForConditionalGeneration(tiny).to(torch.bfloat16).save_pretrained(base)
+    for path in real.iterdir():
+        skip = "safetensors" in path.name or path.name in ("config.json", ".gitattributes")
+        if path.is_file() and not skip:
+            shutil.copy2(path, base / path.name)
+
+    dataset = run_config_from_dict(
+        {
+            "name": "worlds",
+            "kind": "dataset",
+            "seed": 1,
+            "dataset": {"allowed_licences": ["Apache-2.0"], "worlds": {"count": 3, "questions": 1}},
+        }
+    )
+    dataset_dir, ok = build.build(dataset)
+    assert ok
+    with GGUFModel(reference_inference_config, vocab_only=True) as tokenizer:
+        sft_dir, complete = sft.run(
+            run_config_from_dict(
+                {"name": "sft", "kind": "finetune", "sft": {"dataset_dir": str(dataset_dir)}}
+            ),
+            tokenizer=tokenizer,
+        )
+    assert complete
+    assert json.loads((sft_dir / sft.SFT_REPORT).read_text())["tokenizer"]["architecture"]
+    train_dir, ok = train.run(
+        run_config_from_dict(
+            {
+                "name": "train",
+                "kind": "finetune",
+                "train": {
+                    "sft_dir": str(sft_dir),
+                    "base_model_dir": str(base),
+                    "device": "cpu",
+                    "max_steps": 2,
+                    "grad_accumulation": 2,
+                    "learning_rate": 1e-3,
+                },
+            }
+        )
+    )
+    assert ok
+
+    hashes = []
+    for name, settings in (
+        ("ft", {"train_dir": str(train_dir)}),
+        ("control", {"control": True, "sft_dir": str(sft_dir)}),
+    ):
+        run_config = run_config_from_dict(
+            {"name": name, "kind": "finetune", "export": {"base_model_dir": str(base), **settings}}
+        )
+        out, verified = export.run(run_config)
+        report = json.loads((out / export.EXPORT_REPORT).read_text())
+        assert verified, report["verification"]
+        assert report["verification"]["block_count"] == 4
+        assert not (out / export.MERGED_DIR).exists() and not (out / export.BF16_GGUF).exists()
+        model_config = InferenceConfig(gguf_path=out / "model.gguf", n_ctx=512, max_tokens=4)
+        with GGUFModel(model_config) as model:
+            assert model.chat([{"role": "user", "content": "Hi"}]).completion_tokens > 0
+        hashes.append(report["gguf_sha256"])
+    assert hashes[0] != hashes[1]
+    assert (base / "chat_template.jinja").read_text() == (real / "chat_template.jinja").read_text()

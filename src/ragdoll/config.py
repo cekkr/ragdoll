@@ -453,6 +453,12 @@ class ExportConfig:
     #: Adapter: exactly one of a train run directory or the latest train run of that name.
     train_dir: Path | None = None
     train_run: str | None = None
+    #: Export the unmodified base through the same pipeline (no adapter): the quantization-
+    #: matched control a fine-tuned export is compared with. Needs ``sft_dir`` / ``sft_run``
+    #: (template and parity samples) instead of a train run.
+    control: bool = False
+    sft_dir: Path | None = None
+    sft_run: str | None = None
     base_model_dir: Path | None = None
     #: llama.cpp checkout with ``convert_hf_to_gguf.py`` and a built ``llama-quantize``.
     llama_cpp_dir: Path | None = None
@@ -462,10 +468,24 @@ class ExportConfig:
     keep_intermediate: bool = False
 
     def __post_init__(self) -> None:
-        _check(
-            (self.train_dir is None) != (self.train_run is None),
-            "export: set exactly one of train_dir and train_run",
-        )
+        if self.control:
+            _check(
+                self.train_dir is None and self.train_run is None,
+                "export: control = true takes no train_dir / train_run",
+            )
+            _check(
+                (self.sft_dir is None) != (self.sft_run is None),
+                "export: control = true needs exactly one of sft_dir and sft_run",
+            )
+        else:
+            _check(
+                (self.train_dir is None) != (self.train_run is None),
+                "export: set exactly one of train_dir and train_run",
+            )
+            _check(
+                self.sft_dir is None and self.sft_run is None,
+                "export: sft_dir / sft_run only with control = true (the train run names its SFT run)",
+            )
         _check(
             re.fullmatch(r"[A-Za-z0-9_]+", self.quant) is not None,
             "export.quant must be a llama-quantize type such as Q4_K_M",

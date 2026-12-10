@@ -17,6 +17,7 @@ datasets/agentic-1k-v1 ──sft──▶ token ids ──train──▶ LoRA ad
   - `export` writes the training chat template into the merged model, so the GGUF keeps it.
   - `export` then verifies the final GGUF: architecture, end-of-turn id and template are the SFT run's, and every parity sample tokenizes to the training ids.
 - **Same evaluation, same settings.** [`configs/agentic-1k-finetuned-eval.toml`](../configs/agentic-1k-finetuned-eval.toml) differs from the baseline config [`configs/agentic-1k-planning-eval.toml`](../configs/agentic-1k-planning-eval.toml) only in the model. `compare` refuses runs on different dataset versions or splits.
+- **Quantization-matched control.** The reference GGUF was quantized by a third party with an importance matrix; ragdoll's exports are not, so they lose a little more to quantization. The unmodified base therefore goes through exactly the same export (`[export] control = true`). The fine-tuned model is compared with that control first, which isolates the effect of training; the comparison with the reference GGUF is reported next to it.
 
 Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cannot hold the BF16 base: everything below was verified except a full-size training run.
 
@@ -26,12 +27,12 @@ Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cann
 - The LoRA target regex on the real checkpoint's module names. Built on the meta device without weights, it matches 200 modules (40.1M parameters at `r = 16`).
 - Training, adapter saving and merging on a tiny random model of the same architecture (`tests/finetune/test_train.py`).
 - GGUF verification against the reference file.
+- The whole chain on a tiny Qwen3.5 built with the real tokenizer and template files: sft → 2 training steps → fine-tuned and control exports through llama.cpp `62e9a6c` (`--with-llama-cpp` build) → Q4_K_M → verification → loading and generating with the engine's `GGUFModel`. This is the `model` test `test_train_and_export_tiny_model_with_real_tokenizer`.
 
 **Not yet verified:**
 
-- a full training run;
+- a full training run and a full-size export;
 - ROCm itself;
-- `convert_hf_to_gguf.py` and `llama-quantize` on a merged model;
 - any result of the trained model.
 
 ## Hardware
@@ -114,29 +115,34 @@ Watch the validation loss. If it rises while the train loss keeps falling, the m
 
 ```bash
 .venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-export.toml
+.venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-control-export.toml   # unmodified base, same pipeline
 ```
 
-This step runs on the CPU, needs at least 32 GB of RAM and takes tens of minutes. It works in five stages:
+The fine-tuned export runs on the CPU, needs at least 32 GB of RAM and takes tens of minutes. It works in five stages:
 
 1. merges `adapter/` into the BF16 base;
 2. writes the SFT run's chat template into the merged model;
-3. converts it with `thirds/llama.cpp/convert_hf_to_gguf.py` (BF16);
-4. quantizes it with `llama-quantize` to Q4_K_M, the reference quantization, so the comparison measures training and not quantization;
-5. verifies the result.
+3. converts it with `thirds/llama.cpp/convert_hf_to_gguf.py` (BF16, `--no-mtp`);
+4. quantizes it with `llama-quantize` to Q4_K_M, the reference quantization type;
+5. verifies the result: architecture, block count equal to the model's 32 text layers, end-of-turn id, chat template, and the parity samples' token ids.
+
+The control export skips the merge. It links the base's files (no copy) and writes the training template next to them; the base directory itself is never modified. It needs no RAM for a merge, only disk for the BF16 GGUF (about 18 GB, deleted afterwards).
 
 The output is `runs/finetune/<UTC>-agentic-1k-export/model.gguf` plus `export.json`, which records hashes, the llama.cpp commit and the verification. Exit 1 means verification failed: the merged model and the BF16 GGUF are then kept for inspection.
 
-The base checkpoint's multi-token-prediction head (`mtp.*`, 15 tensors) is not loaded by transformers, so it is not in the merged model. The reference GGUF has no MTP head either: it has 32 blocks.
+The base checkpoint's multi-token-prediction head (`mtp.*`, 15 tensors) is not loaded by transformers, so it is not in the merged model. The current llama.cpp converter would still declare an MTP block (33 blocks, one without tensors) unless given `--no-mtp`, which the export passes. The reference GGUF has no MTP head either: it has 32 blocks.
 
 ## 5. Evaluate and compare
 
 ```bash
-.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-planning-eval.toml   # baseline, if not already recorded
+.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-control-eval.toml    # unmodified base, our quantization
 .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-finetuned-eval.toml  # [inference] gguf_run = "agentic-1k-export"
+.venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-control-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
+# next to it: the third-party reference GGUF (recorded on the development Mac, see AGENTS.md)
 .venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-planning-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
 ```
 
-Both evaluations score 388 rows on the test split:
+The first comparison measures training alone; the second also includes the quantization difference. If the control scores clearly below the reference GGUF, quantization costs more than expected: an importance matrix for both exports is the next step (`llama-imatrix`, ROADMAP). Each evaluation scores 388 rows on the test split:
 
 - **`with_context`:** 200 records. Is the answer right and cited, given the gold context?
 - **`planned`:** 188 traces. The model plans its own graph queries for up to 5 rounds on the record's trace graph, then answers.

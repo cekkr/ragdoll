@@ -65,7 +65,9 @@ in [docs/FINETUNE.md](docs/FINETUNE.md)):
 .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml --check
 .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml
 .venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-export.toml
+.venv/bin/python -m ragdoll.finetune.export configs/agentic-1k-control-export.toml
 .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-finetuned-eval.toml
+.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-control-eval.toml
 ```
 
 Toy engine run (KG + documents → retrieval → answer with citations):
