@@ -46,7 +46,8 @@ def test_counterfactual_replaces_names_everywhere():
     records, _ = musique(counterfactual=True)
     first = records[0]
     subs = first.provenance.params["substitutions"]
-    assert set(subs) >= {"Mirela Dovan", "Carvo"}
+    assert set(subs) >= {"Mirela Dovan", "Dovan", "Carvo"}
+    assert subs["Dovan"] == subs["Mirela Dovan"].split()[-1]
     graph_text = " ".join(c.text for c in first.trace.graph.chunks)
     assert "Mirela Dovan" not in graph_text and subs["Mirela Dovan"] in graph_text
     assert first.answer_keys == (subs["Carvo"],)
@@ -81,3 +82,45 @@ def test_replay_finds_redundant_rounds_and_repair_fixes_them():
         trace = record.trace.__class__(record.trace.pattern, record.trace.graph, fixed)
         repaired = record.__class__(**{**record.__dict__, "trace": trace})
         assert replay_record(repaired, *settings).ok
+
+
+def test_musique_groups_join_shared_hops_and_questions(tmp_path):
+    lines = [json.loads(line) for line in SAMPLE.read_text().splitlines() if line.strip()]
+    first, second, third = lines
+    # A composition that reuses hop 902 of the first example.
+    shared_hop = {
+        **first,
+        "id": "2hop__905_902",
+        "question": "Where was the architect of the Halvor Bridge born?",
+    }
+    shared_hop["question_decomposition"] = [
+        {**first["question_decomposition"][0], "id": 905},
+        first["question_decomposition"][1],
+    ]
+    # Another composition with the same question text and no shared hop.
+    same_question = {**second, "id": "3hop1__1_2_3", "question": second["question"].upper()}
+    same_question["question_decomposition"] = [
+        {**step, "id": 1000 + n} for n, step in enumerate(second["question_decomposition"])
+    ]
+    path = tmp_path / "musique.jsonl"
+    rows = [shared_hop, first, second, third, same_question]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    records, _ = import_records(ImportConfig(format="musique", path=path))
+    groups = {r.id: r.group for r in records}
+    assert groups["mq.2hop__905_902"] == groups["mq.2hop__901_902"] == "musique-2hop__901_902"
+    assert groups["mq.3hop1__1_2_3"] == groups["mq.3hop1__911_912_913"] == "musique-3hop1__1_2_3"
+    assert groups["mq.2hop__921_922"] == "musique-2hop__921_922"
+    # Groups come from the whole file, so a limit keeps them; a limit samples by id hash.
+    limited, _ = import_records(ImportConfig(format="musique", path=path, limit=2))
+    assert len(limited) == 2 and all(r.group == groups[r.id] for r in limited)
+    larger, _ = import_records(ImportConfig(format="musique", path=path, limit=3))
+    assert {r.id for r in limited} < {r.id for r in larger}
+
+
+def test_counterfactual_variant_is_not_a_duplicate():
+    plain, _ = musique()
+    variants, _ = musique(counterfactual=True)
+    assert plain[0].question == variants[0].question
+    report = validate_records(plain + variants, allowed_licences=["CC-BY-4.0"])
+    codes = {issue["code"] for issue in report.to_dict()["issues"]}
+    assert not codes & {"exact_duplicate", "exact_duplicate_split"}, codes

@@ -22,7 +22,7 @@ A `query_trace` record teaches that whole exchange: what to ask, round by round,
 ## Sources
 
 - **Worlds** (`[dataset.worlds]`, `ragdoll.dataset.worlds`): procedurally generated fictional knowledge graphs. Nothing in them exists, so the model cannot answer from pretraining. Every world is one leakage group, so test worlds are unseen in training. Deterministic per seed.
-- **Imports** (`[[dataset.imports]]`, `ragdoll.dataset.importers`): external datasets you download yourself (ragdoll never fetches data). Put them under `thirds/datasets/<name>/` (ignored by git). Implemented: **MuSiQue** (CC BY 4.0, verified from its README). `counterfactual = true` replaces answer entities with invented names everywhere in an example (a patch applied on import, recorded in lineage).
+- **Imports** (`[[dataset.imports]]`, `ragdoll.dataset.importers`): external datasets you download yourself (ragdoll never fetches data). Put them under `thirds/datasets/<name>/` (ignored by git). Implemented: **MuSiQue** (CC BY 4.0, verified from its README). `counterfactual = true` replaces answer entities (and the surnames of multi-word names) with invented names everywhere in an example (a patch applied on import, recorded in lineage). `limit` takes a sample by id hash, not the first lines (MuSiQue files are sorted by hop count). MuSiQue reuses single-hop questions across examples, so examples that share a sub-question id or the question text form one leakage group.
 - **KG templates** (`kg_path`, `ragdoll.dataset.synthetic`): the original fact/multi-hop/procedure/unanswerable templates over a knowledge graph.
 
 An importer whose licence has not been verified refuses to run until `licence` is set in the config — set it only after reading the dataset's terms, including whether training on it is allowed.
@@ -38,8 +38,17 @@ An importer whose licence has not been verified refuses to run until `licence` i
 .venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml   # new dataset version with lineage
 ```
 
+With MuSiQue (download first, see [`DATASETS_NEXT.md`](DATASETS_NEXT.md)):
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/agentic-mix.toml           # worlds + MuSiQue (plain, counterfactual)
+.venv/bin/python -m ragdoll.finetune.traces configs/agentic-render.toml      # replay: repairs.jsonl, drops.jsonl
+.venv/bin/python -m ragdoll.dataset.curate configs/agentic-curate.toml       # [curate] render_run applies both
+.venv/bin/python -m ragdoll.finetune.traces configs/agentic-curated-render.toml  # every trace replays
+```
+
 1. **Build** collects records from every source, assigns splits by leakage group and validates: schema, licences, citations, duplicates, leakage, and trace checks (`trace_query`, `trace_repeat`, `trace_unlisted`, `trace_expect`, `trace_stops`) computed with the shared reference semantics of `about`/`get` (`ragdoll.graph_query.reference_ids`).
-2. **Render** (`ragdoll.finetune.traces`) replays every trace through the engine's own planner code on a memory store holding the trace's graph, with a scripted model that gives the recorded replies. The planning prompts it writes are therefore byte-identical to inference prompts. It fails a trace when the planner would run a different number of rounds, a query errors, an expected id is not returned, or the final context lacks a cited id. Each record becomes one line of `conversations-<split>.jsonl`: `plan` steps (prompt → canonical plan reply) and one `answer` step. Traces it can fix by pruning (a query round whose target an earlier search already returned) are written as `edit` patches to `repairs.jsonl`.
+2. **Render** (`ragdoll.finetune.traces`) replays every trace through the engine's own planner code on a memory store holding the trace's graph, with a scripted model that gives the recorded replies. The planning prompts it writes are therefore byte-identical to inference prompts. It fails a trace when the planner would run a different number of rounds, a query errors, an expected id is not returned, or the final context lacks a cited id. Each record whose trace replays becomes one line of `conversations-<split>.jsonl`: `plan` steps (prompt → canonical plan reply) and one `answer` step; failing traces are left out. Traces it can fix by pruning (a query round whose target an earlier search already returned) are written as `edit` patches to `repairs.jsonl`; the others get `drop` patches in `drops.jsonl`. `[curate] render_run` applies both to the dataset the render replayed. A drop loses the example: the better patch is an `edit` that rewrites the query so its search finds the paragraph (see *Rules*).
 3. **Worklist** lists records that need work, with reasons: validation issues, replay failures, evaluation failures (from `predictions.jsonl`), and template text worth paraphrasing.
 4. **Curate** applies reviewed patch files to a dataset and writes a **new** dataset version. The manifest names the parent `dataset_version` and the patch files (with SHA-256), and every touched record carries the patch in `provenance.lineage`. Validation runs again.
 
@@ -68,6 +77,7 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 - **Facts stay in the graph.** Rephrase questions and answers freely, but every fact an answer states must be cited from the record's context or trace graph. Do not add facts from your own knowledge.
 - **Do not tune data to the test split.** On `test` records only fix real defects (`edit`, `drop`); never add variants or new records derived from how a model failed on test. The worklist's `allowed_ops` enforces this.
 - **Keep traces replayable.** After curating, render again; a patch that breaks a replay is a regression.
+- **Rewrite, don't drop, where you can.** A trace in `drops.jsonl` usually has a sub-question whose search misses its paragraph in the top 5 (MuSiQue: about 18% of traces, 25–38% of 3- and 4-hop ones). Replace the drop with an `edit` of `rounds` whose query names what the paragraph is about, using only what the question and earlier rounds revealed — never the answer of that hop.
 - **Keep provenance honest.** Set `author` to the real model id or person; give the reason. Records written by a model should carry `teacher_model` in their provenance (`add`).
 - **Prefer improving the generator** when the same defect repeats across many records: change `ragdoll.dataset.worlds` or the importer, bump its `GENERATOR_VERSION`, and rebuild.
 

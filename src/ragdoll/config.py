@@ -152,7 +152,8 @@ class ImportConfig:
     #: Licence of the data. Must equal the importer's verified licence when it has
     #: one; required (after you checked the terms) when it has none.
     licence: str | None = None
-    #: Convert at most this many source examples.
+    #: Convert at most this many source examples, chosen by a hash of their ids
+    #: (stable, independent of file order: source files are often sorted by type).
     limit: int | None = None
     #: Replace answer entities by invented names everywhere in the example, so
     #: the model cannot answer from what it memorized (lineage op ``counterfactual``).
@@ -221,13 +222,17 @@ class DatasetConfig:
 class CurateConfig:
     """Apply reviewed patch files to a dataset, producing a new one (ragdoll.dataset.curate)."""
 
-    #: Patch files (JSON Lines, ``ragdoll.dataset.curate`` format), applied in order.
-    patches: tuple[Path, ...]
     #: Licences records may carry after patching.
     allowed_licences: tuple[str, ...]
+    #: Patch files (JSON Lines, ``ragdoll.dataset.curate`` format), applied in order.
+    patches: tuple[Path, ...] = ()
     #: The dataset to patch: a directory, or the latest dataset run with this name.
     base_dir: Path | None = None
     base_run: str | None = None
+    #: Latest finetune render run (``ragdoll.finetune.traces``) of the base dataset whose
+    #: ``repairs.jsonl`` (and, with ``drops``, ``drops.jsonl``) are applied before ``patches``.
+    render_run: str | None = None
+    drops: bool = True
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -235,7 +240,10 @@ class CurateConfig:
             (self.base_dir is None) != (self.base_run is None),
             "curate: set exactly one of base_dir and base_run",
         )
-        _check(bool(self.patches), "curate.patches must not be empty")
+        _check(
+            bool(self.patches) or self.render_run is not None,
+            "curate: set patches and/or render_run",
+        )
         _check(bool(self.allowed_licences), "curate.allowed_licences must not be empty")
         _check(
             0 < self.near_duplicate_threshold <= 1,

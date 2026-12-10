@@ -35,11 +35,12 @@ in ``provenance.params`` and the record's lineage.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change.
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 
 
 class ImportFailed(ValueError):
@@ -133,6 +134,16 @@ def _lines(path: Path, limit: int | None) -> Iterator[tuple[int, dict[str, Any]]
             yield number, data
 
 
+def pick(ids: Iterable[str], limit: int | None) -> set[str] | None:
+    """The ``limit`` ids with the smallest SHA-256 (None: no limit).
+
+    A stable sample independent of file order; growing ``limit`` only adds ids.
+    """
+    if limit is None:
+        return None
+    return set(sorted(ids, key=lambda i: hashlib.sha256(i.encode("utf-8")).hexdigest())[:limit])
+
+
 def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._") or "x"
 
@@ -144,15 +155,60 @@ _HASH_RE = re.compile(r"#(\d+)")
 
 
 def _musique(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
-    for number, data in _lines(config.path, config.limit):
+    groups = _musique_groups(config.path)
+    chosen = pick(groups, config.limit)
+    for number, data in _lines(config.path, None):
+        if chosen is not None and str(data.get("id")) not in chosen:
+            continue
         try:
-            yield _musique_record(data, licence, config.counterfactual)
+            yield _musique_record(data, licence, config.counterfactual, groups[str(data["id"])])
         except (KeyError, TypeError, ValueError) as exc:
             raise ImportFailed(f"{config.path}:{number}: malformed MuSiQue example: {exc}") from exc
 
 
+def _musique_groups(path: Path) -> dict[str, str]:
+    """Leakage group of every example id in the file.
+
+    MuSiQue composes questions from shared single-hop questions, and different
+    compositions can produce the same question text. Examples that share a
+    single-hop question id or a normalized question are one group (connected
+    components over the whole file, so a group does not depend on `limit`),
+    named after the smallest example id in it.
+    """
+    parent: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        root = parent.setdefault(key, key)
+        while root != parent[root]:
+            parent[root] = parent[parent[root]]
+            root = parent[root]
+        return root
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    ids: list[str] = []
+    for number, data in _lines(path, None):
+        try:
+            example = "e:" + str(data["id"])
+            keys = ["q:" + " ".join(str(data["question"]).lower().split())]
+            keys += ["h:" + str(step["id"]) for step in data["question_decomposition"]]
+        except (KeyError, TypeError) as exc:
+            raise ImportFailed(f"{path}:{number}: malformed MuSiQue example: {exc}") from exc
+        ids.append(example)
+        for key in keys:
+            union(example, key)
+    # Name each component after its smallest example id ("e:" keys sort first).
+    names: dict[str, str] = {}
+    for example in sorted(ids):
+        names.setdefault(find(example), example[2:])
+    return {example[2:]: f"musique-{slug(names[find(example)])}" for example in ids}
+
+
 def _musique_record(
-    data: Mapping[str, Any], licence: str, counterfactual: bool
+    data: Mapping[str, Any], licence: str, counterfactual: bool, group: str
 ) -> tuple[Record | None, str]:
     source_id = str(data["id"])
     paragraphs = sorted(data["paragraphs"], key=lambda p: int(p["idx"]))
@@ -235,7 +291,7 @@ def _musique_record(
         id=f"mq.{slug(source_id)}" + (".cf" if counterfactual else ""),
         task_type="query_trace",
         split="train",
-        group=f"musique-{slug(source_id)}",
+        group=group,
         question=question,
         answer=reply,
         answerable=answerable,
@@ -273,7 +329,7 @@ _SYLLABLES = ("ka", "lo", "mir", "ven", "dra", "sul", "tor", "nel", "rav", "zen"
 
 
 def _counterfactual_names(seed: str, answers: list[str]) -> dict[str, str]:
-    """Invented replacements for name-like answers (capitalised, no digits)."""
+    """Invented replacements for name-like answers (capitalised, no digits) and their surnames."""
     rng = random.Random(f"counterfactual:{seed}")
     out: dict[str, str] = {}
     for answer in sorted(set(answers), key=len, reverse=True):
@@ -285,6 +341,14 @@ def _counterfactual_names(seed: str, answers: list[str]) -> dict[str, str]:
             for _ in words
         )
         out[answer] = fake
+        # A person is often named again by surname alone: rename it too, or the
+        # original name leaks and the paragraph no longer matches the new name.
+        if (
+            len(words) >= 2
+            and all(w[:1].isupper() and w.isalpha() for w in words)
+            and len(words[-1]) >= 4
+        ):
+            out.setdefault(words[-1], fake.split()[-1])
     return out
 
 

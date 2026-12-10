@@ -28,11 +28,12 @@ drops query rounds whose expected ids are already in the context and cuts
 rounds the planner never reaches, until the trace replays. Each repair is
 written as an ``edit`` patch to ``repairs.jsonl`` (``ragdoll.dataset.curate``
 format): review it and apply it with ``python -m ragdoll.dataset.curate``.
-Traces it cannot repair (a query that does not find what it should) need a
-person or an agent to rewrite the query.
+Traces it cannot repair (typically a query that does not find what it should)
+get a ``drop`` patch in ``drops.jsonl``: apply it to get a dataset that
+replays, or replace it with an ``edit`` that rewrites the query.
 
-Every record, trace or not, becomes one line of ``conversations-<split>.jsonl``
-with its ``steps``: ``plan`` steps (planning prompt → canonical plan reply) and
+Every record whose trace replays (and every record without a trace) becomes
+one line of ``conversations-<split>.jsonl`` with its ``steps``: ``plan`` steps (planning prompt → canonical plan reply) and
 one ``answer`` step (answer prompt → reference answer). Each step is one
 supervised example. ``replay.json`` lists failures; exit status 0 when every
 trace replays, 1 when some fail (files are still written), 2 on config or
@@ -77,6 +78,7 @@ from ragdoll.runs import create_run_dir, write_json
 CONVERSATION_VERSION = 1
 REPLAY_FILE = "replay.json"
 REPAIRS_FILE = "repairs.jsonl"
+DROPS_FILE = "drops.jsonl"
 REPAIR_AUTHOR = "ragdoll.finetune.traces"
 
 
@@ -234,6 +236,18 @@ def repair_patch(record: Record, rounds: tuple[TraceRound, ...], problems: list[
     }
 
 
+def drop_patch(record: Record, problems: list[str]) -> dict:
+    """A ``drop`` patch for a trace that does not replay (``ragdoll.dataset.curate`` format)."""
+    return {
+        "format": PATCH_FORMAT_VERSION,
+        "patch": f"drop.{record.id}",
+        "op": "drop",
+        "record": record.id,
+        "author": REPAIR_AUTHOR,
+        "reason": "replay (no automatic repair): " + "; ".join(problems),
+    }
+
+
 def render(config: RunConfig) -> tuple[Path, bool]:
     """Render the dataset ``[render]`` names; returns (run dir, every trace replayed)."""
     if config.render is None:
@@ -245,6 +259,7 @@ def render(config: RunConfig) -> tuple[Path, bool]:
     failures: list[dict[str, Any]] = []
     counts: dict[str, Counter[str]] = {}
     repairs = (run_dir / REPAIRS_FILE).open("w", encoding="utf-8")
+    drops = (run_dir / DROPS_FILE).open("w", encoding="utf-8")
     for split in settings.splits:
         path = split_path(dataset_dir, split)
         split_counts = counts.setdefault(split, Counter())
@@ -255,7 +270,6 @@ def render(config: RunConfig) -> tuple[Path, bool]:
                 replay = replay_record(record, config.retrieval, config.planning)
                 kind = record.trace.pattern if record.trace is not None else record.task_type
                 split_counts[kind] += 1
-                split_counts["steps"] += len(replay.steps)
                 if not replay.ok:
                     split_counts["failed"] += 1
                     failure = {"record": record.id, "split": split, "problems": replay.problems}
@@ -265,10 +279,17 @@ def render(config: RunConfig) -> tuple[Path, bool]:
                         repairs.write(json.dumps(patch, ensure_ascii=False, sort_keys=True) + "\n")
                         failure["repair"] = patch["patch"]
                         split_counts["repairable"] += 1
+                    else:
+                        patch = drop_patch(record, replay.problems)
+                        drops.write(json.dumps(patch, ensure_ascii=False, sort_keys=True) + "\n")
+                        failure["drop"] = patch["patch"]
                     failures.append(failure)
+                    continue  # never train on a trace that does not replay
+                split_counts["steps"] += len(replay.steps)
                 out.write(json.dumps(replay.conversation(), ensure_ascii=False, sort_keys=True))
                 out.write("\n")
     repairs.close()
+    drops.close()
     report = {
         "ok": not failures,
         "dataset_dir": str(dataset_dir),
@@ -303,9 +324,11 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(report["counts"], indent=2, sort_keys=True))
     if not ok:
         repairable = sum(1 for f in report["failures"] if "repair" in f)
+        dropped = len(report["failures"]) - repairable
         print(
-            f"REPLAY FAILED for {len(report['failures'])} record(s): see {run_dir / REPLAY_FILE}; "
-            f"{repairable} repair patch(es) in {run_dir / REPAIRS_FILE}",
+            f"REPLAY FAILED for {len(report['failures'])} record(s), left out of the "
+            f"conversations: see {run_dir / REPLAY_FILE}; {repairable} repair patch(es) in "
+            f"{run_dir / REPAIRS_FILE}, {dropped} drop patch(es) in {run_dir / DROPS_FILE}",
             file=sys.stderr,
         )
     return 0 if ok else 1

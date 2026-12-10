@@ -51,6 +51,7 @@ def test_render_mixed_dataset_and_repairs(monkeypatch, tmp_path, capsys):
     assert all("repair" in f for f in report["failures"])
     repairs = [json.loads(line) for line in (run_dir / "repairs.jsonl").read_text().splitlines()]
     assert {p["record"] for p in repairs} == failed and repairs[0]["op"] == "edit"
+    assert (run_dir / "drops.jsonl").read_text() == ""
 
     lines = []
     for split in ("train", "validation", "test"):
@@ -59,7 +60,8 @@ def test_render_mixed_dataset_and_repairs(monkeypatch, tmp_path, capsys):
     total = sum(
         len(read_records(split_path(dataset_dir, s))) for s in ("train", "validation", "test")
     )
-    assert len(conversations) == total
+    assert len(conversations) == total - len(failed)  # failed traces are left out
+    assert not failed & {c["record"] for c in conversations}
     for conversation in conversations:
         assert conversation["steps"][-1]["kind"] == "answer"
         for step in conversation["steps"]:
@@ -88,3 +90,42 @@ def test_replay_rejects_a_trace_whose_query_finds_nothing(tmp_path, monkeypatch)
 def test_render_refuses_unknown_dataset(tmp_path, capsys):
     assert traces.main([str(render_config(tmp_path, tmp_path / "nope"))]) == 2
     assert "not a dataset directory" in capsys.readouterr().err
+
+
+def test_drop_patch_is_a_valid_curation_patch(tmp_path):
+    from ragdoll.config import WorldsConfig
+    from ragdoll.dataset.curate import apply_patches, read_patches
+    from ragdoll.dataset.worlds import generate_worlds_records
+
+    records = generate_worlds_records(WorldsConfig(count=1, patterns=("chain",)), seed=2)
+    patch = traces.drop_patch(records[0], ["round 1: queries did not return ['x']"])
+    path = tmp_path / "drops.jsonl"
+    path.write_text(json.dumps(patch) + "\n")
+    kept, statuses = apply_patches(records, read_patches(path))
+    assert [r.id for r in kept] == [r.id for r in records[1:]]
+    assert len(statuses) == 1
+
+
+def test_render_repair_curate_render_loop(monkeypatch, tmp_path):
+    from ragdoll.dataset import curate
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_mix(tmp_path)
+    assert traces.main([str(render_config(tmp_path, dataset_dir))]) == 1
+    config = tmp_path / "curate.toml"
+    config.write_text(
+        'name = "c"\nkind = "dataset"\n[curate]\n'
+        f'base_dir = "{dataset_dir}"\nrender_run = "r"\n'
+        'allowed_licences = ["Apache-2.0", "CC-BY-4.0"]\n'
+    )
+    assert curate.main([str(config)]) == 0
+    (curated,) = (tmp_path / "runs").glob("dataset/*-c")
+    applied = json.loads((curated / "patches.json").read_text())["patches"]
+    assert {p["status"] for p in applied} == {"applied"} and len(applied) == 2
+    rerender = tmp_path / "render2.toml"
+    rerender.write_text(f'name = "r2"\nkind = "finetune"\n[render]\ndataset_dir = "{curated}"\n')
+    assert traces.main([str(rerender)]) == 0
+
+    other = tmp_path / "other.toml"  # the render run replayed another dataset
+    other.write_text(config.read_text().replace(str(dataset_dir), str(curated)))
+    assert curate.main([str(other)]) == 2

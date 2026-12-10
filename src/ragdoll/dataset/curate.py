@@ -63,7 +63,7 @@ from ragdoll.records import (
     split_path,
     write_records,
 )
-from ragdoll.runs import create_run_dir, write_json
+from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
 GENERATOR_VERSION = "1"
@@ -230,6 +230,25 @@ def _with_lineage(record: Record, entry: dict[str, Any]):
     return dataclasses.replace(record.provenance, lineage=(*record.provenance.lineage, entry))
 
 
+def render_patch_files(settings: CurateConfig, base_dir: Path) -> list[Path]:
+    """Repair (and drop) patches of the latest ``render_run``, which must have replayed ``base_dir``."""
+    if settings.render_run is None:
+        return []
+    run = latest_run("finetune", settings.render_run)
+    if run is None:
+        raise PatchError(f"no finetune run named {settings.render_run!r}")
+    try:
+        replayed = json.loads((run / "replay.json").read_text(encoding="utf-8"))["dataset_dir"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise PatchError(f"{run}: no replay report: {exc}") from exc
+    if Path(replayed).resolve() != base_dir.resolve():
+        raise PatchError(f"{run} replayed {replayed}, not the base dataset {base_dir}")
+    files = [run / "repairs.jsonl"]
+    if settings.drops:
+        files.append(run / "drops.jsonl")
+    return files
+
+
 def curate(config: RunConfig) -> tuple[Path, bool]:
     """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
     if config.curate is None:
@@ -240,8 +259,9 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     records: list[Record] = []
     for split in SPLITS:
         records += read_records(split_path(base_dir, split))
+    patch_files = [*render_patch_files(settings, base_dir), *settings.patches]
     patches: list[Patch] = []
-    for path in settings.patches:
+    for path in patch_files:
         if not path.is_file():
             raise PatchError(f"patch file {path} not found")
         patches += read_patches(path)
@@ -257,7 +277,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     validation = report.to_dict()
     write_json(run_dir / VALIDATION_FILE, validation)
     applied = sum(1 for s in statuses if s["status"] == "applied")
-    files = [{"path": str(p), "sha256": file_sha256(p)} for p in settings.patches]
+    files = [{"path": str(p), "sha256": file_sha256(p)} for p in patch_files]
     write_json(run_dir / PATCHES_FILE, {"files": files, "patches": statuses})
     sources = [
         *base_manifest.get("sources", []),

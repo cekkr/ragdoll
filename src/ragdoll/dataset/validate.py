@@ -13,7 +13,7 @@ Checks (issue codes):
     answer_key_missing    an answer key is absent from the answer         error
     steps_mismatch        procedure steps differ from the cited procedure  error
     group_leak            one leakage group appears in several splits     error
-    exact_duplicate       same question and context in different splits  error
+    exact_duplicate       same question and context (and trace graph) in different splits  error
     exact_duplicate_split same question and context twice in one split    warning
     near_duplicate        similar questions in different splits          warning
     split_coverage        a task type is missing from a non-empty split   warning
@@ -269,6 +269,10 @@ def _normalize(text: str) -> str:
 
 def _exact_key(record: Record) -> str:
     context = serialize_context(record.context) if record.context is not None else ""
+    if record.trace is not None:
+        # A trace's queries run on its trace graph: the same question over another
+        # graph (e.g. a counterfactual variant) is a different example.
+        context += "\0" + record.trace.graph.content_hash()
     payload = f"{_normalize(record.question)}\0{context}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

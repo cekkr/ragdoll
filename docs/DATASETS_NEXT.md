@@ -11,13 +11,15 @@ Compact plan for the next dataset work, with stable references. Baseline: commit
 | Planning prompt and reply | 1 | `ragdoll.planning.PLANNING_FORMAT_VERSION` |
 | Patch files | 1 | `ragdoll.records.PATCH_FORMAT_VERSION` |
 | Training conversations | 1 | `ragdoll.finetune.traces.CONVERSATION_VERSION` |
-| World generator / importers | 1 / 1 | `GENERATOR_VERSION` in `ragdoll.dataset.worlds` / `importers` |
+| World generator / importers | 1 / 2 | `GENERATOR_VERSION` in `ragdoll.dataset.worlds` / `importers` |
 
 Any data built for the steps below must record these in its manifest (the build does it); a change to any of them is a version bump, never a silent edit.
 
 ## Next steps, in order
 
-1. **MuSiQue on the real files.** Download `musique_ans_v1.0_{train,dev}.jsonl` into `thirds/datasets/musique/`; build `configs/agentic-mix.toml`; render; apply `repairs.jsonl` with `ragdoll.dataset.curate`; re-render until `replay.json` is clean. *Done when:* replay is clean and the share of repaired and dropped traces is recorded in `AGENTS.md`. Also check that `paragraph_support_idx` and the `>>` sub-question form behave as on the sample.
+1. ~~**MuSiQue on the real files.**~~ Done 2026-12-10 (importers version 2). Files: `musique_ans_v1.0_train.jsonl` and `_dev.jsonl` from the Hugging Face mirror `bdsaglam/musique` (see *Stable references* for SHA-256), in `thirds/datasets/musique/`. Loop: `agentic-mix` → `agentic-render` → `agentic-curate` (`render_run`) → `agentic-curated-render`, clean. Of 9,806 MuSiQue traces 19.4% failed replay; 1.5% were repaired and 17.9% dropped (2-hop 13–18%, 3-hop 25–30%, 4-hop 33–38%; counterfactual higher). `paragraph_support_idx` was always present; `>>` sub-questions failed less often than plain ones (10.7% vs 21.4% on 2-hop). Fixed on the way: leakage groups across examples sharing sub-questions, `limit` sampling by id hash (the file is sorted by hop count), surname leaks in counterfactuals, and failing traces no longer rendered. Follow-ups:
+   - **1a. Rewrite dropped queries.** Turn `drops.jsonl` into `edit` patches that rewrite the missing search (agent or teacher task; rules in `DATASETS.md`). *Done when:* the hop-count distribution of the curated set is within a few points of the source.
+   - **1b. Test from MuSiQue dev.** MuSiQue's dev set shares no single-hop question with train. Importing it as a test-only source (an `ImportConfig` split override) would give a cleaner held-out set than hash splits over train components (the largest train group holds 11% of examples).
 2. **Planning-trace metric.** In `ragdoll.finetune`, score a model's planning replies on `query_trace` records by replaying *its* queries: valid plan, entities it was shown, rounds used versus the trace, immediate `answer` on `known`, refusal on `missing`, both values on `conflict`. *Done when:* a baseline of the unmodified reference GGUF is recorded per pattern on the worlds test split.
 3. **Paraphrase variants.** Have a teacher model or agent write `variant` patches for world questions (train and validation only), following the rules in `DATASETS.md`. *Done when:* a curated dataset exists and the metric from step 2 is compared with and without paraphrases on held-out worlds. Needs the teacher-LLM decision (ROADMAP phase 1).
 4. **World coverage.** Add patterns the planner already supports but the worlds lack: inverse relations (`about` with `"relation": "object"`), `search` lookups when the named entity is not yet listed (replay-proven, as with MuSiQue), procedures with branches, and longer contexts that hit `max_entities`. Bump `worlds.GENERATOR_VERSION`.
@@ -32,7 +34,7 @@ Licence status: **verified** means read from the dataset's own page and recorded
 
 | Source | Use in ragdoll | Data / code | Paper | Licence |
 | --- | --- | --- | --- | --- |
-| MuSiQue | `decomposed` traces (shipped) | https://github.com/StonyBrookNLP/musique | https://aclanthology.org/2022.tacl-1.31/ | CC BY 4.0, verified (README, "Data") |
+| MuSiQue | `decomposed` traces (shipped) | https://github.com/StonyBrookNLP/musique (official zip on Google Drive); files used: https://huggingface.co/datasets/bdsaglam/musique (third-party mirror, not compared with the zip) | https://aclanthology.org/2022.tacl-1.31/ | CC BY 4.0, verified (README, "Data") |
 | BREAK / QDMR | decomposition (step 7) | https://github.com/allenai/Break | https://allenai.github.io/Break/ | to verify |
 | KQA Pro | graph programs → query chains (step 5) | https://github.com/shijx12/KQAPro_Baselines | — | to verify |
 | GrailQA | graph queries, generalization (step 5) | https://github.com/dki-lab/GrailQA | https://dki-lab.github.io/GrailQA/ | to verify |
@@ -48,3 +50,12 @@ Licence status: **verified** means read from the dataset's own page and recorded
 | Awesome-AgenticRAG-Data | index of further sources | https://github.com/fatty-belly/Awesome-AgenticRAG-Data | — | — |
 
 Apart from MuSiQue (checked for `dcb548e`), the entries come from the research notes and have not been re-checked. Confirm the URL, licence and file layout before writing an importer, and record the evidence in `IMPORTERS`.
+
+### Downloaded files in use
+
+| File | Source | Bytes | SHA-256 |
+| --- | --- | --- | --- |
+| `thirds/datasets/musique/musique_ans_v1.0_train.jsonl` | `bdsaglam/musique` (Hugging Face), fetched 2026-12-10 | 241,046,755 | `83a75b1e11e4e9bb8f8308e72ac40ca617ae4431b3a0d955b61cab259248490a` |
+| `thirds/datasets/musique/musique_ans_v1.0_dev.jsonl` | same | 30,439,728 | `15fa63794d18a94ce12411aca6e2327e65b6e83b0b1490efab3f1962e48abf3b` |
+
+Re-download from the same source and compare the hash before reproducing a dataset version; a different file means a different dataset.

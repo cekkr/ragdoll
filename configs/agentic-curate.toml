@@ -1,0 +1,11 @@
+# Apply the repair and drop patches of the latest agentic-render run to the latest
+# agentic-mix dataset (the render must have replayed that dataset), writing a new
+# dataset version whose traces all replay. Review repairs.jsonl and drops.jsonl first.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-curate.toml
+name = "agentic-curated"
+kind = "dataset"
+
+[curate]
+base_run = "agentic-mix"
+render_run = "agentic-render"
+allowed_licences = ["Apache-2.0", "CC-BY-4.0"]
