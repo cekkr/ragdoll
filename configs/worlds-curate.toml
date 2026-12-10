@@ -1,0 +1,10 @@
+# Apply reviewed patch files to the latest worlds-dataset run, writing a new
+# dataset version (parent recorded in its manifest, lineage in every touched record).
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml
+name = "worlds-curated"
+kind = "dataset"
+
+[curate]
+base_run = "worlds-dataset"
+patches = ["../examples/patches/worlds-example.jsonl"]
+allowed_licences = ["Apache-2.0"]

@@ -17,6 +17,18 @@ Checks (issue codes):
     exact_duplicate_split same question and context twice in one split    warning
     near_duplicate        similar questions in different splits          warning
     split_coverage        a task type is missing from a non-empty split   warning
+    trace_query           a planned query is invalid for its trace graph  error
+    trace_repeat          a trace runs the same query twice               error
+    trace_unlisted        ``about`` on an entity the prompt does not list error
+    trace_expect          a structural round cannot return an expected id error
+    trace_stops           a structural round adds nothing, so the planner
+                          would stop before the trace's next round        error
+
+Trace checks use the shared reference semantics of ``about``/``get``/
+``neighbors`` (:func:`ragdoll.graph_query.reference_ids`) on the trace graph.
+After a ``search`` round results depend on the store, so the later rounds of
+that trace are only checked for validity and repeats; replaying the trace
+through the engine (``ragdoll.finetune.traces``) checks everything.
 
 Near-duplicates are found with MinHash + LSH over character 5-grams of the
 normalized question, then confirmed with exact Jaccard similarity, so the
@@ -32,8 +44,17 @@ from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ragdoll.context import extract_citations, serialize_context
-from ragdoll.knowledge import Procedure
+from ragdoll.context import ContextBundle, extract_citations, serialize_context
+from ragdoll.graph_query import (
+    About,
+    Get,
+    QueryError,
+    Search,
+    parse_query,
+    query_key,
+    reference_ids,
+)
+from ragdoll.knowledge import Chunk, Fact, Procedure
 from ragdoll.records import Record
 
 _SHINGLE = 5
@@ -160,8 +181,15 @@ def _record_problems(record: Record, allowed: set[str]) -> Iterable[tuple[str, s
     missing = [c for c in record.citations if c not in cited]
     if missing:
         yield "citation_missing", rid, f"answer does not cite {missing}"
-    if record.context is not None:
-        outside = [c for c in cited if c not in record.context.citable_ids()]
+    citable = (
+        record.trace.item_ids()
+        if record.trace is not None
+        else record.context.citable_ids()
+        if record.context is not None
+        else None
+    )
+    if citable is not None:
+        outside = [c for c in cited if c not in citable]
         if outside:
             yield "citation_outside", rid, f"answer cites ids outside its context: {outside}"
     answer = _normalize(record.answer)
@@ -177,6 +205,62 @@ def _record_problems(record: Record, allowed: set[str]) -> Iterable[tuple[str, s
         expected = [tuple(s.id for s in p.steps) for p in procedures]
         if tuple(record.steps) not in expected:
             yield "steps_mismatch", rid, "steps are not the step list of a cited procedure"
+    if record.trace is not None:
+        yield from trace_problems(record)
+
+
+def trace_problems(record: Record) -> Iterable[tuple[str, str, str]]:
+    """Problems of a ``query_trace`` record's rounds (see the module docstring)."""
+    trace, rid = record.trace, record.id
+    assert trace is not None and record.context is not None
+    graph = trace.graph
+    candidates = list(record.context.items)
+    exact = True  # False once a search made the context store-dependent
+    seen: set[str] = set()
+    for number, step in enumerate(trace.rounds, 1):
+        if step.action != "query":
+            continue
+        where = f"round {number}"
+        if exact:
+            listed = {e.id for e in ContextBundle.from_graph(graph, candidates).graph.entities}
+        found: list[str] = []
+        structural = True
+        for raw in step.queries:
+            try:
+                query = parse_query(raw)
+            except QueryError as exc:
+                yield "trace_query", rid, f"{where}: {exc}"
+                continue
+            key = query_key(query)
+            if key in seen:
+                yield "trace_repeat", rid, f"{where}: query already run: {key}"
+            seen.add(key)
+            if isinstance(query, Search):
+                structural = False
+                continue
+            if isinstance(query, About):
+                if query.entity not in graph or not hasattr(graph.node(query.entity), "type"):
+                    yield "trace_query", rid, f"{where}: {query.entity!r} is not an entity"
+                    continue
+                if exact and query.entity not in listed:
+                    yield "trace_unlisted", rid, f"{where}: {query.entity!r} is not listed yet"
+            elif isinstance(query, Get):
+                missing = [i for i in query.ids if i not in graph]
+                if missing:
+                    yield "trace_query", rid, f"{where}: get names unknown ids {missing}"
+            ids, _ = reference_ids(graph, query)
+            found += [i for i in ids if i not in found]
+        if not structural:
+            exact = False
+            continue
+        missing = [i for i in step.expect if i not in found]
+        if missing:
+            yield "trace_expect", rid, f"{where}: queries cannot return {missing}"
+        items = [i for i in found if isinstance(graph.node(i), (Fact, Procedure, Chunk))]
+        new = [i for i in items if i not in candidates]
+        if exact and not new and number < len(trace.rounds):
+            yield "trace_stops", rid, f"{where}: adds nothing, so planning stops here"
+        candidates += new
 
 
 def _normalize(text: str) -> str:

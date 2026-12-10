@@ -48,7 +48,7 @@ from ragdoll.engine.query import (
     parse_query,
     query_to_dict,
 )
-from ragdoll.engine.retrieval import Retrieval, Retriever
+from ragdoll.engine.retrieval import Retrieval, Retriever, ScoredItem
 from ragdoll.engine.store import ITEM_KINDS
 from ragdoll.knowledge import Entity
 from ragdoll.planning import PlanError, build_planning_messages, parse_plan
@@ -70,6 +70,22 @@ class Planner:
         runner = QueryRunner(self.retriever.store, budget or QueryBudget())
         ranked = self.retriever.rank(question, runner)
         candidates = [r.id for r in ranked[: self.retriever.settings.top_k]]
+        return self.plan(question, candidates, runner, ranked=ranked)
+
+    def plan(
+        self,
+        question: str,
+        candidates: Sequence[str],
+        runner: QueryRunner,
+        *,
+        ranked: Sequence[ScoredItem] = (),
+    ) -> Retrieval:
+        """Planning rounds starting from ``candidates`` (the first context, in order).
+
+        :meth:`retrieve` calls it after ranking; replaying a recorded trace
+        (``ragdoll.finetune.traces``) calls it with the trace's first context.
+        """
+        candidates = list(candidates)
         bundle, skipped, tokens = self.retriever.pack(candidates)
         found_entities: dict[str, Entity] = {}
         queries_run: list[dict[str, Any]] = []

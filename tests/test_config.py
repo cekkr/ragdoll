@@ -187,7 +187,10 @@ DATASET = {"kg_path": "kg.json", "allowed_licences": ["MIT"]}
 @pytest.mark.parametrize(
     ("data", "message"),
     [
-        ({"name": "a", "kind": "dataset"}, 'kind "dataset" requires a [dataset] section'),
+        (
+            {"name": "a", "kind": "dataset"},
+            'kind "dataset" requires a [dataset] or [curate] section',
+        ),
         ({"name": "a", "kind": "eval"}, 'kind "eval" requires an [eval] section'),
         (
             {"name": "a", "kind": "dataset", "dataset": {"kg_path": "x"}},
@@ -274,7 +277,7 @@ def test_planning_and_serve_sections():
 @pytest.mark.parametrize(
     ("section", "message"),
     [
-        ({"planning": {"max_rounds": 5}}, "planning.max_rounds"),
+        ({"planning": {"max_rounds": 9}}, "planning.max_rounds"),
         ({"planning": {"query_limit": 0}}, "planning.query_limit"),
         ({"planning": {"max_entities": 0}}, "planning.max_entities"),
         ({"serve": {"port": 70000}}, "serve.port"),
@@ -286,3 +289,72 @@ def test_planning_and_serve_sections():
 def test_invalid_planning_and_serve(section, message):
     with pytest.raises(ConfigError, match=message):
         run_config_from_dict({"name": "e", "kind": "smoke", **section})
+
+
+def test_dataset_sources_curate_and_render(tmp_path):
+    config = run_config_from_dict(
+        {
+            "name": "mix",
+            "kind": "dataset",
+            "dataset": {
+                "allowed_licences": ["Apache-2.0"],
+                "worlds": {"count": 2, "patterns": ["chain"]},
+                "imports": [{"format": "musique", "path": "m.jsonl", "counterfactual": True}],
+            },
+        },
+        base_dir=tmp_path,
+    )
+    assert config.dataset.kg_path is None and config.dataset.worlds.count == 2
+    (spec,) = config.dataset.imports
+    assert spec.path == tmp_path.resolve() / "m.jsonl" and spec.counterfactual
+    curate = run_config_from_dict(
+        {
+            "name": "c",
+            "kind": "dataset",
+            "curate": {"base_run": "w", "patches": ["p.jsonl"], "allowed_licences": ["MIT"]},
+        }
+    )
+    assert curate.curate.base_run == "w" and curate.dataset is None
+    render = run_config_from_dict({"name": "r", "kind": "finetune", "render": {"dataset_run": "w"}})
+    assert render.render.splits == ("train", "validation", "test")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({"dataset": {"allowed_licences": ["MIT"]}}, "set kg_path"),
+        (
+            {"dataset": {"allowed_licences": ["MIT"], "worlds": {"max_facts": 6}}},
+            "max_facts must be <= planning.query_limit",
+        ),
+        (
+            {"dataset": {"allowed_licences": ["MIT"], "worlds": {"patterns": ["x"]}}},
+            "worlds.patterns: unknown",
+        ),
+        (
+            {"dataset": {"allowed_licences": ["MIT"], "imports": [{"format": "x", "path": "p"}]}},
+            "imports.format",
+        ),
+        (
+            {
+                "dataset": {
+                    "allowed_licences": ["MIT"],
+                    "kg_path": "k",
+                    "task_types": ["query_trace"],
+                }
+            },
+            "task_types: unknown",
+        ),
+        ({"curate": {"patches": ["p"], "allowed_licences": ["MIT"]}}, "base_dir and base_run"),
+        (
+            {
+                "dataset": {"allowed_licences": ["MIT"], "kg_path": "k"},
+                "curate": {"base_run": "w", "patches": ["p"], "allowed_licences": ["MIT"]},
+            },
+            "separate runs",
+        ),
+    ],
+)
+def test_dataset_source_errors(data, message):
+    with pytest.raises(ConfigError, match=message):
+        run_config_from_dict({"name": "a", "kind": "dataset", **data})

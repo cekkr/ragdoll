@@ -9,6 +9,7 @@ from ragdoll.config import DatasetConfig
 from ragdoll.dataset.synthetic import generate_records
 from ragdoll.dataset.validate import jaccard, near_duplicate_pairs, shingles, validate_records
 from ragdoll.knowledge import load_kg
+from ragdoll.records import RecordError
 
 ALLOWED = ("Apache-2.0",)
 
@@ -108,3 +109,57 @@ def test_shingles_and_jaccard():
     assert shingles("abc") == frozenset({"abc"})
     assert jaccard(shingles("hello world"), shingles("hello world")) == 1.0
     assert jaccard(frozenset(), frozenset()) == 1.0
+
+
+# -- query traces ---------------------------------------------------------------
+
+
+def _world_trace():
+    from ragdoll.config import WorldsConfig
+    from ragdoll.dataset.worlds import generate_worlds_records
+
+    records = generate_worlds_records(WorldsConfig(count=1, patterns=("chain",)), seed=5)
+    return next(r for r in records if len(r.trace.rounds) >= 3)
+
+
+def _with_rounds(record, rounds):
+    from ragdoll.records import Trace
+
+    trace = Trace(pattern=record.trace.pattern, graph=record.trace.graph, rounds=tuple(rounds))
+    return dataclasses.replace(record, trace=trace)
+
+
+def _codes(record):
+    report = validate_records([record], allowed_licences=["Apache-2.0"])
+    return {i.code for i in report.issues}
+
+
+def test_world_trace_is_clean():
+    assert _codes(_world_trace()) == set()
+
+
+def test_trace_unlisted_and_repeat():
+    from ragdoll.records import TraceRound
+
+    record = _world_trace()
+    rounds = list(record.trace.rounds)
+    # Skip the first hop: the second entity is not listed yet.
+    assert "trace_unlisted" in _codes(_with_rounds(record, rounds[1:]))
+    assert "trace_repeat" in _codes(_with_rounds(record, [rounds[0], rounds[0], *rounds[1:]]))
+    wrong = TraceRound(rounds[0].reply, ("f-does-not-exist",))
+    with pytest.raises(RecordError, match="not in the graph"):
+        _with_rounds(record, [wrong, *rounds[1:]])
+
+
+def test_trace_expect_and_stops():
+    from ragdoll.records import TraceRound
+
+    record = _world_trace()
+    rounds = list(record.trace.rounds)
+    second = rounds[1].expect[0]
+    misplaced = TraceRound(rounds[0].reply, (second,))
+    assert "trace_expect" in _codes(_with_rounds(record, [misplaced, *rounds[1:]]))
+    get_known = TraceRound(
+        {"action": "query", "queries": [{"op": "get", "ids": [record.context.items[0]]}]}
+    )
+    assert "trace_stops" in _codes(_with_rounds(record, [get_known, *rounds]))

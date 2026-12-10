@@ -62,7 +62,7 @@ def test_round_trip_jsonl(tmp_path, fact_record, kg):
     assert write_records(path, [fact_record, procedure]) == 2
     assert read_records(path) == [fact_record, procedure]
     line = json.loads(path.read_text().splitlines()[0])
-    assert line["schema_version"] == 1 and line["context"]["items"] == [
+    assert line["schema_version"] == 2 and line["context"]["items"] == [
         "f-p2-flow",
         "f-zorvex7-open",
     ]
@@ -87,11 +87,11 @@ def test_messages(fact_record):
         ({"task_type": "chat"}, "task_type must be one of"),
         ({"split": "dev"}, "split must be one of"),
         ({"question": " "}, "question must be non-empty"),
-        ({"answerable": False}, "answerable must be false exactly"),
+        ({"answerable": False}, "fact_qa records are answerable"),
         ({"citations": ()}, "answerable records need citations"),
         ({"citations": ("f-kaltra-hq",)}, "citations not in context"),
         ({"steps": ("x",)}, "steps only for procedures"),
-        ({"schema_version": 2}, "unsupported schema_version"),
+        ({"schema_version": 3}, "unsupported schema_version"),
         (
             {"task_type": "unanswerable", "answerable": False, "citations": ()},
             "unanswerable answer must be",
@@ -144,3 +144,107 @@ def test_split_path(tmp_path):
     assert split_path(tmp_path, "validation") == tmp_path / "validation.jsonl"
     with pytest.raises(RecordError):
         split_path(tmp_path, "dev")
+
+
+# -- query traces, schema 2 ---------------------------------------------------
+
+
+def trace_record(kg, **changes) -> Record:
+    from ragdoll.records import Trace, TraceRound
+
+    graph = kg.subgraph(["f-p2-flow", "f-zorvex7-open"])
+    rounds = changes.pop(
+        "rounds",
+        (
+            TraceRound({"action": "query", "queries": [{"op": "about", "entity": "e-p2"}]}),
+            TraceRound({"action": "answer"}),
+        ),
+    )
+    fields = {
+        "id": "t-1",
+        "task_type": "query_trace",
+        "split": "train",
+        "group": "g",
+        "question": "What is the flow of P2?",
+        "answer": "It is [f-p2-flow].",
+        "answerable": True,
+        "context": ContextBundle.from_graph(graph, []),
+        "provenance": PROV,
+        "citations": ("f-p2-flow",),
+        "trace": Trace(pattern="chain", graph=graph, rounds=tuple(rounds)),
+    }
+    fields.update(changes)
+    return Record(**fields)
+
+
+def test_trace_record_round_trip(tmp_path, kg):
+    record = trace_record(kg)
+    path = tmp_path / "t.jsonl"
+    write_records(path, [record])
+    (back,) = read_records(path)
+    assert back == record and back.trace.rounds[0].text().startswith('{"action": "query"')
+    gold = back.gold_context()
+    assert gold.items == ()  # no expected ids: the first context only
+
+
+def test_gold_context_adds_expected_items(kg):
+    from ragdoll.records import TraceRound
+
+    rounds = (
+        TraceRound(
+            {"action": "query", "queries": [{"op": "get", "ids": ["f-p2-flow"]}]}, ("f-p2-flow",)
+        ),
+        TraceRound({"action": "answer"}),
+    )
+    record = trace_record(kg, rounds=rounds)
+    assert record.gold_context().items == ("f-p2-flow",)
+    assert "[f-p2-flow]" in record.prompt_messages()[1]["content"]
+
+
+@pytest.mark.parametrize(
+    ("rounds", "message"),
+    [
+        ([{"action": "answer"}, {"action": "answer"}], "only the last round may answer"),
+        ([{"action": "query", "queries": [{"op": "neighbors", "node": "e-p2"}]}], "op must be"),
+        ([{"action": "query", "queries": [{"op": "about", "entity": "bad id"}]}], "node id"),
+        ([{"action": "query", "queries": [{"op": "about", "entity": "e-p2"}], "x": 1}], "unknown"),
+        ([], "at least one round"),
+    ],
+)
+def test_invalid_traces(kg, rounds, message):
+    from ragdoll.records import TraceRound
+
+    with pytest.raises(RecordError, match=message):
+        trace_record(kg, rounds=tuple(TraceRound(r) for r in rounds))
+
+
+def test_trace_rules(kg):
+    with pytest.raises(RecordError, match="a trace is required"):
+        trace_record(kg, task_type="multi_hop")
+    with pytest.raises(RecordError, match="must start with"):
+        trace_record(kg, answerable=False, citations=())
+    refusal = trace_record(kg, answerable=False, answer=f"{NOT_IN_CONTEXT} Found [f-p2-flow].")
+    assert not refusal.answerable and refusal.citations == ("f-p2-flow",)
+    with pytest.raises(RecordError, match="not in the trace graph"):
+        trace_record(kg, citations=("f-p2-head",))
+
+
+def test_schema_1_records_are_read(fact_record):
+    data = fact_record.to_dict()
+    data["schema_version"] = 1
+    del data["provenance"]["lineage"]
+    assert Record.from_dict(data).schema_version == 2
+
+
+def test_lineage_entries_need_op_patch_author(fact_record):
+    data = fact_record.to_dict()
+    data["provenance"]["lineage"] = [{"op": "edit", "patch": "p1"}]
+    with pytest.raises(RecordError, match="lineage"):
+        Record.from_dict(data)
+    data["provenance"]["lineage"] = [{"op": "edit", "patch": "p1", "author": "agent:x"}]
+    assert Record.from_dict(data).provenance.lineage[0]["author"] == "agent:x"
+
+
+def test_conflicting_needs_two_citations(fact_record):
+    with pytest.raises(RecordError, match="both sides"):
+        dataclasses.replace(fact_record, task_type="conflicting")

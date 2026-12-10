@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+
+from ragdoll.config import PlanningConfig, RetrievalConfig, WorldsConfig
+from ragdoll.context import NOT_IN_CONTEXT
+from ragdoll.dataset.validate import validate_records
+from ragdoll.dataset.worlds import build_world, generate_worlds_records
+from ragdoll.finetune.traces import replay_record
+from ragdoll.records import Record
+
+CONFIG = WorldsConfig(count=6, questions=2)
+
+
+@pytest.fixture(scope="module")
+def records() -> list[Record]:
+    return generate_worlds_records(CONFIG, seed=3)
+
+
+def test_deterministic(records):
+    again = generate_worlds_records(CONFIG, seed=3)
+    assert [r.to_dict() for r in again] == [r.to_dict() for r in records]
+    assert generate_worlds_records(CONFIG, seed=4)[0].to_dict() != records[0].to_dict()
+
+
+def test_world_respects_max_facts_and_has_conflicts():
+    config = WorldsConfig(count=1, entities=40, max_facts=4, conflicts=0.5)
+    world = build_world(0, config, seed=1)
+    per_subject = Counter(f.subject for f in world.kg.facts)
+    assert max(per_subject.values()) <= 4
+    assert world.conflicts
+    for subject, predicate in world.conflicts:
+        values = {
+            f.value for f in world.kg.facts if (f.subject, f.predicate) == (subject, predicate)
+        }
+        assert len(values) == 2
+
+
+def test_every_pattern_is_generated_and_valid(records):
+    patterns = Counter(r.trace.pattern for r in records if r.trace is not None)
+    assert set(patterns) == set(CONFIG.patterns)
+    assert Counter(r.task_type for r in records)["conflicting"] == patterns["conflict"]
+    report = validate_records(records, allowed_licences=["Apache-2.0"])
+    assert report.ok and not report.issues, report.to_dict()["issues"][:3]
+    assert len({r.group for r in records}) == CONFIG.count
+
+
+def test_pattern_shapes(records):
+    for record in records:
+        if record.trace is None:
+            continue
+        actions = [r.action for r in record.trace.rounds]
+        pattern = record.trace.pattern
+        if pattern == "known":
+            assert actions == ["answer"]
+            assert set(record.citations) <= set(record.context.items)
+        elif pattern == "compare":
+            assert actions == ["query", "answer"] and len(record.trace.rounds[0].queries) == 2
+        else:
+            assert actions[-1] == "answer" and set(actions[:-1]) == {"query"}
+            assert not set(record.citations) <= set(record.context.items) or not record.citations
+        if pattern == "missing":
+            assert not record.answerable and record.answer.startswith(NOT_IN_CONTEXT)
+        if pattern == "conflict":
+            assert "disagree" in record.answer and len(record.answer_keys) == 2
+
+
+def test_every_trace_replays_through_the_engine_planner(records):
+    for record in records:
+        replay = replay_record(record, RetrievalConfig(), PlanningConfig())
+        assert replay.ok, (record.id, replay.problems)
+        plans = [s for s in replay.steps if s["kind"] == "plan"]
+        rounds = record.trace.rounds if record.trace is not None else ()
+        assert [s["target"] for s in plans] == [r.text() for r in rounds]
+        assert replay.steps[-1]["kind"] == "answer"

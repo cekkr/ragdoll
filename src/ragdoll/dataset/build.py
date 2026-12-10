@@ -1,12 +1,17 @@
-"""Build a dataset from a knowledge graph.
+"""Build a dataset from its sources.
 
     python -m ragdoll.dataset.build CONFIG     # e.g. configs/toy-dataset.toml
 
-Reads a ``kind = "dataset"`` run config, generates records from the KG
-(ragdoll.dataset.synthetic), validates them (ragdoll.dataset.validate), and
-writes into a new run directory ``runs/dataset/<UTC>-<name>/``::
+Reads a ``kind = "dataset"`` run config and collects records from every
+configured source — templates over a KG (``kg_path``, ragdoll.dataset.synthetic),
+generated worlds (``[dataset.worlds]``, ragdoll.dataset.worlds) and imported
+datasets (``[[dataset.imports]]``, ragdoll.dataset.importers) — assigns splits
+by leakage group, validates them (ragdoll.dataset.validate), and writes into a
+new run directory ``runs/dataset/<UTC>-<name>/``::
 
     run.json  train.jsonl  validation.jsonl  test.jsonl  validation.json  manifest.json
+
+The manifest lists every source with its generator, licence and record count.
 
 Exit status: 0 valid dataset, 1 validation errors (files are still written for
 inspection, ``manifest.json`` says ``"ok": false``), 2 config or input error.
@@ -15,18 +20,73 @@ inspection, ``manifest.json`` says ``"ok": false``), 2 config or input error.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import sys
 from pathlib import Path
+from typing import Any
 
-from ragdoll.config import ConfigError, RunConfig, load_run_config
+from ragdoll import config as config_module
+from ragdoll.config import ConfigError, DatasetConfig, RunConfig, load_run_config
+from ragdoll.dataset import synthetic, worlds
+from ragdoll.dataset.importers import ImportFailed, import_records
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest
-from ragdoll.dataset.synthetic import GENERATOR, GENERATOR_VERSION, generate_records
+from ragdoll.dataset.synthetic import assign_split, generate_records, kg_source_id
 from ragdoll.dataset.validate import validate_records
-from ragdoll.knowledge import KnowledgeGraphError, load_kg
-from ragdoll.records import SPLITS, split_path, write_records
+from ragdoll.dataset.worlds import generate_worlds_records
+from ragdoll.knowledge import KnowledgeGraph, KnowledgeGraphError, load_kg
+from ragdoll.records import SPLITS, Record, split_path, write_records
 from ragdoll.runs import create_run_dir, write_json
 
 VALIDATION_FILE = "validation.json"
+GENERATOR = "ragdoll.dataset.build"
+#: Bump when the way sources are combined changes.
+GENERATOR_VERSION = "2"
+
+
+def collect(
+    settings: DatasetConfig, seed: int
+) -> tuple[list[Record], list[dict[str, Any]], KnowledgeGraph | None]:
+    """Records of every configured source (splits assigned), source summaries, the KG."""
+    records: list[Record] = []
+    sources: list[dict[str, Any]] = []
+    kg = None
+    if settings.kg_path is not None:
+        kg = load_kg(settings.kg_path)
+        made = generate_records(kg, settings, seed)
+        records += made
+        sources.append(
+            {
+                "kind": "kg_templates",
+                "generator": synthetic.GENERATOR,
+                "generator_version": synthetic.GENERATOR_VERSION,
+                "source": kg_source_id(kg),
+                "task_types": list(settings.task_types),
+                "records": len(made),
+            }
+        )
+    if settings.worlds is not None:
+        made = generate_worlds_records(settings.worlds, seed)
+        records += [_split(r, settings, seed) for r in made]
+        sources.append(
+            {
+                "kind": "worlds",
+                "generator": worlds.GENERATOR,
+                "generator_version": worlds.GENERATOR_VERSION,
+                "licence": worlds.LICENCE,
+                "settings": config_module.config_to_dict(settings.worlds),
+                "records": len(made),
+            }
+        )
+    for spec in settings.imports:
+        made, stats = import_records(spec)
+        records += [_split(r, settings, seed) for r in made]
+        sources.append({"kind": "import", **stats})
+    return records, sources, kg
+
+
+def _split(record: Record, settings: DatasetConfig, seed: int) -> Record:
+    split = assign_split(record.group, seed, settings.validation_fraction, settings.test_fraction)
+    return record if record.split == split else dataclasses.replace(record, split=split)
 
 
 def build(config: RunConfig) -> tuple[Path, bool]:
@@ -34,8 +94,7 @@ def build(config: RunConfig) -> tuple[Path, bool]:
     if config.dataset is None:
         raise ConfigError('dataset build needs kind = "dataset" and a [dataset] section')
     settings = config.dataset
-    kg = load_kg(settings.kg_path)
-    records = generate_records(kg, settings, config.seed)
+    records, sources, kg = collect(settings, config.seed)
     report = validate_records(
         records,
         allowed_licences=settings.allowed_licences,
@@ -56,6 +115,7 @@ def build(config: RunConfig) -> tuple[Path, bool]:
         generator_version=GENERATOR_VERSION,
         seed=config.seed,
         validation=validation,
+        sources=sources,
     )
     write_json(run_dir / MANIFEST_FILE, manifest)
     return run_dir, report.ok
@@ -69,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         run_dir, ok = build(load_run_config(args.config))
-    except (ConfigError, KnowledgeGraphError) as exc:
+    except (ConfigError, KnowledgeGraphError, ImportFailed) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     manifest = (run_dir / MANIFEST_FILE).read_text()

@@ -31,19 +31,17 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 from ragdoll.engine.text import node_texts, terms, tokens
+from ragdoll.graph_query import (
+    DIRECTIONS,
+    ITEM_KINDS,
+    NODE_KINDS,
+    RELATIONS,
+    kg_edge_tuples,
+)
 from ragdoll.knowledge import KG_FORMAT_VERSION, KnowledgeGraph
 
-#: Node kinds a store holds, in KG JSON order.
-NODE_KINDS = ("source", "entity", "fact", "procedure", "chunk")
-
-#: Node kinds that can be context items.
-ITEM_KINDS = ("fact", "procedure", "chunk")
-
-#: Edge types (relations) a store holds.
-RELATIONS = ("subject", "object", "source")
-
-#: Edge directions, seen from the node asked about.
-DIRECTIONS = ("out", "in")
+# NODE_KINDS, ITEM_KINDS, RELATIONS and DIRECTIONS belong to the shared query contract
+# (ragdoll.graph_query) and are re-exported here.
 
 _KG_SECTION = {kind: "entities" if kind == "entity" else f"{kind}s" for kind in NODE_KINDS}
 
@@ -127,21 +125,7 @@ def kg_node_records(kg: KnowledgeGraph) -> list[NodeRecord]:
 
 def kg_edges(kg: KnowledgeGraph) -> list[Edge]:
     """Every edge of ``kg`` in the store shape (see the module docstring)."""
-    edges: list[Edge] = []
-    for entity in kg.entities:
-        edges.extend(Edge(entity.id, s, "source") for s in entity.sources)
-    for fact in kg.facts:
-        edges.append(Edge(fact.id, fact.subject, "subject"))
-        if fact.object is not None:
-            edges.append(Edge(fact.id, fact.object, "object"))
-        edges.extend(Edge(fact.id, s, "source") for s in fact.sources)
-    for proc in kg.procedures:
-        if proc.subject:
-            edges.append(Edge(proc.id, proc.subject, "subject"))
-        edges.extend(Edge(proc.id, s, "source") for s in proc.sources)
-    for chunk in kg.chunks:
-        edges.append(Edge(chunk.id, chunk.source, "source"))
-    return edges
+    return [Edge(source, target, relation) for source, target, relation in kg_edge_tuples(kg)]
 
 
 class GraphStore(ABC):

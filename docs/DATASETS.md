@@ -1,0 +1,76 @@
+# Datasets for an investigating model — and how agents improve them
+
+This guide covers the datasets that teach the model to **ask the graph instead of answering from memory**, and the loop through which people and AI agents improve them. The background and the list of candidate sources are in [`ROADMAP_datasets_creation.md`](ROADMAP_datasets_creation.md); the code contracts are in [`../AGENTS.md`](../AGENTS.md).
+
+## What the model learns
+
+At inference, the engine's planner (`ragdoll.engine.planner`) shows the model the question, the context retrieved so far, the entities it may query and the queries already run. The model replies with one JSON plan: `{"action": "answer"}`, or up to four graph queries (`search`, `about`, `get`) that the engine runs on the knowledge graph (memory or cheetah store). Then the model answers from the final context, citing ids.
+
+A `query_trace` record teaches that whole exchange: what to ask, round by round, and what to answer. Trace patterns:
+
+| Pattern | Teaches | Source |
+| --- | --- | --- |
+| `known` | the first context already answers: reply `answer` at once (*what it already knows*) | worlds |
+| `chain` | follow a relation chain, one `about` per hop, each built on the previous result | worlds |
+| `compare` | look up several entities in one round, then compare | worlds |
+| `missing` | the chain breaks: say what was found and which fact the graph lacks (*what to learn*) | worlds |
+| `conflict` | two sources disagree: report both, cite both (*what to fix*) | worlds |
+| `decomposed` | search with sub-questions, each filled in with the previous answer | MuSiQue import |
+
+`conflicting` records (gold context with contradicting facts) accompany every `conflict` trace.
+
+## Sources
+
+- **Worlds** (`[dataset.worlds]`, `ragdoll.dataset.worlds`): procedurally generated fictional knowledge graphs. Nothing in them exists, so the model cannot answer from pretraining. Every world is one leakage group, so test worlds are unseen in training. Deterministic per seed.
+- **Imports** (`[[dataset.imports]]`, `ragdoll.dataset.importers`): external datasets you download yourself (ragdoll never fetches data). Put them under `thirds/datasets/<name>/` (ignored by git). Implemented: **MuSiQue** (CC BY 4.0, verified from its README). `counterfactual = true` replaces answer entities with invented names everywhere in an example (a patch applied on import, recorded in lineage).
+- **KG templates** (`kg_path`, `ragdoll.dataset.synthetic`): the original fact/multi-hop/procedure/unanswerable templates over a knowledge graph.
+
+An importer whose licence has not been verified refuses to run until `licence` is set in the config — set it only after reading the dataset's terms, including whether training on it is allowed.
+
+## The pipeline
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/worlds-dataset.toml   # records + validation + manifest
+.venv/bin/python -m ragdoll.finetune.traces configs/worlds-render.toml  # replay traces, write training conversations
+.venv/bin/python -m ragdoll.dataset.worklist runs/dataset/<UTC>-worlds-dataset \
+    --replay runs/finetune/<UTC>-worlds-render/replay.json --out worklist.jsonl
+# agents/people write patch files from the worklist
+.venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml   # new dataset version with lineage
+```
+
+1. **Build** collects records from every source, assigns splits by leakage group and validates: schema, licences, citations, duplicates, leakage, and trace checks (`trace_query`, `trace_repeat`, `trace_unlisted`, `trace_expect`, `trace_stops`) computed with the shared reference semantics of `about`/`get` (`ragdoll.graph_query.reference_ids`).
+2. **Render** (`ragdoll.finetune.traces`) replays every trace through the engine's own planner code on a memory store holding the trace's graph, with a scripted model that gives the recorded replies. The planning prompts it writes are therefore byte-identical to inference prompts. It fails a trace when the planner would run a different number of rounds, a query errors, an expected id is not returned, or the final context lacks a cited id. Each record becomes one line of `conversations-<split>.jsonl`: `plan` steps (prompt → canonical plan reply) and one `answer` step. Traces it can fix by pruning (a query round whose target an earlier search already returned) are written as `edit` patches to `repairs.jsonl`.
+3. **Worklist** lists records that need work, with reasons: validation issues, replay failures, evaluation failures (from `predictions.jsonl`), and template text worth paraphrasing.
+4. **Curate** applies reviewed patch files to a dataset and writes a **new** dataset version. The manifest names the parent `dataset_version` and the patch files (with SHA-256), and every touched record carries the patch in `provenance.lineage`. Validation runs again.
+
+## Patch files (format 1)
+
+JSON Lines, one patch per line. Every patch has `patch` (id, unique across files), `op`, `author` (`agent:<model id>` or `human:<name>`) and `reason`.
+
+```json
+{"format": 1, "patch": "a-0001", "op": "variant", "record": "wd.w00000.known.01", "id": "wd.w00000.known.01.v1", "set": {"question": "What kind of terrain does Elkel Vale have?"}, "author": "agent:claude-opus-5-5", "reason": "paraphrase"}
+{"format": 1, "patch": "a-0002", "op": "edit", "record": "mq.3hop1__911_912_913", "set": {"rounds": [{"reply": {"action": "query", "queries": [{"op": "search", "text": "Orrin Lake drains into"}]}, "expect": ["c00"]}, {"reply": {"action": "answer"}}]}, "author": "agent:claude-opus-5-5", "reason": "replay: round 2 redundant"}
+{"format": 1, "patch": "a-0003", "op": "drop", "record": "mq.2hop__921_922", "author": "human:reviewer", "reason": "support paragraph missing"}
+```
+
+| op | fields | effect |
+| --- | --- | --- |
+| `edit` | `record`, `set` | replace fields of a record |
+| `variant` | `record`, `id`, `set` | copy with changes, same group and split (e.g. a paraphrase) |
+| `drop` | `record` | remove a defective record |
+| `add` | `record` (full record object) | new record; takes its group's split if the group exists |
+
+`set` may change `question`, `answer`, `answer_keys`, `citations`, `steps`, `answerable`, and `rounds` (a trace's planning rounds). A trace's graph and first context change only by adding a new record and dropping the old one. Rejected patches are reported; the others still apply.
+
+## Rules for agents improving datasets
+
+- **Never edit dataset files in place.** Write patches; run `curate`; read `patches.json` and `validation.json`.
+- **Facts stay in the graph.** Rephrase questions and answers freely, but every fact an answer states must be cited from the record's context or trace graph. Do not add facts from your own knowledge.
+- **Do not tune data to the test split.** On `test` records only fix real defects (`edit`, `drop`); never add variants or new records derived from how a model failed on test. The worklist's `allowed_ops` enforces this.
+- **Keep traces replayable.** After curating, render again; a patch that breaks a replay is a regression.
+- **Keep provenance honest.** Set `author` to the real model id or person; give the reason. Records written by a model should carry `teacher_model` in their provenance (`add`).
+- **Prefer improving the generator** when the same defect repeats across many records: change `ragdoll.dataset.worlds` or the importer, bump its `GENERATOR_VERSION`, and rebuild.
+
+## Next sources (not implemented)
+
+From the roadmap document: BREAK/QDMR (decomposition), KQA Pro and GrailQA (semantic graph queries; their programs would map to `about`/`search` chains), ProofWriter and EntailmentBank (deduction over supplied facts), ClariQ/QReCC (clarification and query rewriting), AgentSim/ASQ (agent traces), Faithfulness-QA and ClashEval (counterfactual and conflicting evidence). Each needs a verified licence and an importer in `ragdoll.dataset.importers`; ProofWriter's licence and original file layout could not be confirmed yet.

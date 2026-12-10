@@ -118,3 +118,13 @@ def test_parse_query_plan():
 def test_parse_errors(reply, message):
     with pytest.raises(PlanError, match=message):
         parse_plan(reply)
+
+
+def test_format_plan_is_canonical_and_parses():
+    from ragdoll.planning import format_plan
+
+    plan = {"queries": [{"entity": "e-x", "op": "about"}], "action": "query"}
+    text = format_plan(plan)
+    assert text == '{"action": "query", "queries": [{"op": "about", "entity": "e-x"}]}'
+    assert format_plan(parse_plan(text)) == text
+    assert format_plan({"action": "answer"}) == '{"action": "answer"}'

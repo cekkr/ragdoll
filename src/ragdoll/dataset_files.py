@@ -16,7 +16,14 @@ from typing import Any
 from ragdoll.config import EvalConfig
 from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
 from ragdoll.knowledge import KnowledgeGraph
-from ragdoll.records import MANIFEST_FILE, RECORD_SCHEMA_VERSION, Record, read_records, split_path
+from ragdoll.planning import PLANNING_FORMAT_VERSION
+from ragdoll.records import (
+    MANIFEST_FILE,
+    READABLE_SCHEMA_VERSIONS,
+    Record,
+    read_records,
+    split_path,
+)
 from ragdoll.runs import latest_run
 
 
@@ -26,13 +33,18 @@ class DatasetError(ValueError):
 
 def resolve_dataset(settings: EvalConfig) -> Path:
     """The dataset directory an ``[eval]`` section names (``dataset_dir`` or latest run)."""
-    if settings.dataset_dir is not None:
-        path = settings.dataset_dir
+    return locate_dataset(settings.dataset_dir, settings.dataset_run)
+
+
+def locate_dataset(dataset_dir: Path | None, dataset_run: str | None) -> Path:
+    """A dataset directory given directly, or the latest dataset run with a name."""
+    if dataset_dir is not None:
+        path = dataset_dir
     else:
-        path = latest_run("dataset", settings.dataset_run)
+        path = latest_run("dataset", dataset_run)
         if path is None:
             raise DatasetError(
-                f"no dataset run named {settings.dataset_run!r}; build it with "
+                f"no dataset run named {dataset_run!r}; build it with "
                 "python -m ragdoll.dataset.build"
             )
     if not (path / MANIFEST_FILE).is_file():
@@ -40,17 +52,35 @@ def resolve_dataset(settings: EvalConfig) -> Path:
     return path
 
 
+def check_formats(path: Path, manifest: dict[str, Any]) -> None:
+    """Fail unless the dataset's record, context, prompt and planning formats are this code's.
+
+    Record schemas in ``READABLE_SCHEMA_VERSIONS`` are accepted; the planning
+    format is checked when the manifest names one (datasets built before it
+    existed hold no traces).
+    """
+    formats = manifest.get("formats", {})
+    expected = {"context": CONTEXT_FORMAT_VERSION, "prompt": PROMPT_FORMAT_VERSION}
+    if "planning" in formats:
+        expected["planning"] = PLANNING_FORMAT_VERSION
+    found = {k: formats.get(k) for k in expected}
+    if found != expected or formats.get("record_schema") not in READABLE_SCHEMA_VERSIONS:
+        raise DatasetError(
+            f"{path}: dataset formats {formats} differ from this code's "
+            f"{expected} (record schema in {READABLE_SCHEMA_VERSIONS})"
+        )
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    """The manifest of a dataset directory, after the format check."""
+    manifest = json.loads((path / MANIFEST_FILE).read_text())
+    check_formats(path, manifest)
+    return manifest
+
+
 def load_dataset(path: Path, split: str) -> tuple[dict[str, Any], list[Record]]:
     """Manifest and records of one split, after checking format compatibility."""
-    manifest = json.loads((path / MANIFEST_FILE).read_text())
-    expected = {
-        "record_schema": RECORD_SCHEMA_VERSION,
-        "context": CONTEXT_FORMAT_VERSION,
-        "prompt": PROMPT_FORMAT_VERSION,
-    }
-    found = {k: manifest.get("formats", {}).get(k) for k in expected}
-    if found != expected:
-        raise DatasetError(f"{path}: dataset formats {found} differ from this code's {expected}")
+    manifest = load_manifest(path)
     if not manifest.get("validation", {}).get("ok", False):
         raise DatasetError(f"{path}: dataset failed validation; see validation.json")
     return manifest, read_records(split_path(path, split))
@@ -63,7 +93,12 @@ def check_graph(manifest: dict[str, Any], kg: KnowledgeGraph) -> None:
     something in the dataset's own graph (or that graph plus ingested
     documents). The graph id must match; versions may differ.
     """
-    source = manifest.get("source", {})
+    source = manifest.get("source")
+    if source is None:
+        raise DatasetError(
+            "the dataset was not generated from one knowledge graph (no manifest source); "
+            "graph-retrieval evaluation needs one"
+        )
     if source.get("kg_id") != kg.id:
         raise DatasetError(
             f"the dataset was generated from graph {source.get('kg_id')!r}, "

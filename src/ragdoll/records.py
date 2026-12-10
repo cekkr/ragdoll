@@ -11,8 +11,17 @@ the prompt is rendered by the shared serializer at training *and* inference
 time), the reference answer, and what a grader needs (citations, answer keys,
 procedure steps), plus provenance.
 
-Schema version :data:`RECORD_SCHEMA_VERSION` = 1. Task types implemented so
-far are in :data:`TASK_TYPES`; ``query_trace`` and ``conflicting`` are planned.
+``query_trace`` records also carry a :class:`Trace`: the graph the model may
+query, and the planning replies it should give round by round (canonical text
+by :func:`ragdoll.planning.format_plan`), each with the ids that round must
+surface. The record's ``context`` is then the context *before* the first
+planning round; the planning prompts after it depend on what the queries
+return and are rendered by replaying the replies through the engine's planner
+(``ragdoll.finetune.traces``), so they stay byte-identical to inference.
+
+Schema version :data:`RECORD_SCHEMA_VERSION` = 2 (adds ``trace``, the
+``conflicting`` and ``query_trace`` task types and provenance ``lineage``);
+version 1 records are still read (:data:`READABLE_SCHEMA_VERSIONS`).
 """
 
 from __future__ import annotations
@@ -24,31 +33,60 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, ContextError, build_messages
-from ragdoll.knowledge import ID_RE, KnowledgeGraphError
+from ragdoll.graph_query import QueryError, parse_query
+from ragdoll.knowledge import (
+    ID_RE,
+    Chunk,
+    Fact,
+    KnowledgeGraph,
+    KnowledgeGraphError,
+    Procedure,
+)
+from ragdoll.planning import PLAN_OPS, PLANNING_FORMAT_VERSION, PlanError, format_plan, parse_plan
 
 #: Version of the record layout. Bump it on incompatible changes.
-RECORD_SCHEMA_VERSION = 1
+RECORD_SCHEMA_VERSION = 2
+
+#: Record layouts this code reads (version 1 has no trace and no lineage).
+READABLE_SCHEMA_VERSIONS = (1, 2)
 
 #: Task types (see ROADMAP.md phase 1).
 #:   fact_qa      one fact answers the question
 #:   multi_hop    two or more linked facts are needed
 #:   procedure    give the steps of a procedure in order
 #:   unanswerable the context does not contain the answer; the model must say so
-TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable")
+#:   conflicting  the context holds contradicting facts; the answer reports both
+#:   query_trace  the model plans graph queries round by round, then answers
+TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable", "conflicting", "query_trace")
+
+#: What a query trace teaches (``Trace.pattern``):
+#:   known       the first context already answers: reply "answer" at once
+#:   chain       follow a chain of entities, one ``about`` per hop
+#:   compare     look up several entities in one round, then compare
+#:   missing     the chain breaks: the graph lacks a fact; say what is missing
+#:   conflict    the graph holds contradicting facts; report both
+#:   decomposed  search with sub-questions, each built from the previous answer
+TRACE_PATTERNS = ("known", "chain", "compare", "missing", "conflict", "decomposed")
 
 SPLITS = ("train", "validation", "test")
+
+#: Version of the patch-file format (``ragdoll.dataset.curate`` reads it; replay
+#: in ``ragdoll.finetune.traces`` writes repair patches in it).
+PATCH_FORMAT_VERSION = 1
 
 #: Manifest file inside a dataset directory (written by ragdoll.dataset.manifest).
 MANIFEST_FILE = "manifest.json"
 
 _RECORD_KEYS = {
     "schema_version", "id", "task_type", "split", "group", "question", "answer", "answerable",
-    "citations", "answer_keys", "steps", "context", "provenance",
+    "citations", "answer_keys", "steps", "context", "provenance", "trace",
 }  # fmt: skip
 _PROVENANCE_KEYS = {
     "generator", "generator_version", "source", "licence", "params", "teacher_model",
-    "prompt_version",
+    "prompt_version", "lineage",
 }  # fmt: skip
+_TRACE_KEYS = {"pattern", "planning_format", "graph", "rounds"}
+_ROUND_KEYS = {"reply", "expect"}
 
 
 class RecordError(ValueError):
@@ -72,6 +110,9 @@ class Provenance:
     teacher_model: str | None = None
     #: Version of the teacher prompt.
     prompt_version: str | None = None
+    #: Changes applied after generation, oldest first (``ragdoll.dataset.curate``):
+    #: objects with at least ``op``, ``patch`` and ``author``.
+    lineage: tuple[Mapping[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("generator", "generator_version", "source", "licence"):
@@ -79,8 +120,135 @@ class Provenance:
                 raise RecordError(f"provenance.{name} must be a non-empty string")
         try:
             json.dumps(self.params)
+            json.dumps(list(self.lineage))
         except TypeError as exc:
-            raise RecordError(f"provenance.params must be JSON values: {exc}") from exc
+            raise RecordError(f"provenance params and lineage must be JSON values: {exc}") from exc
+        for entry in self.lineage:
+            if not isinstance(entry, Mapping) or not all(
+                isinstance(entry.get(k), str) and entry.get(k) for k in ("op", "patch", "author")
+            ):
+                raise RecordError("provenance.lineage entries need string op, patch and author")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "generator": self.generator,
+            "generator_version": self.generator_version,
+            "source": self.source,
+            "licence": self.licence,
+            "params": dict(self.params),
+            "teacher_model": self.teacher_model,
+            "prompt_version": self.prompt_version,
+            "lineage": [dict(e) for e in self.lineage],
+        }
+
+
+@dataclass(frozen=True)
+class TraceRound:
+    """One planning step: the reply the model should give and what it must surface.
+
+    ``reply`` is a plan object (``{"action": "answer"}`` or ``{"action":
+    "query", "queries": [...]}``); its training text is ``format_plan(reply)``.
+    ``expect`` lists ids (items or entities) the round's queries must return.
+    """
+
+    reply: Mapping[str, Any]
+    expect: tuple[str, ...] = ()
+
+    @property
+    def action(self) -> str:
+        return str(self.reply.get("action"))
+
+    @property
+    def queries(self) -> tuple[Mapping[str, Any], ...]:
+        return tuple(self.reply.get("queries", ()))
+
+    def text(self) -> str:
+        return format_plan(self.reply)
+
+
+@dataclass(frozen=True)
+class Trace:
+    """A query trace: the graph the queries run on and the planning rounds.
+
+    ``graph`` must hold everything the queries can return (for ``about``
+    queries: every item about the entities asked about), so replaying the
+    trace on it gives the same results as on the full graph.
+    """
+
+    pattern: str
+    graph: KnowledgeGraph
+    rounds: tuple[TraceRound, ...]
+    planning_format: int = PLANNING_FORMAT_VERSION
+
+    def __post_init__(self) -> None:
+        def check(ok: bool, message: str) -> None:
+            if not ok:
+                raise RecordError(f"trace: {message}")
+
+        check(self.pattern in TRACE_PATTERNS, f"pattern must be one of {TRACE_PATTERNS}")
+        check(self.planning_format == PLANNING_FORMAT_VERSION, "unsupported planning_format")
+        check(bool(self.rounds), "needs at least one round")
+        for number, step in enumerate(self.rounds, 1):
+            try:
+                plan = parse_plan(format_plan(step.reply))
+            except (PlanError, TypeError, AttributeError) as exc:
+                raise RecordError(f"trace: round {number}: invalid reply: {exc}") from exc
+            check(
+                dict(plan.to_dict()) == _plain(step.reply),
+                f"round {number}: reply has unknown keys",
+            )
+            check(
+                plan.action == "query" or number == len(self.rounds),
+                f"round {number}: only the last round may answer",
+            )
+            for query in plan.queries:
+                check(query.get("op") in PLAN_OPS, f"round {number}: op must be in {PLAN_OPS}")
+                try:
+                    parse_query(query)
+                except QueryError as exc:
+                    raise RecordError(f"trace: round {number}: {exc}") from exc
+            missing = [i for i in step.expect if i not in self.graph]
+            check(not missing, f"round {number}: expected ids not in the graph: {missing}")
+
+    def item_ids(self) -> frozenset[str]:
+        """Ids an answer may cite: items of the graph and procedure steps."""
+        ids: set[str] = set()
+        for node in (*self.graph.facts, *self.graph.procedures, *self.graph.chunks):
+            ids.add(node.id)
+        for proc in self.graph.procedures:
+            ids.update(step.id for step in proc.steps)
+        return frozenset(ids)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pattern": self.pattern,
+            "planning_format": self.planning_format,
+            "graph": self.graph.to_dict(),
+            "rounds": [{"reply": _plain(r.reply), "expect": list(r.expect)} for r in self.rounds],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Trace:
+        if not isinstance(data, Mapping) or set(data) - _TRACE_KEYS:
+            raise RecordError("trace must be an object with known keys only")
+        rounds = data.get("rounds")
+        if not isinstance(rounds, list) or not all(
+            isinstance(r, Mapping) and not set(r) - _ROUND_KEYS for r in rounds
+        ):
+            raise RecordError("trace.rounds must be objects with keys reply, expect")
+        return cls(
+            pattern=data.get("pattern"),
+            planning_format=data.get("planning_format", PLANNING_FORMAT_VERSION),
+            graph=KnowledgeGraph.from_dict(data["graph"]),
+            rounds=tuple(
+                TraceRound(reply=r["reply"], expect=tuple(r.get("expect", ()))) for r in rounds
+            ),
+        )
+
+
+def _plain(value: Any) -> Any:
+    """JSON round-trip copy (mappings and tuples to dicts and lists)."""
+    return json.loads(json.dumps(value))
 
 
 @dataclass(frozen=True)
@@ -103,6 +271,8 @@ class Record:
     answer_keys: tuple[str, ...] = ()
     #: Procedure tasks: step ids in the order a correct answer gives them.
     steps: tuple[str, ...] = ()
+    #: ``query_trace`` records only: the planning rounds and the graph they query.
+    trace: Trace | None = None
     schema_version: int = RECORD_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -118,30 +288,67 @@ class Record:
             value = getattr(self, name)
             check(isinstance(value, str) and bool(value.strip()), f"{name} must be non-empty")
         check(
-            self.answerable == (self.task_type != "unanswerable"),
-            "answerable must be false exactly for unanswerable records",
+            (self.task_type == "query_trace") == (self.trace is not None),
+            "a trace is required for query_trace records and allowed for no other",
         )
-        if not self.answerable:
+        if self.task_type == "unanswerable":
+            check(not self.answerable, "unanswerable records are not answerable")
             check(not self.citations and not self.steps, "unanswerable records cite nothing")
             check(self.answer == NOT_IN_CONTEXT, f"unanswerable answer must be {NOT_IN_CONTEXT!r}")
+        elif self.task_type == "query_trace" and not self.answerable:
+            # A trace that ends without the answer says so, then may say what it
+            # found (citing it) and what is missing.
+            check(
+                self.answer.startswith(NOT_IN_CONTEXT),
+                f"an unanswerable trace answer must start with {NOT_IN_CONTEXT!r}",
+            )
+            check(not self.answer_keys and not self.steps, "unanswerable traces have no keys")
         else:
+            check(self.answerable, f"{self.task_type} records are answerable")
             check(bool(self.citations), "answerable records need citations")
-        check((self.task_type == "procedure") == bool(self.steps), "steps only for procedures")
-        if self.context is not None:
+        if self.task_type == "conflicting":
+            check(len(self.citations) >= 2, "conflicting records cite both sides")
+        check(
+            (self.task_type == "procedure") == bool(self.steps)
+            or (self.task_type == "query_trace" and not self.steps),
+            "steps only for procedures",
+        )
+        if self.trace is not None:
+            check(self.context is not None, "query_trace records need their first context")
+            outside = [i for i in self.context.items if i not in self.trace.graph]
+            check(not outside, f"context items not in the trace graph: {outside}")
+            missing = set(self.citations) - self.trace.item_ids()
+            check(not missing, f"citations not in the trace graph: {sorted(missing)}")
+        elif self.context is not None:
             missing = set(self.citations) - self.context.citable_ids()
             check(not missing, f"citations not in context: {sorted(missing)}")
 
+    def gold_context(self) -> ContextBundle | None:
+        """The context the answer is based on.
+
+        The record's context, or for a trace the first context plus every
+        expected item, in round order (the context a perfect planner reaches).
+        """
+        if self.trace is None or self.context is None:
+            return self.context
+        items = list(self.context.items)
+        for step in self.trace.rounds:
+            for node_id in step.expect:
+                node = self.trace.graph.node(node_id)
+                if isinstance(node, (Fact, Procedure, Chunk)) and node_id not in items:
+                    items.append(node_id)
+        return ContextBundle.from_graph(self.trace.graph, items)
+
     def prompt_messages(self, *, with_context: bool = True) -> list[dict[str, str]]:
         """Messages up to the question (shared prompt builder)."""
-        return build_messages(self.question, self.context if with_context else None)
+        return build_messages(self.question, self.gold_context() if with_context else None)
 
     def training_messages(self) -> list[dict[str, str]]:
         """Prompt messages plus the reference answer as the assistant turn."""
         return [*self.prompt_messages(), {"role": "assistant", "content": self.answer}]
 
     def to_dict(self) -> dict[str, Any]:
-        p = self.provenance
-        return {
+        data = {
             "schema_version": self.schema_version,
             "id": self.id,
             "task_type": self.task_type,
@@ -154,16 +361,11 @@ class Record:
             "answer_keys": list(self.answer_keys),
             "steps": list(self.steps),
             "context": self.context.to_dict() if self.context is not None else None,
-            "provenance": {
-                "generator": p.generator,
-                "generator_version": p.generator_version,
-                "source": p.source,
-                "licence": p.licence,
-                "params": dict(p.params),
-                "teacher_model": p.teacher_model,
-                "prompt_version": p.prompt_version,
-            },
+            "provenance": self.provenance.to_dict(),
         }
+        if self.trace is not None:
+            data["trace"] = self.trace.to_dict()
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Record:
@@ -175,10 +377,14 @@ class Record:
         prov = data.get("provenance")
         if not isinstance(prov, Mapping) or set(prov) - _PROVENANCE_KEYS:
             raise RecordError("provenance must be an object with known keys only")
+        version = data.get("schema_version")
+        if version not in READABLE_SCHEMA_VERSIONS:
+            raise RecordError(f"record {data.get('id')!r}: unsupported schema_version {version!r}")
         try:
             context = data.get("context")
+            trace = data.get("trace")
+            prov = {**prov, "lineage": tuple(prov.get("lineage", ()))}
             return cls(
-                schema_version=data.get("schema_version"),
                 id=data["id"],
                 task_type=data["task_type"],
                 split=data["split"],
@@ -191,6 +397,7 @@ class Record:
                 steps=tuple(data.get("steps", ())),
                 context=ContextBundle.from_dict(context) if context is not None else None,
                 provenance=Provenance(**prov),
+                trace=Trace.from_dict(trace) if trace is not None else None,
             )
         except (KeyError, TypeError) as exc:
             raise RecordError(f"malformed record: {exc!r}") from exc

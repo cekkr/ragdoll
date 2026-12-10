@@ -16,8 +16,10 @@ queries already run, and replies with one JSON object::
     {"action": "query", "queries": [{"op": "search", "text": "..."}, ...]}
 
 :func:`parse_plan` reads that reply. It checks the reply's shape only; each
-query is validated by the engine's query layer (``ragdoll.engine.query``),
-which shared modules may not import.
+query is validated with the shared query schema (:mod:`ragdoll.graph_query`)
+by whoever runs it. :func:`format_plan` writes the canonical reply text — the
+training target of a planning step in ``query_trace`` records; it is one of
+the replies :func:`parse_plan` accepts, so it does not change the format.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from ragdoll.knowledge import Entity
 #: Version of the planning prompt and of the reply format.
 PLANNING_FORMAT_VERSION = 1
 
-#: Query operations the planner may emit (a subset of ragdoll.engine.query).
+#: Query operations the planner may emit (a subset of ragdoll.graph_query).
 PLAN_OPS = ("search", "about", "get")
 
 #: Most queries one planning reply may contain.
@@ -80,6 +82,16 @@ def format_query(query: Mapping[str, Any]) -> str:
     """One query as compact JSON, keys in a fixed order (``op`` first)."""
     ordered = {"op": query.get("op"), **{k: v for k, v in query.items() if k != "op"}}
     return json.dumps(ordered, ensure_ascii=False)
+
+
+def format_plan(plan: Plan | Mapping[str, Any]) -> str:
+    """Canonical reply text of a plan: compact JSON, ``action`` first, queries as
+    :func:`format_query` writes them (``op`` first)."""
+    data = plan.to_dict() if isinstance(plan, Plan) else plan
+    if data.get("action") == "answer":
+        return json.dumps({"action": "answer"})
+    queries = ", ".join(format_query(q) for q in data.get("queries", ()))
+    return f'{{"action": "query", "queries": [{queries}]}}'
 
 
 def build_planning_messages(

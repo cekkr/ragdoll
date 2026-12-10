@@ -1,0 +1,321 @@
+"""Curate a dataset with reviewed patch files: the way agents (and people) improve it.
+
+    python -m ragdoll.dataset.curate CONFIG     # kind = "dataset" with a [curate] section
+
+A dataset is never edited in place. Proposed changes are written as *patch
+files* (JSON Lines, format :data:`PATCH_FORMAT_VERSION`); this command applies
+them, in order, to a base dataset and writes a **new** dataset run directory
+whose manifest names its ``parent`` (the base ``dataset_version``) and the
+patch files (with SHA-256). Every changed or added record carries the patch in
+``provenance.lineage``, so any record can be traced back to who changed what
+and why. Then the full validation runs again on the result.
+
+One patch per line; every patch has ``patch`` (an id unique across the
+files), ``op``, ``author`` (e.g. ``agent:<model id>`` or ``human:<name>``) and
+``reason``. Operations:
+
+``edit``     ``record`` (id) and ``set``: replace fields of an existing record
+``variant``  ``record`` (id of the original), ``id`` (new record id) and ``set``:
+             a copy with changed fields in the same leakage group and split —
+             e.g. a paraphrased question
+``drop``     ``record`` (id): remove a defective record
+``add``      ``record``: a complete record object (``ragdoll.records`` schema);
+             if its group exists in the base dataset it takes that group's split
+
+Fields ``set`` may change: :data:`EDITABLE`. ``rounds`` replaces a trace's
+planning rounds (``[{"reply": {...}, "expect": [...]}, ...]``); a trace graph
+and first context are changed only by ``add``-ing a new record and
+``drop``-ping the old one. A patch that names an unknown record, repeats a
+patch id, or produces an invalid record is rejected and reported; the others
+still apply. Exit status: 0 every patch applied and the result is valid, 1
+some patch was rejected or validation failed (files are still written), 2
+config or input error.
+
+Rules for agents (see docs/DATASETS.md): never derive new records from
+evaluation failures on the test split (only ``edit``/``drop`` real defects
+there); keep facts in the graph — a patch may rephrase questions and answers,
+but every fact an answer states must stay cited from the record's context.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import sys
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ragdoll.config import ConfigError, CurateConfig, RunConfig, load_run_config
+from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
+from ragdoll.dataset.validate import validate_records
+from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
+from ragdoll.records import (
+    PATCH_FORMAT_VERSION,
+    SPLITS,
+    Record,
+    RecordError,
+    Trace,
+    TraceRound,
+    read_records,
+    split_path,
+    write_records,
+)
+from ragdoll.runs import create_run_dir, write_json
+
+GENERATOR = "ragdoll.dataset.curate"
+GENERATOR_VERSION = "1"
+VALIDATION_FILE = "validation.json"
+PATCHES_FILE = "patches.json"
+
+OPS = ("edit", "variant", "drop", "add")
+#: Record fields a patch may ``set``.
+EDITABLE = ("question", "answer", "answer_keys", "citations", "steps", "answerable", "rounds")
+_PATCH_KEYS = {"patch", "op", "author", "reason", "record", "id", "set", "format"}
+
+
+class PatchError(ValueError):
+    """A patch is malformed or cannot be applied."""
+
+
+@dataclass(frozen=True)
+class Patch:
+    file: str
+    line: int
+    data: Mapping[str, Any]
+
+    @property
+    def id(self) -> str:
+        return str(self.data.get("patch"))
+
+    @property
+    def op(self) -> str:
+        return str(self.data.get("op"))
+
+
+def read_patches(path: Path) -> list[Patch]:
+    """Patches of one file, shape-checked (application is checked later)."""
+    patches = []
+    with path.open(encoding="utf-8") as handle:
+        for number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise PatchError(f"{path}:{number}: invalid JSON: {exc.msg}") from exc
+            where = f"{path}:{number}"
+            if not isinstance(data, dict):
+                raise PatchError(f"{where}: a patch must be a JSON object")
+            unknown = sorted(set(data) - _PATCH_KEYS)
+            if unknown:
+                raise PatchError(f"{where}: unknown key(s) {unknown}")
+            if data.get("format", PATCH_FORMAT_VERSION) != PATCH_FORMAT_VERSION:
+                raise PatchError(f"{where}: unsupported patch format {data.get('format')!r}")
+            for key in ("patch", "author", "reason"):
+                if not isinstance(data.get(key), str) or not data[key].strip():
+                    raise PatchError(f"{where}: {key} must be a non-empty string")
+            if data.get("op") not in OPS:
+                raise PatchError(f"{where}: op must be one of {OPS}")
+            patches.append(Patch(path.name, number, data))
+    return patches
+
+
+def apply_patches(
+    records: Iterable[Record], patches: Iterable[Patch]
+) -> tuple[list[Record], list[dict[str, Any]]]:
+    """Apply patches in order; returns the records and one status entry per patch."""
+    by_id: dict[str, Record] = {}
+    for record in records:
+        by_id[record.id] = record
+    group_split = {r.group: r.split for r in by_id.values()}
+    statuses: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for patch in patches:
+        status = {"patch": patch.id, "op": patch.op, "file": patch.file, "line": patch.line}
+        try:
+            if patch.id in seen:
+                raise PatchError(f"patch id {patch.id!r} used twice")
+            seen.add(patch.id)
+            touched = _apply(patch, by_id, group_split)
+            status.update(status="applied", record=touched)
+        except (PatchError, RecordError, KeyError, TypeError) as exc:
+            status.update(status="rejected", error=str(exc))
+        statuses.append(status)
+    return list(by_id.values()), statuses
+
+
+def _apply(patch: Patch, by_id: dict[str, Record], group_split: dict[str, str]) -> str:
+    data = patch.data
+    entry = {
+        "op": patch.op,
+        "patch": patch.id,
+        "author": data["author"],
+        "reason": data["reason"],
+        "file": patch.file,
+    }
+    if patch.op == "add":
+        raw = data.get("record")
+        if not isinstance(raw, Mapping):
+            raise PatchError("add needs a record object")
+        record = Record.from_dict(raw)
+        if record.id in by_id:
+            raise PatchError(f"record {record.id!r} already exists")
+        split = group_split.get(record.group, record.split)
+        record = dataclasses.replace(
+            record,
+            split=split,
+            provenance=_with_lineage(record, entry),
+        )
+        by_id[record.id] = record
+        group_split.setdefault(record.group, split)
+        return record.id
+
+    target = data.get("record")
+    if not isinstance(target, str) or target not in by_id:
+        raise PatchError(f"unknown record {target!r}")
+    base = by_id[target]
+    if patch.op == "drop":
+        del by_id[target]
+        return target
+    changes = data.get("set")
+    if not isinstance(changes, Mapping) or not changes:
+        raise PatchError(f"{patch.op} needs a non-empty set object")
+    unknown = sorted(set(changes) - set(EDITABLE))
+    if unknown:
+        raise PatchError(f"fields {unknown} cannot be set (editable: {EDITABLE})")
+    if patch.op == "variant":
+        new_id = data.get("id")
+        if not isinstance(new_id, str) or new_id in by_id:
+            raise PatchError(f"variant needs a new, unused id, got {new_id!r}")
+        entry["parent"] = target
+        record = _changed(base, changes, entry, record_id=new_id)
+        by_id[new_id] = record
+        return new_id
+    by_id[target] = _changed(base, changes, entry)
+    return target
+
+
+def _changed(
+    base: Record, changes: Mapping[str, Any], entry: dict[str, Any], record_id: str | None = None
+) -> Record:
+    kwargs: dict[str, Any] = {}
+    for key, value in changes.items():
+        if key == "rounds":
+            if base.trace is None:
+                raise PatchError("rounds can only be set on query_trace records")
+            if not isinstance(value, list):
+                raise PatchError("rounds must be an array")
+            rounds = tuple(
+                TraceRound(reply=r["reply"], expect=tuple(r.get("expect", ()))) for r in value
+            )
+            kwargs["trace"] = Trace(
+                pattern=base.trace.pattern, graph=base.trace.graph, rounds=rounds
+            )
+        elif key in ("answer_keys", "citations", "steps"):
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise PatchError(f"{key} must be an array of strings")
+            kwargs[key] = tuple(value)
+        else:
+            kwargs[key] = value
+    if record_id is not None:
+        kwargs["id"] = record_id
+    kwargs["provenance"] = _with_lineage(base, entry)
+    return dataclasses.replace(base, **kwargs)
+
+
+def _with_lineage(record: Record, entry: dict[str, Any]):
+    return dataclasses.replace(record.provenance, lineage=(*record.provenance.lineage, entry))
+
+
+def curate(config: RunConfig) -> tuple[Path, bool]:
+    """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
+    if config.curate is None:
+        raise ConfigError('curation needs kind = "dataset" and a [curate] section')
+    settings: CurateConfig = config.curate
+    base_dir = locate_dataset(settings.base_dir, settings.base_run)
+    base_manifest = load_manifest(base_dir)
+    records: list[Record] = []
+    for split in SPLITS:
+        records += read_records(split_path(base_dir, split))
+    patches: list[Patch] = []
+    for path in settings.patches:
+        if not path.is_file():
+            raise PatchError(f"patch file {path} not found")
+        patches += read_patches(path)
+    curated, statuses = apply_patches(records, patches)
+    report = validate_records(
+        curated,
+        allowed_licences=settings.allowed_licences,
+        near_duplicate_threshold=settings.near_duplicate_threshold,
+    )
+    run_dir = create_run_dir(config)
+    for split in SPLITS:
+        write_records(split_path(run_dir, split), (r for r in curated if r.split == split))
+    validation = report.to_dict()
+    write_json(run_dir / VALIDATION_FILE, validation)
+    applied = sum(1 for s in statuses if s["status"] == "applied")
+    files = [{"path": str(p), "sha256": file_sha256(p)} for p in settings.patches]
+    write_json(run_dir / PATCHES_FILE, {"files": files, "patches": statuses})
+    sources = [
+        *base_manifest.get("sources", []),
+        {
+            "kind": "curation",
+            "generator": GENERATOR,
+            "generator_version": GENERATOR_VERSION,
+            "patch_files": files,
+            "applied": applied,
+            "rejected": len(statuses) - applied,
+        },
+    ]
+    manifest = build_manifest(
+        run_dir,
+        name=config.name,
+        records=curated,
+        kg=None,
+        kg_path=None,
+        generator=GENERATOR,
+        generator_version=GENERATOR_VERSION,
+        seed=config.seed,
+        validation=validation,
+        sources=sources,
+        parent={
+            "dataset_dir": str(base_dir),
+            "dataset_version": base_manifest.get("dataset_version"),
+        },
+    )
+    if "source" in base_manifest:
+        manifest["source"] = base_manifest["source"]
+    write_json(run_dir / MANIFEST_FILE, manifest)
+    return run_dir, report.ok and applied == len(statuses)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m ragdoll.dataset.curate",
+        description="Apply patch files to a dataset, writing a new dataset version.",
+    )
+    parser.add_argument("config", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        run_dir, ok = curate(load_run_config(args.config))
+    except (ConfigError, DatasetError, PatchError, RecordError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    patches = json.loads((run_dir / PATCHES_FILE).read_text())["patches"]
+    rejected = [p for p in patches if p["status"] != "applied"]
+    print(f"curated dataset written to {run_dir}")
+    print(f"patches applied: {len(patches) - len(rejected)}, rejected: {len(rejected)}")
+    for status in rejected:
+        print(
+            f"  rejected {status['patch']} ({status['file']}:{status['line']}): {status['error']}"
+        )
+    if not ok:
+        print(f"see {run_dir / PATCHES_FILE} and {run_dir / VALIDATION_FILE}", file=sys.stderr)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

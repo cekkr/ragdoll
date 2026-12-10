@@ -1,18 +1,10 @@
-"""Typed graph queries with validation and limits.
+"""Running graph queries against a store, with limits and a trace.
 
-The only way retrieval — and, later, a fine-tuned model emitting query traces —
-reads a :class:`~ragdoll.engine.store.GraphStore`. A query is a frozen
-dataclass that validates itself; :func:`parse_query` builds one from JSON
-(``{"op": "search", "text": "..."}``) and rejects unknown operations, unknown
-keys, malformed ids and out-of-range limits with :class:`QueryError`.
-
-Operations:
-
-* ``search``    — nodes whose text matches ``text`` (``kinds``, ``limit``);
-* ``about``     — items whose ``subject`` (or ``object``) is ``entity``,
-  optionally only facts with ``predicate``;
-* ``neighbors`` — typed edges around ``node`` (``relation``, ``direction``);
-* ``get``       — the records of up to :data:`MAX_IDS` ids.
+The only way retrieval and the model's planned queries read a
+:class:`~ragdoll.engine.store.GraphStore`. The query schema itself (``Search``,
+``About``, ``Neighbors``, ``Get``, :func:`parse_query`, limits) is the shared
+contract :mod:`ragdoll.graph_query`, re-exported here, because dataset builders
+write the same queries into ``query_trace`` records.
 
 A :class:`QueryRunner` executes queries against a store under a
 :class:`QueryBudget` (queries and nodes touched per request) and keeps a trace
@@ -23,166 +15,54 @@ as ``truncated``.
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
-from ragdoll.engine.store import (
-    DIRECTIONS,
-    ITEM_KINDS,
-    NODE_KINDS,
-    RELATIONS,
-    GraphStore,
-    NodeRecord,
-)
+from ragdoll.engine.store import GraphStore, NodeRecord
 from ragdoll.engine.text import terms
-from ragdoll.knowledge import ID_RE
+from ragdoll.graph_query import (
+    MAX_IDS,
+    MAX_LIMIT,
+    MAX_TEXT,
+    QUERY_TYPES,
+    About,
+    Get,
+    Neighbors,
+    Query,
+    QueryError,
+    Search,
+    parse_query,
+    query_to_dict,
+)
 
-#: Largest ``limit`` any query may ask for.
-MAX_LIMIT = 64
-#: Most ids one ``get`` may name.
-MAX_IDS = 64
-#: Longest ``search`` text, in characters.
-MAX_TEXT = 1000
+__all__ = [
+    "MAX_IDS",
+    "MAX_LIMIT",
+    "MAX_TERMS",
+    "MAX_TEXT",
+    "QUERY_TYPES",
+    "About",
+    "BudgetExceeded",
+    "Get",
+    "Neighbors",
+    "Query",
+    "QueryBudget",
+    "QueryError",
+    "QueryResult",
+    "QueryRunner",
+    "Search",
+    "parse_query",
+    "query_to_dict",
+    "run_queries",
+]  # fmt: skip
+
 #: Most query terms sent to the store (cheetah's GRAPH_RECALL seed cap).
 MAX_TERMS = 32
 
 
-class QueryError(ValueError):
-    """A query is malformed or out of bounds."""
-
-
 class BudgetExceeded(QueryError):
     """A request ran more queries or touched more nodes than its budget allows."""
-
-
-def _check(ok: bool, message: str) -> None:
-    if not ok:
-        raise QueryError(message)
-
-
-def _check_id(value: Any, what: str) -> None:
-    _check(
-        isinstance(value, str) and ID_RE.fullmatch(value) is not None,
-        f"{what} must be a node id, got {value!r}",
-    )
-
-
-def _check_limit(limit: Any) -> None:
-    _check(
-        isinstance(limit, int) and not isinstance(limit, bool) and 1 <= limit <= MAX_LIMIT,
-        f"limit must be an integer in [1, {MAX_LIMIT}], got {limit!r}",
-    )
-
-
-@dataclass(frozen=True)
-class Search:
-    """Nodes of ``kinds`` whose text matches ``text``."""
-
-    op: ClassVar[str] = "search"
-    text: str
-    kinds: tuple[str, ...] = ITEM_KINDS
-    limit: int = 16
-
-    def __post_init__(self) -> None:
-        _check(isinstance(self.text, str) and self.text.strip() != "", "text must not be empty")
-        _check(len(self.text) <= MAX_TEXT, f"text must be at most {MAX_TEXT} characters")
-        _check(
-            bool(self.kinds) and all(k in NODE_KINDS for k in self.kinds),
-            f"kinds must be a non-empty subset of {NODE_KINDS}",
-        )
-        _check_limit(self.limit)
-
-
-@dataclass(frozen=True)
-class About:
-    """Items (facts, procedures) whose ``relation`` endpoint is ``entity``."""
-
-    op: ClassVar[str] = "about"
-    entity: str
-    relation: str = "subject"
-    predicate: str | None = None
-    limit: int = 16
-
-    def __post_init__(self) -> None:
-        _check_id(self.entity, "entity")
-        _check(self.relation in ("subject", "object"), "relation must be 'subject' or 'object'")
-        _check(
-            self.predicate is None or (isinstance(self.predicate, str) and self.predicate != ""),
-            "predicate must be a non-empty string",
-        )
-        _check_limit(self.limit)
-
-
-@dataclass(frozen=True)
-class Neighbors:
-    """Typed edges around ``node``."""
-
-    op: ClassVar[str] = "neighbors"
-    node: str
-    relation: str | None = None
-    direction: str = "out"
-    limit: int = 16
-
-    def __post_init__(self) -> None:
-        _check_id(self.node, "node")
-        _check(
-            self.relation is None or self.relation in RELATIONS,
-            f"relation must be one of {RELATIONS}",
-        )
-        _check(self.direction in DIRECTIONS, f"direction must be one of {DIRECTIONS}")
-        _check_limit(self.limit)
-
-
-@dataclass(frozen=True)
-class Get:
-    """The records of ``ids``."""
-
-    op: ClassVar[str] = "get"
-    ids: tuple[str, ...]
-
-    def __post_init__(self) -> None:
-        _check(
-            isinstance(self.ids, tuple) and 0 < len(self.ids) <= MAX_IDS,
-            f"ids must name 1 to {MAX_IDS} nodes",
-        )
-        for node_id in self.ids:
-            _check_id(node_id, "ids entry")
-
-
-Query = Search | About | Neighbors | Get
-
-QUERY_TYPES: dict[str, type] = {cls.op: cls for cls in (Search, About, Neighbors, Get)}
-
-
-def parse_query(data: Mapping[str, Any]) -> Query:
-    """Build a query from its JSON form; raises :class:`QueryError`."""
-    _check(isinstance(data, Mapping), "a query must be a JSON object")
-    op = data.get("op")
-    _check(op in QUERY_TYPES, f"op must be one of {sorted(QUERY_TYPES)}, got {op!r}")
-    cls = QUERY_TYPES[op]
-    names = {f.name for f in dataclasses.fields(cls)}
-    unknown = sorted(set(data) - names - {"op"})
-    _check(not unknown, f"{op}: unknown key(s) {unknown}")
-    kwargs = {k: v for k, v in data.items() if k != "op"}
-    for key in ("kinds", "ids"):
-        if key in kwargs:
-            _check(isinstance(kwargs[key], list), f"{op}.{key} must be an array")
-            kwargs[key] = tuple(kwargs[key])
-    try:
-        return cls(**kwargs)
-    except TypeError as exc:
-        raise QueryError(f"{op}: {exc}") from exc
-
-
-def query_to_dict(query: Query) -> dict[str, Any]:
-    """JSON form of ``query`` (inverse of :func:`parse_query`)."""
-    data: dict[str, Any] = {"op": query.op}
-    for f in dataclasses.fields(query):
-        value = getattr(query, f.name)
-        data[f.name] = list(value) if isinstance(value, tuple) else value
-    return data
 
 
 @dataclass(frozen=True)

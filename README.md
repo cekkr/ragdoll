@@ -6,7 +6,7 @@ from a knowledge graph.
 
 The Python package lives in `src/ragdoll/`:
 
-- `ragdoll.dataset` — dataset generation and validation
+- `ragdoll.dataset` — dataset generation, import, validation and curation
 - `ragdoll.finetune` — fine-tuning and evaluation
 - `ragdoll.engine` — graph queries, retrieval and the request interface
 
@@ -41,6 +41,15 @@ Toy end-to-end run (fictional knowledge graph → dataset → baseline evaluatio
 ```bash
 .venv/bin/python -m ragdoll.dataset.build configs/toy-dataset.toml
 .venv/bin/python -m ragdoll.finetune.evaluate configs/toy-eval.toml
+```
+
+Query-trace datasets (the model learns to ask the graph instead of answering from
+memory; see [docs/DATASETS.md](docs/DATASETS.md), including how agents improve them):
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/worlds-dataset.toml   # fictional worlds + traces
+.venv/bin/python -m ragdoll.finetune.traces configs/worlds-render.toml  # replay -> training conversations
+.venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml   # apply patch files -> new version
 ```
 
 Toy engine run (KG + documents → retrieval → answer with citations):

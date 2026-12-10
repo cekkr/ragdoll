@@ -13,6 +13,7 @@ from typing import Any
 
 from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
 from ragdoll.knowledge import KG_FORMAT_VERSION, KnowledgeGraph
+from ragdoll.planning import PLANNING_FORMAT_VERSION
 from ragdoll.records import MANIFEST_FILE, RECORD_SCHEMA_VERSION, SPLITS, Record, split_path
 
 __all__ = ["MANIFEST_FILE", "build_manifest", "file_sha256"]
@@ -32,13 +33,21 @@ def build_manifest(
     *,
     name: str,
     records: list[Record],
-    kg: KnowledgeGraph,
-    kg_path: Path,
+    kg: KnowledgeGraph | None,
+    kg_path: Path | None,
     generator: str,
     generator_version: str,
     seed: int,
     validation: dict[str, Any],
+    sources: list[dict[str, Any]] = (),  # type: ignore[assignment]
+    parent: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Manifest of a dataset directory whose split files are already written.
+
+    ``source`` (the KG of template records) is present only when a KG was
+    used; ``sources`` lists every record source; ``parent`` names the dataset a
+    curated dataset was patched from.
+    """
     files = {}
     for split in SPLITS:
         path = split_path(dataset_dir, split)
@@ -52,10 +61,15 @@ def build_manifest(
         "".join(files[s]["sha256"] for s in SPLITS).encode("ascii")
     ).hexdigest()[:16]
     counts: dict[str, dict[str, int]] = {}
+    patterns: dict[str, dict[str, int]] = {}
     for record in records:
         split_counts = counts.setdefault(record.split, {})
         split_counts[record.task_type] = split_counts.get(record.task_type, 0) + 1
-    return {
+        if record.trace is not None:
+            split_patterns = patterns.setdefault(record.split, {})
+            pattern = record.trace.pattern
+            split_patterns[pattern] = split_patterns.get(pattern, 0) + 1
+    manifest = {
         "manifest_version": MANIFEST_VERSION,
         "name": name,
         "dataset_version": version,
@@ -64,16 +78,24 @@ def build_manifest(
             "context": CONTEXT_FORMAT_VERSION,
             "prompt": PROMPT_FORMAT_VERSION,
             "kg": KG_FORMAT_VERSION,
+            "planning": PLANNING_FORMAT_VERSION,
         },
         "generator": {"name": generator, "version": generator_version, "seed": seed},
-        "source": {
+        "sources": list(sources),
+        "licences": sorted({lic for r in records for lic in r.provenance.licence.split(" AND ")}),
+        "files": files,
+        "counts": {s: dict(sorted(counts.get(s, {}).items())) for s in SPLITS},
+        "trace_patterns": {s: dict(sorted(patterns.get(s, {}).items())) for s in SPLITS},
+        "validation": {k: validation[k] for k in ("ok", "errors", "warnings", "issues_by_code")},
+    }
+    if kg is not None:
+        manifest["source"] = {
             "kg_id": kg.id,
             "kg_version": kg.version,
             "kg_content_sha256": kg.content_hash(),
             "kg_path": str(kg_path),
             "licences": sorted({s.licence for s in kg.sources}),
-        },
-        "files": files,
-        "counts": {s: dict(sorted(counts.get(s, {}).items())) for s in SPLITS},
-        "validation": {k: validation[k] for k in ("ok", "errors", "warnings", "issues_by_code")},
-    }
+        }
+    if parent is not None:
+        manifest["parent"] = parent
+    return manifest

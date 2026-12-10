@@ -1,0 +1,21 @@
+# Query-trace dataset over procedurally generated fictional worlds.
+# Run: .venv/bin/python -m ragdoll.dataset.build configs/worlds-dataset.toml
+# Then render and replay: .venv/bin/python -m ragdoll.finetune.traces configs/worlds-render.toml
+name = "worlds-dataset"
+kind = "dataset"
+seed = 11
+
+[dataset]
+allowed_licences = ["Apache-2.0"]
+validation_fraction = 0.15
+test_fraction = 0.2
+
+[dataset.worlds]
+count = 60           # every world is one leakage group
+entities = 24
+max_facts = 5        # <= [planning] query_limit (default 5)
+max_hops = 3
+patterns = ["known", "chain", "compare", "missing", "conflict"]
+questions = 3
+conflicts = 0.1
+distractors = 2

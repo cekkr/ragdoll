@@ -18,10 +18,12 @@ Example::
 
 Sections: ``[inference]``, ``[retrieval]``, ``[planning]`` and ``[serve]``
 (all kinds, defaults apply),
-``[dataset]`` (required for ``kind = "dataset"``), ``[eval]`` (required for
-``kind = "eval"``), ``[engine]`` (required for ``kind = "engine"`` and for the
-``retrieved`` evaluation mode). A section for fine-tuning is added here when
-that part lands, so every part reads the same format. TOML arrays become tuples.
+``[dataset]`` or ``[curate]`` (one of them for ``kind = "dataset"``: build a
+dataset, or patch an existing one), ``[eval]`` (required for ``kind = "eval"``),
+``[engine]`` (required for ``kind = "engine"`` and for the ``retrieved``
+evaluation mode), ``[render]`` (``kind = "finetune"``: render training
+conversations, ragdoll.finetune.traces). TOML arrays become tuples; arrays of tables
+(``[[dataset.imports]]``) become tuples of sections.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import paths
-from ragdoll.records import SPLITS, TASK_TYPES
+from ragdoll.records import SPLITS
 
 #: Version of the configuration format. Bump it on incompatible changes.
 CONFIG_SCHEMA_VERSION = 1
@@ -53,6 +55,18 @@ EVAL_MODES = ("closed_book", "with_context", "retrieved")
 
 #: Graph store backends of the engine.
 STORE_BACKENDS = ("memory", "cheetah")
+
+#: Most planning rounds per request (a 4-hop trace needs 4 query rounds + 1 answer).
+MAX_PLANNING_ROUNDS = 8
+
+#: Task types the KG template builder (ragdoll.dataset.synthetic) generates.
+TEMPLATE_TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable")
+
+#: Trace patterns the world generator (ragdoll.dataset.worlds) produces.
+WORLD_PATTERNS = ("known", "chain", "compare", "missing", "conflict")
+
+#: External dataset formats ragdoll.dataset.importers reads.
+IMPORT_FORMATS = ("musique",)
 
 _DB_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
@@ -93,15 +107,81 @@ class InferenceConfig:
 
 
 @dataclass(frozen=True)
-class DatasetConfig:
-    """Settings for building a dataset from a knowledge graph (ragdoll.dataset)."""
+class WorldsConfig:
+    """Procedurally generated fictional worlds and query traces over them (``[dataset.worlds]``)."""
 
-    #: Knowledge-graph JSON file (ragdoll.knowledge format).
-    kg_path: Path
+    #: Worlds to generate; every world is one leakage group (all its records share a split).
+    count: int = 40
+    #: Entities per world.
+    entities: int = 24
+    #: Most facts with the same subject; keep it <= ``[planning] query_limit`` so one
+    #: ``about`` query returns every fact about an entity.
+    max_facts: int = 5
+    #: Longest chain of ``about`` hops in ``chain`` and ``missing`` traces.
+    max_hops: int = 3
+    #: Trace patterns to generate (subset of :data:`WORLD_PATTERNS`).
+    patterns: tuple[str, ...] = WORLD_PATTERNS
+    #: Questions per pattern and world (fewer when the world has no fitting target).
+    questions: int = 3
+    #: Share of entities given a second, contradicting fact from another source.
+    conflicts: float = 0.1
+    #: Unrelated items in the first context of a trace.
+    distractors: int = 2
+
+    def __post_init__(self) -> None:
+        _check(1 <= self.count <= 100_000, "dataset.worlds.count must be in [1, 100000]")
+        _check(6 <= self.entities <= 500, "dataset.worlds.entities must be in [6, 500]")
+        _check(2 <= self.max_facts <= 16, "dataset.worlds.max_facts must be in [2, 16]")
+        _check(1 <= self.max_hops <= 3, "dataset.worlds.max_hops must be in [1, 3]")
+        _check(bool(self.patterns), "dataset.worlds.patterns must not be empty")
+        unknown = sorted(set(self.patterns) - set(WORLD_PATTERNS))
+        _check(not unknown, f"dataset.worlds.patterns: unknown {unknown}; known: {WORLD_PATTERNS}")
+        _check(1 <= self.questions <= 100, "dataset.worlds.questions must be in [1, 100]")
+        _check(0 <= self.conflicts <= 0.5, "dataset.worlds.conflicts must be in [0, 0.5]")
+        _check(0 <= self.distractors <= 16, "dataset.worlds.distractors must be in [0, 16]")
+
+
+@dataclass(frozen=True)
+class ImportConfig:
+    """One external dataset file converted into records (``[[dataset.imports]]``)."""
+
+    #: Source format: one of :data:`IMPORT_FORMATS`.
+    format: str
+    #: The downloaded file (never fetched by ragdoll).
+    path: Path
+    #: Licence of the data. Must equal the importer's verified licence when it has
+    #: one; required (after you checked the terms) when it has none.
+    licence: str | None = None
+    #: Convert at most this many source examples.
+    limit: int | None = None
+    #: Replace answer entities by invented names everywhere in the example, so
+    #: the model cannot answer from what it memorized (lineage op ``counterfactual``).
+    counterfactual: bool = False
+
+    def __post_init__(self) -> None:
+        _check(self.format in IMPORT_FORMATS, f"dataset.imports.format must be in {IMPORT_FORMATS}")
+        _check(self.limit is None or self.limit > 0, "dataset.imports.limit must be > 0")
+        _check(
+            self.licence is None or self.licence.strip() != "",
+            "dataset.imports.licence must not be empty",
+        )
+
+
+@dataclass(frozen=True)
+class DatasetConfig:
+    """Settings for building a dataset (ragdoll.dataset.build).
+
+    Records come from any mix of three sources: templates over a knowledge
+    graph (``kg_path``), generated worlds (``[dataset.worlds]``) and imported
+    datasets (``[[dataset.imports]]``).
+    """
+
     #: Licences records may carry; any other licence is a validation error.
     allowed_licences: tuple[str, ...]
-    #: Task types to generate (subset of ragdoll.records.TASK_TYPES).
-    task_types: tuple[str, ...] = TASK_TYPES
+    #: Knowledge-graph JSON file (ragdoll.knowledge format) for template records.
+    kg_path: Path | None = None
+    #: Template task types (subset of :data:`TEMPLATE_TASK_TYPES`).
+    task_types: tuple[str, ...] = TEMPLATE_TASK_TYPES
     #: Unrelated context items added next to the relevant ones.
     distractors: int = 3
     #: Share of leakage groups assigned to the validation and test splits.
@@ -110,12 +190,18 @@ class DatasetConfig:
     #: Character-shingle Jaccard similarity from which two questions in
     #: different splits are reported as near-duplicates.
     near_duplicate_threshold: float = 0.9
+    worlds: WorldsConfig | None = None
+    imports: tuple[ImportConfig, ...] = ()
 
     def __post_init__(self) -> None:
         _check(bool(self.allowed_licences), "dataset.allowed_licences must not be empty")
+        _check(
+            self.kg_path is not None or self.worlds is not None or bool(self.imports),
+            "dataset: set kg_path, [dataset.worlds] and/or [[dataset.imports]]",
+        )
         _check(bool(self.task_types), "dataset.task_types must not be empty")
-        unknown = sorted(set(self.task_types) - set(TASK_TYPES))
-        _check(not unknown, f"dataset.task_types: unknown {unknown}; known: {TASK_TYPES}")
+        unknown = sorted(set(self.task_types) - set(TEMPLATE_TASK_TYPES))
+        _check(not unknown, f"dataset.task_types: unknown {unknown}; known: {TEMPLATE_TASK_TYPES}")
         _check(self.distractors >= 0, "dataset.distractors must be >= 0")
         _check(
             0 <= self.validation_fraction < 1 and 0 <= self.test_fraction < 1,
@@ -129,6 +215,54 @@ class DatasetConfig:
             0 < self.near_duplicate_threshold <= 1,
             "dataset.near_duplicate_threshold must be in (0, 1]",
         )
+
+
+@dataclass(frozen=True)
+class CurateConfig:
+    """Apply reviewed patch files to a dataset, producing a new one (ragdoll.dataset.curate)."""
+
+    #: Patch files (JSON Lines, ``ragdoll.dataset.curate`` format), applied in order.
+    patches: tuple[Path, ...]
+    #: Licences records may carry after patching.
+    allowed_licences: tuple[str, ...]
+    #: The dataset to patch: a directory, or the latest dataset run with this name.
+    base_dir: Path | None = None
+    base_run: str | None = None
+    near_duplicate_threshold: float = 0.9
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.base_dir is None) != (self.base_run is None),
+            "curate: set exactly one of base_dir and base_run",
+        )
+        _check(bool(self.patches), "curate.patches must not be empty")
+        _check(bool(self.allowed_licences), "curate.allowed_licences must not be empty")
+        _check(
+            0 < self.near_duplicate_threshold <= 1,
+            "curate.near_duplicate_threshold must be in (0, 1]",
+        )
+
+
+@dataclass(frozen=True)
+class RenderConfig:
+    """Render a dataset as training conversations (ragdoll.finetune.traces)."""
+
+    dataset_dir: Path | None = None
+    dataset_run: str | None = None
+    #: Splits to render.
+    splits: tuple[str, ...] = SPLITS
+    #: Render only the first N records of each split.
+    limit: int | None = None
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.dataset_dir is None) != (self.dataset_run is None),
+            "render: set exactly one of dataset_dir and dataset_run",
+        )
+        _check(bool(self.splits), "render.splits must not be empty")
+        unknown = sorted(set(self.splits) - set(SPLITS))
+        _check(not unknown, f"render.splits: unknown {unknown}; known: {SPLITS}")
+        _check(self.limit is None or self.limit > 0, "render.limit must be > 0")
 
 
 @dataclass(frozen=True)
@@ -237,7 +371,10 @@ class PlanningConfig:
     max_entities: int = 32
 
     def __post_init__(self) -> None:
-        _check(0 <= self.max_rounds <= 4, "planning.max_rounds must be in [0, 4]")
+        _check(
+            0 <= self.max_rounds <= MAX_PLANNING_ROUNDS,
+            f"planning.max_rounds must be in [0, {MAX_PLANNING_ROUNDS}]",
+        )
         _check(1 <= self.query_limit <= 16, "planning.query_limit must be in [1, 16]")
         _check(1 <= self.max_entities <= 128, "planning.max_entities must be in [1, 128]")
 
@@ -295,8 +432,10 @@ class RunConfig:
     planning: PlanningConfig = field(default_factory=PlanningConfig)
     serve: ServeConfig = field(default_factory=ServeConfig)
     dataset: DatasetConfig | None = None
+    curate: CurateConfig | None = None
     eval: EvalConfig | None = None
     engine: EngineConfig | None = None
+    render: RenderConfig | None = None
 
     def __post_init__(self) -> None:
         _check(
@@ -312,9 +451,21 @@ class RunConfig:
             f"(expected {CONFIG_SCHEMA_VERSION})",
         )
         _check(
-            self.kind != "dataset" or self.dataset is not None,
-            'kind "dataset" requires a [dataset] section',
+            self.kind != "dataset" or self.dataset is not None or self.curate is not None,
+            'kind "dataset" requires a [dataset] or [curate] section',
         )
+        _check(
+            self.dataset is None
+            or self.dataset.worlds is None
+            or self.dataset.worlds.max_facts <= self.planning.query_limit,
+            "dataset.worlds.max_facts must be <= planning.query_limit, or one about query "
+            "cannot return every fact of an entity",
+        )
+        _check(
+            self.dataset is None or self.curate is None,
+            "[dataset] and [curate] are separate runs; use one of them",
+        )
+
         _check(
             self.kind != "eval" or self.eval is not None, 'kind "eval" requires an [eval] section'
         )

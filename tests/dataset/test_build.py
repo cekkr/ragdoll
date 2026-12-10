@@ -25,7 +25,13 @@ def test_build_toy_dataset(monkeypatch, tmp_path, capsys):
     }
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["validation"]["ok"] is True
-    assert manifest["formats"] == {"record_schema": 1, "context": 1, "prompt": 1, "kg": 1}
+    assert manifest["formats"] == {
+        "record_schema": 2,
+        "context": 1,
+        "prompt": 1,
+        "kg": 1,
+        "planning": 1,
+    }
     for split, entry in manifest["files"].items():
         path = run_dir / entry["path"]
         assert entry["sha256"] == file_sha256(path)

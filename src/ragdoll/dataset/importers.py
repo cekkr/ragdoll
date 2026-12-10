@@ -1,0 +1,306 @@
+"""Importers: external datasets converted into ragdoll records.
+
+Each importer reads a file the user downloaded (ragdoll never fetches data)
+and yields records in the shared schema, so imported examples are rendered,
+validated, curated and replayed exactly like generated ones. The registry
+:data:`IMPORTERS` records, per format, where the data comes from and its
+licence. A licence marked verified was read from the dataset's own page; an
+importer without one refuses to run until the config states the licence
+(``[[dataset.imports]] licence``), after the user checked the terms.
+
+Formats (``ragdoll.config.IMPORT_FORMATS``):
+
+``musique``
+    MuSiQue (Trivedi et al., TACL 2022), JSON Lines as distributed
+    (``musique_ans_v1.0_*.jsonl`` / ``musique_full_v1.0_*.jsonl``): ``id``,
+    ``paragraphs`` (``idx``, ``title``, ``paragraph_text``, ``is_supporting``),
+    ``question``, ``question_decomposition`` (``id``, ``question``,
+    ``answer``, ``paragraph_support_idx``), ``answer``, ``answer_aliases``,
+    ``answerable`` (absent means answerable). Each example becomes a
+    ``query_trace`` record with pattern ``decomposed``: its paragraphs are the
+    chunks of a per-example graph (one source per title), the first context is
+    empty, and each planning round searches with one sub-question, ``#k``
+    replaced by the answer of step ``k`` (``A >> B`` becomes ``A B``),
+    expecting the step's supporting paragraph. Unanswerable examples end with
+    the refusal. Search results are store-specific, so these traces are only
+    proven by replay (``ragdoll.finetune.traces``).
+
+Patching on import: ``counterfactual = true`` replaces every name-like answer
+(and alias) by an invented name throughout the example — paragraphs,
+question, sub-questions, answer — so the model cannot answer from memory
+(the Faithfulness-QA idea). Examples whose substituted step answers no longer
+appear in their supporting paragraph are skipped. The substitutions are kept
+in ``provenance.params`` and the record's lineage.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ragdoll.config import ImportConfig
+from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite
+from ragdoll.knowledge import Chunk, KnowledgeGraph, Source
+from ragdoll.records import Provenance, Record, Trace, TraceRound
+
+GENERATOR = "ragdoll.dataset.importers"
+#: Bump when converted questions, answers, graphs or traces change.
+GENERATOR_VERSION = "1"
+
+
+class ImportFailed(ValueError):
+    """An import cannot run: missing file, unknown licence, malformed input."""
+
+
+@dataclass(frozen=True)
+class Importer:
+    format: str
+    title: str
+    url: str
+    #: Verified licence of the data, or None when it must come from the config.
+    licence: str | None
+    #: Where the licence was read.
+    licence_evidence: str
+    convert: Callable[[ImportConfig, str], Iterator[tuple[Record | None, str]]]
+
+
+def import_records(config: ImportConfig) -> tuple[list[Record], dict[str, Any]]:
+    """Records converted from one import, and what happened (counts, skips)."""
+    importer = IMPORTERS[config.format]
+    licence = resolve_licence(importer, config)
+    if not config.path.is_file():
+        raise ImportFailed(
+            f"{config.format}: {config.path} not found; download it from {importer.url}"
+        )
+    records: list[Record] = []
+    outcomes: Counter[str] = Counter()
+    for record, outcome in importer.convert(config, licence):
+        outcomes[outcome] += 1
+        if record is not None:
+            records.append(record)
+    stats = {
+        "format": config.format,
+        "path": str(config.path),
+        "licence": licence,
+        "licence_verified": importer.licence is not None,
+        "counterfactual": config.counterfactual,
+        "limit": config.limit,
+        "records": len(records),
+        "outcomes": dict(sorted(outcomes.items())),
+        "generator": GENERATOR,
+        "generator_version": GENERATOR_VERSION,
+    }
+    return records, stats
+
+
+def resolve_licence(importer: Importer, config: ImportConfig) -> str:
+    if importer.licence is None:
+        if config.licence is None:
+            raise ImportFailed(
+                f"{config.format}: no verified licence is recorded for {importer.title}; check "
+                f"its terms ({importer.url}) and set licence in [[dataset.imports]]"
+            )
+        return config.licence
+    if config.licence is not None and config.licence != importer.licence:
+        raise ImportFailed(
+            f"{config.format}: licence {config.licence!r} differs from the verified "
+            f"{importer.licence!r} ({importer.licence_evidence})"
+        )
+    return importer.licence
+
+
+def _lines(path: Path, limit: int | None) -> Iterator[tuple[int, dict[str, Any]]]:
+    with path.open(encoding="utf-8") as handle:
+        count = 0
+        for number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            if limit is not None and count >= limit:
+                return
+            count += 1
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ImportFailed(f"{path}:{number}: invalid JSON: {exc.msg}") from exc
+            if not isinstance(data, dict):
+                raise ImportFailed(f"{path}:{number}: expected a JSON object")
+            yield number, data
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._") or "x"
+
+
+# -- MuSiQue -----------------------------------------------------------------
+
+MUSIQUE_URL = "https://github.com/StonyBrookNLP/musique"
+_HASH_RE = re.compile(r"#(\d+)")
+
+
+def _musique(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
+    for number, data in _lines(config.path, config.limit):
+        try:
+            yield _musique_record(data, licence, config.counterfactual)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ImportFailed(f"{config.path}:{number}: malformed MuSiQue example: {exc}") from exc
+
+
+def _musique_record(
+    data: Mapping[str, Any], licence: str, counterfactual: bool
+) -> tuple[Record | None, str]:
+    source_id = str(data["id"])
+    paragraphs = sorted(data["paragraphs"], key=lambda p: int(p["idx"]))
+    steps = list(data["question_decomposition"])
+    answerable = bool(data.get("answerable", True))
+    question = str(data["question"])
+    answer = str(data["answer"])
+    aliases = [str(a) for a in data.get("answer_aliases", ())]
+    texts = {int(p["idx"]): str(p["paragraph_text"]) for p in paragraphs}
+    step_questions = [str(s["question"]) for s in steps]
+    step_answers = [str(s["answer"]) for s in steps]
+    supports = [s.get("paragraph_support_idx") for s in steps]
+    if answerable and any(s is None or int(s) not in texts for s in supports):
+        return None, "skipped_missing_support"
+
+    substitutions: dict[str, str] = {}
+    if counterfactual:
+        substitutions = _counterfactual_names(source_id, [*step_answers, answer, *aliases])
+        if not substitutions:
+            return None, "skipped_no_names"
+        sub = _substituter(substitutions)
+        texts = {k: sub(v) for k, v in texts.items()}
+        question, answer = sub(question), sub(answer)
+        step_questions = [sub(q) for q in step_questions]
+        step_answers = [sub(a) for a in step_answers]
+        if answerable and any(
+            a.lower() not in texts[int(s)].lower() for a, s in zip(step_answers, supports)
+        ):
+            return None, "skipped_counterfactual_unverified"
+
+    titles: dict[str, str] = {}
+    for p in paragraphs:
+        titles.setdefault(str(p["title"]), f"s{len(titles):02d}")
+    sources = tuple(
+        Source(id=sid, title=title, licence=licence, uri=MUSIQUE_URL)
+        for title, sid in titles.items()
+    )
+    chunks = tuple(
+        Chunk(id=f"c{int(p['idx']):02d}", source=titles[str(p["title"])], text=texts[int(p["idx"])])
+        for p in paragraphs
+    )
+    graph = KnowledgeGraph(
+        id=f"musique-{slug(source_id)}", version="1.0", sources=sources, chunks=chunks
+    )
+
+    rounds = []
+    resolved = []
+    for index, step_question in enumerate(step_questions):
+        text = _resolve(step_question, step_answers)
+        resolved.append(text)
+        support = supports[index]
+        expect = (f"c{int(support):02d}",) if answerable and support is not None else ()
+        rounds.append(
+            TraceRound({"action": "query", "queries": [{"op": "search", "text": text}]}, expect)
+        )
+    rounds.append(TraceRound({"action": "answer"}))
+
+    if answerable:
+        citations = tuple(dict.fromkeys(f"c{int(s):02d}" for s in supports))
+        found = "; ".join(
+            f"{q if q.endswith('?') else q + ':'} {a} {cite(f'c{int(s):02d}')}"
+            for q, a, s in zip(resolved, step_answers, supports)
+        )
+        reply = f"{found}. The answer is {answer}."
+        keys: tuple[str, ...] = (answer,)
+    else:
+        citations, reply, keys = (), NOT_IN_CONTEXT, ()
+
+    lineage: tuple[Mapping[str, Any], ...] = ()
+    if counterfactual:
+        lineage = (
+            {
+                "op": "counterfactual",
+                "patch": "import",
+                "author": GENERATOR,
+                "reason": "answer entities replaced by invented names",
+            },
+        )
+    record = Record(
+        id=f"mq.{slug(source_id)}" + (".cf" if counterfactual else ""),
+        task_type="query_trace",
+        split="train",
+        group=f"musique-{slug(source_id)}",
+        question=question,
+        answer=reply,
+        answerable=answerable,
+        context=ContextBundle.from_graph(graph, ()),
+        provenance=Provenance(
+            generator=GENERATOR,
+            generator_version=GENERATOR_VERSION,
+            source=f"musique:{source_id}",
+            licence=licence,
+            params={
+                "format": "musique",
+                "counterfactual": counterfactual,
+                **({"substitutions": substitutions} if substitutions else {}),
+            },
+            lineage=lineage,
+        ),
+        citations=citations,
+        answer_keys=keys,
+        trace=Trace(pattern="decomposed", graph=graph, rounds=tuple(rounds)),
+    )
+    return record, "converted" if answerable else "converted_unanswerable"
+
+
+def _resolve(question: str, answers: list[str]) -> str:
+    """A sub-question with ``#k`` replaced by answer ``k`` (``A >> B`` -> ``A B``)."""
+    text = _HASH_RE.sub(lambda m: answers[int(m.group(1)) - 1], question)
+    if " >> " in text:
+        head, _, tail = text.partition(" >> ")
+        text = f"{head.strip()} {tail.strip()}"
+    return text.strip()
+
+
+_NAME_LIKE = re.compile(r"^[A-Z][^\d]*[A-Za-z]$")
+_SYLLABLES = ("ka", "lo", "mir", "ven", "dra", "sul", "tor", "nel", "rav", "zen", "bri", "qua")
+
+
+def _counterfactual_names(seed: str, answers: list[str]) -> dict[str, str]:
+    """Invented replacements for name-like answers (capitalised, no digits)."""
+    rng = random.Random(f"counterfactual:{seed}")
+    out: dict[str, str] = {}
+    for answer in sorted(set(answers), key=len, reverse=True):
+        if not _NAME_LIKE.match(answer) or len(answer) < 3 or answer in out:
+            continue
+        words = answer.split()
+        fake = " ".join(
+            "".join(rng.choice(_SYLLABLES) for _ in range(rng.randint(2, 3))).capitalize()
+            for _ in words
+        )
+        out[answer] = fake
+    return out
+
+
+def _substituter(substitutions: Mapping[str, str]) -> Callable[[str], str]:
+    names = sorted(substitutions, key=len, reverse=True)
+    pattern = re.compile("|".join(rf"(?<!\w){re.escape(n)}(?!\w)" for n in names))
+    return lambda text: pattern.sub(lambda m: substitutions[m.group(0)], text)
+
+
+IMPORTERS: dict[str, Importer] = {
+    "musique": Importer(
+        format="musique",
+        title="MuSiQue",
+        url=MUSIQUE_URL,
+        licence="CC-BY-4.0",
+        licence_evidence="README, section Data: distributed under a CC BY 4.0 License",
+        convert=_musique,
+    ),
+}

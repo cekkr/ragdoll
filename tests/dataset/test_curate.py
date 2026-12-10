@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ragdoll import paths
+from ragdoll.config import run_config_from_dict
+from ragdoll.dataset import build, curate
+from ragdoll.dataset.curate import PatchError, apply_patches, read_patches
+from ragdoll.records import read_records, split_path
+
+
+@pytest.fixture
+def dataset_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    config = run_config_from_dict(
+        {
+            "name": "w",
+            "kind": "dataset",
+            "seed": 2,
+            "dataset": {"allowed_licences": ["Apache-2.0"], "worlds": {"count": 3, "questions": 1}},
+        }
+    )
+    run_dir, ok = build.build(config)
+    assert ok
+    return run_dir
+
+
+def records_of(run_dir):
+    return [
+        r for s in ("train", "validation", "test") for r in read_records(split_path(run_dir, s))
+    ]
+
+
+def write_patches(path, patches):
+    path.write_text("".join(json.dumps(p) + "\n" for p in patches))
+    return path
+
+
+def patch(pid, op, **fields):
+    return {"patch": pid, "op": op, "author": "agent:test", "reason": "test", **fields}
+
+
+def test_apply_edit_variant_drop_add(dataset_dir, tmp_path):
+    records = records_of(dataset_dir)
+    chain = next(r for r in records if r.trace is not None and r.trace.pattern == "chain")
+    known = next(r for r in records if r.trace is not None and r.trace.pattern == "known")
+    added = dict(known.to_dict(), id="added.1", question="A new question?")
+    path = write_patches(
+        tmp_path / "p.jsonl",
+        [
+            patch("p1", "edit", record=chain.id, set={"question": "Rephrased?"}),
+            patch("p2", "variant", record=chain.id, id=f"{chain.id}.v1", set={"question": "Q2?"}),
+            patch("p3", "drop", record=known.id),
+            patch("p4", "add", record=added),
+            patch("p5", "edit", record="no-such-record", set={"question": "x"}),
+            patch("p1", "drop", record=chain.id),
+            patch("p6", "edit", record=chain.id, set={"group": "elsewhere"}),
+            patch("p7", "edit", record=chain.id, set={"rounds": [{"reply": {"action": "x"}}]}),
+        ],
+    )
+    out, statuses = apply_patches(records, read_patches(path))
+    status = {s["patch"] + str(i): s["status"] for i, s in enumerate(statuses)}
+    assert list(status.values()) == ["applied"] * 4 + ["rejected"] * 4
+    by_id = {r.id: r for r in out}
+    assert by_id[chain.id].question == "Rephrased?"
+    assert by_id[chain.id].provenance.lineage[-1]["patch"] == "p1"
+    variant = by_id[f"{chain.id}.v1"]
+    assert variant.group == chain.group and variant.split == chain.split
+    assert variant.provenance.lineage[-1]["parent"] == chain.id
+    assert known.id not in by_id
+    assert by_id["added.1"].split == known.split  # inherits its group's split
+
+
+def test_read_patches_rejects_malformed(tmp_path):
+    path = write_patches(tmp_path / "p.jsonl", [{"patch": "p1", "op": "edit"}])
+    with pytest.raises(PatchError, match="author"):
+        read_patches(path)
+    path = write_patches(tmp_path / "p.jsonl", [patch("p1", "rewrite")])
+    with pytest.raises(PatchError, match="op must be"):
+        read_patches(path)
+
+
+def test_curate_cli_writes_a_child_dataset(dataset_dir, tmp_path, capsys):
+    record = next(r for r in records_of(dataset_dir) if r.trace is not None)
+    path = write_patches(
+        tmp_path / "p.jsonl",
+        [patch("p1", "variant", record=record.id, id=f"{record.id}.v1", set={"question": "Q?"})],
+    )
+    config = tmp_path / "curate.toml"
+    config.write_text(
+        'name = "w-curated"\nkind = "dataset"\n[curate]\n'
+        f'base_dir = "{dataset_dir}"\npatches = ["{path}"]\nallowed_licences = ["Apache-2.0"]\n'
+    )
+    assert curate.main([str(config)]) == 0
+    (child,) = (tmp_path / "runs").glob("dataset/*-w-curated")
+    manifest = json.loads((child / "manifest.json").read_text())
+    parent = json.loads((dataset_dir / "manifest.json").read_text())
+    assert manifest["parent"]["dataset_version"] == parent["dataset_version"]
+    assert manifest["sources"][-1]["applied"] == 1 and manifest["validation"]["ok"]
+    assert len(records_of(child)) == len(records_of(dataset_dir)) + 1
+
+    bad = write_patches(tmp_path / "bad.jsonl", [patch("p9", "drop", record="nope")])
+    text = config.read_text().replace(str(path), str(bad)).replace("w-curated", "w-curated-2")
+    config.write_text(text)  # another name: two runs in one second must not collide
+    assert curate.main([str(config)]) == 1
+    assert "rejected p9" in capsys.readouterr().out
+
+
+def test_example_patches_apply_to_the_example_worlds_dataset(monkeypatch, tmp_path):
+    from ragdoll.config import load_run_config
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path))
+    configs = paths.REPO_ROOT / "configs"
+    _, ok = build.build(load_run_config(configs / "worlds-dataset.toml"))
+    assert ok
+    run_dir, ok = curate.curate(load_run_config(configs / "worlds-curate.toml"))
+    statuses = json.loads((run_dir / "patches.json").read_text())["patches"]
+    assert ok and [s["status"] for s in statuses] == ["applied"] * 3
