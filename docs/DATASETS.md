@@ -73,4 +73,7 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 
 ## Next sources (not implemented)
 
+Ordered plan and source references with licence status: [`DATASETS_NEXT.md`](DATASETS_NEXT.md).
+
+
 From the roadmap document: BREAK/QDMR (decomposition), KQA Pro and GrailQA (semantic graph queries; their programs would map to `about`/`search` chains), ProofWriter and EntailmentBank (deduction over supplied facts), ClariQ/QReCC (clarification and query rewriting), AgentSim/ASQ (agent traces), Faithfulness-QA and ClashEval (counterfactual and conflicting evidence). Each needs a verified licence and an importer in `ragdoll.dataset.importers`; ProofWriter's licence and original file layout could not be confirmed yet.

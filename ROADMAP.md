@@ -27,6 +27,8 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 
 Exit criteria: a versioned dataset with train/validation/test splits, a validation report, and full provenance, produced by one reproducible command.
 
+Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`](docs/DATASETS_NEXT.md).
+
 - [x] **Knowledge model.** `ragdoll.knowledge`: sources (with licence), entities, facts (literal value or object entity), procedures as branching step graphs with preconditions, chunks; JSON format v1 with full validation; toy KG in `examples/toy-kg.json`. Step *outcomes* and fact validity dates (for stale/conflicting cases) are not modelled yet.
 - [x] **Record schema (versioned, shared).** `ragdoll.records` v1, JSONL, context stored as a subgraph; implemented: fact QA, multi-hop, procedure, unanswerable. Task types at minimum:
   - fact QA grounded in retrieved graph context;

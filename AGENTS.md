@@ -372,7 +372,7 @@ Example patch file [`worlds-example.jsonl`](examples/patches/worlds-example.json
 
 ### [`docs/`](docs)
 
-[`DATASETS.md`](docs/DATASETS.md) — the trace datasets, pipeline, patch format and rules for agents improving datasets. [`ROADMAP_datasets_creation.md`](docs/ROADMAP_datasets_creation.md) — the research notes on candidate datasets and training stages this work follows.
+[`DATASETS.md`](docs/DATASETS.md) — the trace datasets, pipeline, patch format and rules for agents improving datasets. [`DATASETS_NEXT.md`](docs/DATASETS_NEXT.md) — ordered next steps for dataset creation, the formats in force, and stable source references with licence status. [`ROADMAP_datasets_creation.md`](docs/ROADMAP_datasets_creation.md) — the research notes on candidate datasets and training stages this work follows.
 
 ### [`examples/toy-docs/`](examples/toy-docs)
 
