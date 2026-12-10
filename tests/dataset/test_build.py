@@ -80,3 +80,26 @@ def test_config_errors_exit_2(tmp_path, capsys):
     )
     assert build.main([str(config)]) == 2
     assert "cannot read knowledge graph" in capsys.readouterr().err
+
+
+def test_import_splits_restrict_assignment(tmp_path, monkeypatch):
+    from ragdoll.config import run_config_from_dict
+    from ragdoll.records import read_records, split_path
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    sample = paths.REPO_ROOT / "tests" / "data" / "musique-sample.jsonl"
+    config = run_config_from_dict(
+        {
+            "name": "held-out",
+            "kind": "dataset",
+            "dataset": {
+                "allowed_licences": ["CC-BY-4.0"],
+                "imports": [{"format": "musique", "path": str(sample), "splits": ["test"]}],
+            },
+        }
+    )
+    run_dir, ok = build.build(config)
+    assert ok
+    assert len(read_records(split_path(run_dir, "test"))) == 3
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["sources"][0]["splits"] == ["test"]

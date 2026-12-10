@@ -35,7 +35,7 @@ from collections.abc import Iterator, Sequence
 from ragdoll.config import DatasetConfig
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite, serialize_context
 from ragdoll.knowledge import Fact, KnowledgeGraph, Procedure
-from ragdoll.records import Provenance, Record
+from ragdoll.records import SPLITS, Provenance, Record
 
 GENERATOR = "ragdoll.dataset.synthetic"
 #: Bump when generated text or selection logic changes.
@@ -47,15 +47,33 @@ def kg_source_id(kg: KnowledgeGraph) -> str:
     return f"kg:{kg.id}@{kg.version}#{kg.content_hash()[:12]}"
 
 
-def assign_split(group: str, seed: int, validation_fraction: float, test_fraction: float) -> str:
-    """Deterministic split for a leakage group (stable when other groups change)."""
+def assign_split(
+    group: str,
+    seed: int,
+    validation_fraction: float,
+    test_fraction: float,
+    splits: Sequence[str] = SPLITS,
+) -> str:
+    """Deterministic split for a leakage group (stable when other groups change).
+
+    ``splits`` restricts the choice; the fractions of the allowed splits are
+    renormalized (all splits: test below ``test_fraction``, then validation).
+    """
     digest = hashlib.sha256(f"{seed}:{group}".encode()).digest()
     u = int.from_bytes(digest[:8], "big") / 2**64
-    if u < test_fraction:
-        return "test"
-    if u < test_fraction + validation_fraction:
-        return "validation"
-    return "train"
+    weights = {
+        "test": test_fraction,
+        "validation": validation_fraction,
+        "train": 1 - test_fraction - validation_fraction,
+    }
+    allowed = [s for s in ("test", "validation", "train") if s in splits]
+    total = sum(weights[s] for s in allowed)
+    edge = 0.0
+    for split in allowed:
+        edge += weights[split] / total if total > 0 else 1 / len(allowed)
+        if u < edge:
+            return split
+    return allowed[-1]
 
 
 def generate_records(kg: KnowledgeGraph, config: DatasetConfig, seed: int) -> list[Record]:

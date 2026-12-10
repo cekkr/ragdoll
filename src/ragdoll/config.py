@@ -51,7 +51,7 @@ _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 #: Evaluation modes: answer without any context, with the record's own context,
 #: or with the context the engine retrieves from its graph store.
-EVAL_MODES = ("closed_book", "with_context", "retrieved")
+EVAL_MODES = ("closed_book", "with_context", "retrieved", "planned")
 
 #: Graph store backends of the engine.
 STORE_BACKENDS = ("memory", "cheetah")
@@ -158,9 +158,19 @@ class ImportConfig:
     #: Replace answer entities by invented names everywhere in the example, so
     #: the model cannot answer from what it memorized (lineage op ``counterfactual``).
     counterfactual: bool = False
+    #: Splits the imported records may go to (by leakage group, fractions renormalized):
+    #: e.g. ``["test"]`` for a source's own held-out set, ``["train", "validation"]``
+    #: for its training set.
+    splits: tuple[str, ...] = SPLITS
 
     def __post_init__(self) -> None:
         _check(self.format in IMPORT_FORMATS, f"dataset.imports.format must be in {IMPORT_FORMATS}")
+        _check(
+            bool(self.splits)
+            and len(set(self.splits)) == len(self.splits)
+            and set(self.splits) <= set(SPLITS),
+            f"dataset.imports.splits must be distinct values of {SPLITS}",
+        )
         _check(self.limit is None or self.limit > 0, "dataset.imports.limit must be > 0")
         _check(
             self.licence is None or self.licence.strip() != "",
@@ -484,6 +494,10 @@ class RunConfig:
         _check(
             self.eval is None or "retrieved" not in self.eval.modes or self.engine is not None,
             'eval mode "retrieved" requires an [engine] section',
+        )
+        _check(
+            self.eval is None or "planned" not in self.eval.modes or self.planning.max_rounds > 0,
+            'eval mode "planned" requires [planning] max_rounds > 0',
         )
 
 

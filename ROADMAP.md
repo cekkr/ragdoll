@@ -59,7 +59,7 @@ Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`]
 
 Exit criteria: a fine-tuned model that beats the recorded baselines on the held-out test split, with a reproducible run record and an exported GGUF.
 
-- [ ] **Planning-trace metric:** score a model's planning replies against `query_trace` records (valid plan, same queries/entities, rounds used, early answer when `known`), replaying the model's own queries; per pattern.
+- [x] **Planning-trace metric:** score a model's planning replies against `query_trace` records (valid plan, same queries/entities, rounds used, early answer when `known`), replaying the model's own queries; per pattern. Done: `planned` evaluation mode (`ragdoll.finetune.evaluate`, `metrics.score_plan`), baseline in `AGENTS.md`. Next: a MuSiQue baseline (dev test split).
 - [ ] **Evaluation harness first:** metrics for answer correctness, grounding/faithfulness, citation accuracy, procedure step accuracy/order, correct refusal on insufficient context, query-generation validity; run against the GGUF and HF backends. Done: `ragdoll.finetune.evaluate` + `metrics` (answer keys, refusal, citation recall/precision/validity, step recall/order) on GGUF. Missing: LLM-as-judge faithfulness, query-generation validity, HF backend.
 - [ ] **Baselines:** unmodified reference model without retrieval, and with naive retrieval, recorded per dataset version. Recorded for the toy dataset: closed-book, gold-context and retrieved-context modes (`retrieved` uses the phase 3 engine; see AGENTS.md).
 - [ ] **Supervised fine-tuning** with parameter-efficient adapters (LoRA/QLoRA) on the BF16 base (`--with-base`).

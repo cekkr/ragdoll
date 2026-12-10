@@ -1,6 +1,7 @@
 # Mixed dataset: generated worlds + MuSiQue (plain and counterfactual).
-# Download MuSiQue yourself (https://github.com/StonyBrookNLP/musique, CC BY 4.0)
-# and put musique_ans_v1.0_train.jsonl under thirds/datasets/musique/ (ignored by git).
+# Download MuSiQue yourself (see docs/DATASETS_NEXT.md for the files, source and SHA-256)
+# into thirds/datasets/musique/ (ignored by git). MuSiQue train goes to train/validation
+# only and MuSiQue dev (no single-hop question shared with train) is the test set.
 # Run: .venv/bin/python -m ragdoll.dataset.build configs/agentic-mix.toml
 name = "agentic-mix"
 kind = "dataset"
@@ -16,12 +17,25 @@ count = 200
 format = "musique"
 path = "../thirds/datasets/musique/musique_ans_v1.0_train.jsonl"
 limit = 5000
+splits = ["train", "validation"]
 
 [[dataset.imports]]
 format = "musique"
 path = "../thirds/datasets/musique/musique_ans_v1.0_train.jsonl"
 limit = 5000
 counterfactual = true   # answer entities replaced by invented names
+splits = ["train", "validation"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_dev.jsonl"
+splits = ["test"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_dev.jsonl"
+counterfactual = true
+splits = ["test"]
 
 [planning]
 max_rounds = 5          # 4-hop MuSiQue traces: 4 query rounds + 1 answer

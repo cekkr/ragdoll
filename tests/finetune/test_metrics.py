@@ -139,5 +139,5 @@ def test_retrieved_mode_scores_against_the_retrieved_bundle(records):
     missing = ContextBundle.from_graph(kg, ["f-p2-flow"])
     assert score_answer(r, "42 kPa", mode=RETRIEVED, context=missing).context_recall == 0.0
     assert score_answer(r, answer, mode=WITH_CONTEXT).context_recall is None
-    with pytest.raises(ValueError, match="retrieved context"):
+    with pytest.raises(ValueError, match="needs the context"):
         score_answer(r, answer, mode=RETRIEVED)

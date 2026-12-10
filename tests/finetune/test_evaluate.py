@@ -153,3 +153,81 @@ def test_retrieved_mode_needs_a_retriever(dataset_dir):
     records = read_records(split_path(dataset_dir, "test"))
     with pytest.raises(ValueError, match="retrieve function"):
         evaluate.evaluate_records(records, ["retrieved"], question_oracle(dataset_dir))
+
+
+def _world_records():
+    from ragdoll.config import WorldsConfig
+    from ragdoll.dataset.worlds import generate_worlds_records
+
+    return [
+        r for r in generate_worlds_records(WorldsConfig(count=2), seed=4) if r.trace is not None
+    ]
+
+
+def trace_oracle(record, *, first_reply=None):
+    """Fake model: the trace's replies to planning prompts, the reference answer after."""
+    from ragdoll.planning import PLANNER_SYSTEM_PROMPT
+
+    replies = [r.text() for r in record.trace.rounds]
+    if first_reply is not None:
+        replies[0] = first_reply
+
+    def chat(messages):
+        planning = messages[0]["content"] == PLANNER_SYSTEM_PROMPT
+        text = replies.pop(0) if planning and replies else record.answer
+        if planning and text == record.answer:
+            text = '{"action": "answer"}'
+        return Completion(text, None, text, messages[-1]["content"], 10, 5, "stop")
+
+    return chat
+
+
+def test_planned_mode_with_the_trace_replies_scores_perfectly():
+    from ragdoll.config import PlanningConfig, RetrievalConfig
+
+    records = _world_records()
+    assert {r.trace.pattern for r in records} >= {"known", "chain", "missing"}
+    for record in records:
+        chat = trace_oracle(record)
+        plan = evaluate.trace_planner(
+            chat, RetrievalConfig(token_budget=4096), PlanningConfig(max_rounds=5)
+        )
+        metrics = evaluate.evaluate_records([record], ["planned"], chat, plan=plan)
+        cell = metrics["planned"][record.trace.pattern]
+        assert cell["first_action_correct"] == 1.0 and cell["plan_valid"] == 1.0, record.id
+        assert cell["extra_rounds"] == 0 and cell["query_errors"] == 0, record.id
+        assert cell["found_expected"] in (1.0, None), record.id
+        if record.answerable:
+            assert cell["answer_correct"] == 1.0 and cell["context_recall"] == 1.0, record.id
+        else:
+            assert cell["refusal_correct"] == 1.0, record.id
+
+
+def test_planned_mode_scores_a_model_that_answers_at_once():
+    from ragdoll.config import PlanningConfig, RetrievalConfig
+
+    record = next(r for r in _world_records() if r.trace.pattern == "chain")
+    chat = trace_oracle(record, first_reply='{"action": "answer"}')
+    plan = evaluate.trace_planner(chat, RetrievalConfig(token_budget=4096), PlanningConfig(5))
+    predictions = []
+    metrics = evaluate.evaluate_records(
+        [record], ["planned"], chat, plan=plan, on_prediction=predictions.append
+    )
+    cell = metrics["planned"]["chain"]
+    assert cell["first_action_correct"] == 0.0 and cell["found_expected"] == 0.0
+    assert cell["extra_rounds"] == 1 - len(record.trace.rounds)
+    assert predictions[0]["pattern"] == "chain" and predictions[0]["plan_errors"] == []
+
+
+def test_planned_mode_needs_a_plan_function_and_skips_non_traces(dataset_dir):
+    with pytest.raises(ValueError, match="plan function"):
+        evaluate.evaluate_records([], ["planned"], oracle(dataset_dir))
+    records = read_records(split_path(dataset_dir, "test"))
+    plan = evaluate.trace_planner(oracle(dataset_dir), *_configs())
+    assert evaluate.evaluate_records(records, ["planned"], oracle(dataset_dir), plan=plan) == {}
+
+
+def _configs():
+    from ragdoll.config import PlanningConfig, RetrievalConfig
+
+    return RetrievalConfig(), PlanningConfig(max_rounds=2)

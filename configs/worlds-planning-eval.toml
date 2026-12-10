@@ -1,0 +1,19 @@
+# Planning-trace evaluation: on each query_trace record of the latest worlds-dataset
+# test split, the model runs the engine planner on the record's trace graph from its
+# first context, then answers from what its queries found. Metrics per trace pattern.
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/worlds-planning-eval.toml
+name = "worlds-planning-eval"
+kind = "eval"
+
+[eval]
+dataset_run = "worlds-dataset"
+split = "test"
+modes = ["planned"]
+
+[retrieval]
+token_budget = 4096  # as in worlds-render.toml, so prompts match the rendered training data
+
+[planning]
+max_rounds = 5       # worlds traces have at most 4 rounds (3 hops + answer)
+query_limit = 5
+max_entities = 32

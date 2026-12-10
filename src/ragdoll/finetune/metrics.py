@@ -16,13 +16,26 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
     step_recall        share of expected procedure steps cited
     step_order         longest common subsequence of expected and cited step
                        order, divided by the number of expected steps
-    context_recall     retrieved mode only: share of required citations the
-                       retrieved context contains (a retrieval miss caps the
+    context_recall     retrieved and planned modes: share of required citations
+                       the final context contains (a retrieval miss caps the
                        answer, whatever the model does)
 
+Planned mode only (``score_plan``; the model ran the planner on a trace graph):
+
+    first_action_correct the first reply has the trace's first action
+                       (``answer`` at once on ``known``, ``query`` otherwise)
+    plan_valid         every reply parsed as a plan
+    query_errors       queries skipped as invalid or repeated, per record
+    extra_rounds       planning rounds run minus the trace's rounds (negative:
+                       stopped early)
+    found_expected     share of the ids the trace's rounds expect that the
+                       model's queries returned
+
 Modes: ``closed_book`` (question only), ``with_context`` (the record's gold
-context plus distractors) and ``retrieved`` (what the engine retrieved for the
-question; citations are checked against that bundle).
+context plus distractors), ``retrieved`` (what the engine retrieved for the
+question; citations are checked against that bundle) and ``planned`` (a
+``query_trace`` record: the model plans its own queries on the trace graph from
+the record's first context, then answers from what it found).
 
 Refusal detection and answer-key matching are deliberately simple string
 checks; they are recorded per prediction so a grader (LLM-as-judge, Planned)
@@ -33,7 +46,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -44,7 +57,10 @@ from ragdoll.records import Record
 CLOSED_BOOK = "closed_book"
 WITH_CONTEXT = "with_context"
 RETRIEVED = "retrieved"
-MODES = (CLOSED_BOOK, WITH_CONTEXT, RETRIEVED)
+PLANNED = "planned"
+MODES = (CLOSED_BOOK, WITH_CONTEXT, RETRIEVED, PLANNED)
+#: Modes scored against a context the engine assembled (passed to ``score_answer``).
+ASSEMBLED = (RETRIEVED, PLANNED)
 
 REFUSAL_PATTERNS = tuple(
     re.compile(p)
@@ -72,6 +88,11 @@ class Score:
     step_recall: float | None
     step_order: float | None
     context_recall: float | None = None
+    first_action_correct: bool | None = None
+    plan_valid: bool | None = None
+    query_errors: int | None = None
+    extra_rounds: int | None = None
+    found_expected: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -107,9 +128,9 @@ def score_answer(
     """
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
-    if mode == RETRIEVED and context is None:
-        raise ValueError("retrieved mode needs the retrieved context")
-    bundle = {CLOSED_BOOK: None, WITH_CONTEXT: record.context, RETRIEVED: context}[mode]
+    if mode in ASSEMBLED and context is None:
+        raise ValueError(f"{mode} mode needs the context the model was shown")
+    bundle = record.context if mode == WITH_CONTEXT else context if mode in ASSEMBLED else None
     refused = is_refusal(answer)
     cited = extract_citations(answer)
     norm = normalize(answer)
@@ -153,7 +174,7 @@ def score_answer(
         step_recall = len(set(cited_steps)) / len(record.steps)
         step_order = lcs_length(record.steps, cited_steps) / len(record.steps)
     context_recall = None
-    if mode == RETRIEVED and record.answerable and record.citations:
+    if mode in ASSEMBLED and record.answerable and record.citations:
         context_recall = sum(1 for c in record.citations if c in citable) / len(record.citations)
     return Score(
         answer_correct=answer_correct,
@@ -168,6 +189,26 @@ def score_answer(
     )
 
 
+def score_plan(record: Record, rounds: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Planning metrics of a model's ``rounds`` (``Retrieval.rounds``) on ``record``'s trace."""
+    if record.trace is None:
+        raise ValueError(f"{record.id}: planned mode needs a query trace")
+    trace = record.trace.rounds
+    first = rounds[0]["plan"] if rounds else None
+    plan_errors = [e for r in rounds for e in r["errors"] if e.startswith("plan:")]
+    returned = {i for r in rounds for q in r["queries"] for i in q["ids"]}
+    expected = [i for step in trace for i in step.expect]
+    return {
+        "first_action_correct": first is not None and first["action"] == trace[0].action,
+        "plan_valid": not plan_errors,
+        "query_errors": sum(len(r["errors"]) for r in rounds) - len(plan_errors),
+        "extra_rounds": len(rounds) - len(trace),
+        "found_expected": (
+            sum(1 for i in expected if i in returned) / len(expected) if expected else None
+        ),
+    }
+
+
 METRIC_FIELDS = (
     "answer_correct",
     "refused",
@@ -178,6 +219,11 @@ METRIC_FIELDS = (
     "step_recall",
     "step_order",
     "context_recall",
+    "first_action_correct",
+    "plan_valid",
+    "query_errors",
+    "extra_rounds",
+    "found_expected",
 )
 
 

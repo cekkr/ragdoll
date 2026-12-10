@@ -117,3 +117,13 @@ def test_task_type_selection_and_source_id(kg):
     assert {r.task_type for r in records} == {"procedure"}
     assert all(r.context.items == (r.group,) for r in records)
     assert kg_source_id(kg) == f"kg:toy-brennmoor@1#{kg.content_hash()[:12]}"
+
+
+def test_assign_split_restricted_to_allowed_splits():
+    groups = [f"g{i}" for i in range(400)]
+    full = [assign_split(g, 3, 0.15, 0.25) for g in groups]
+    assert full == [assign_split(g, 3, 0.15, 0.25, ("train", "validation", "test")) for g in groups]
+    assert {assign_split(g, 3, 0.15, 0.25, ("test",)) for g in groups} == {"test"}
+    no_test = [assign_split(g, 3, 0.15, 0.25, ("train", "validation")) for g in groups]
+    assert set(no_test) == {"train", "validation"}
+    assert 0.1 < no_test.count("validation") / len(groups) < 0.3  # 0.15 / 0.75 = 0.2

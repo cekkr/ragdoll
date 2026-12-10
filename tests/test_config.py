@@ -349,6 +349,15 @@ def test_dataset_sources_curate_and_render(tmp_path):
         ({"curate": {"base_run": "w", "allowed_licences": ["MIT"]}}, "patches and/or render_run"),
         (
             {
+                "dataset": {
+                    "allowed_licences": ["MIT"],
+                    "imports": [{"format": "musique", "path": "p", "splits": ["test", "test"]}],
+                }
+            },
+            "imports.splits",
+        ),
+        (
+            {
                 "dataset": {"allowed_licences": ["MIT"], "kg_path": "k"},
                 "curate": {"base_run": "w", "patches": ["p"], "allowed_licences": ["MIT"]},
             },
@@ -359,3 +368,11 @@ def test_dataset_sources_curate_and_render(tmp_path):
 def test_dataset_source_errors(data, message):
     with pytest.raises(ConfigError, match=message):
         run_config_from_dict({"name": "a", "kind": "dataset", **data})
+
+
+def test_planned_eval_mode_needs_planning_rounds():
+    data = {"name": "a", "kind": "eval", "eval": {"dataset_run": "d", "modes": ["planned"]}}
+    with pytest.raises(ConfigError, match="max_rounds > 0"):
+        run_config_from_dict(data)
+    config = run_config_from_dict({**data, "planning": {"max_rounds": 4}})
+    assert config.eval.modes == ("planned",)

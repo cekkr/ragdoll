@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -79,13 +80,17 @@ def collect(
         )
     for spec in settings.imports:
         made, stats = import_records(spec)
-        records += [_split(r, settings, seed) for r in made]
-        sources.append({"kind": "import", **stats})
+        records += [_split(r, settings, seed, spec.splits) for r in made]
+        sources.append({"kind": "import", "splits": list(spec.splits), **stats})
     return records, sources, kg
 
 
-def _split(record: Record, settings: DatasetConfig, seed: int) -> Record:
-    split = assign_split(record.group, seed, settings.validation_fraction, settings.test_fraction)
+def _split(
+    record: Record, settings: DatasetConfig, seed: int, splits: Sequence[str] = SPLITS
+) -> Record:
+    split = assign_split(
+        record.group, seed, settings.validation_fraction, settings.test_fraction, splits
+    )
     return record if record.split == split else dataclasses.replace(record, split=split)
 
 

@@ -6,8 +6,11 @@ Reads a ``kind = "eval"`` run config, loads the dataset split through the
 shared record schema (ragdoll.records; never ragdoll.dataset), runs every
 record in each mode (``closed_book``: question only; ``with_context``: the
 record's gold context plus distractors; ``retrieved``: what the engine
-retrieves from the ``[engine]`` graph, answerable records only — all rendered
-by the shared serializer), scores the
+retrieves from the ``[engine]`` graph, answerable records only; ``planned``:
+``query_trace`` records only — the model runs the engine planner on the
+record's trace graph from its first context, ``[planning] max_rounds`` rounds,
+then answers from what it found; metrics are grouped by trace pattern — all
+rendered by the shared serializer), scores the
 answers (ragdoll.finetune.metrics) and writes into ``runs/eval/<UTC>-<name>/``::
 
     run.json  predictions.jsonl  metrics.json
@@ -23,6 +26,7 @@ run: an evaluation reports numbers, it does not gate on them.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import sys
@@ -33,15 +37,24 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel, ModelLoadError
-from ragdoll.config import ConfigError, RunConfig, load_run_config
+from ragdoll.config import ConfigError, PlanningConfig, RetrievalConfig, RunConfig, load_run_config
 from ragdoll.context import ContextBundle, build_messages
 from ragdoll.dataset_files import DatasetError, check_graph, load_dataset, resolve_dataset
 from ragdoll.engine.answer import Engine
 from ragdoll.engine.ingest import IngestError, build_engine_kg
+from ragdoll.engine.planner import Planner
+from ragdoll.engine.query import QueryBudget, QueryRunner
 from ragdoll.engine.retrieval import Retrieval, Retriever, estimate_tokens
 from ragdoll.engine.session import open_store
-from ragdoll.engine.store import GraphStoreError, kg_info
-from ragdoll.finetune.metrics import RETRIEVED, WITH_CONTEXT, aggregate, score_answer
+from ragdoll.engine.store import GraphStoreError, MemoryGraphStore, kg_info
+from ragdoll.finetune.metrics import (
+    PLANNED,
+    RETRIEVED,
+    WITH_CONTEXT,
+    aggregate,
+    score_answer,
+    score_plan,
+)
 from ragdoll.paths import REPO_ROOT
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, write_json
@@ -51,6 +64,27 @@ METRICS_FILE = "metrics.json"
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
 RetrieveFn = Callable[[str], ContextBundle | Retrieval]
+PlanFn = Callable[[Record], Retrieval]
+
+
+def trace_planner(
+    chat: ChatFn,
+    retrieval: RetrievalConfig,
+    planning: PlanningConfig,
+    count_tokens: Callable[[str], int] = estimate_tokens,
+) -> PlanFn:
+    """A ``planned``-mode function: the model plans on each record's trace graph."""
+
+    def plan(record: Record) -> Retrieval:
+        if record.trace is None:
+            raise ValueError(f"{record.id}: planned mode needs a query trace")
+        store = MemoryGraphStore(record.trace.graph)
+        retriever = Retriever(store, retrieval, count_tokens=count_tokens)
+        planner = Planner(retriever, chat, planning)
+        runner = QueryRunner(store, QueryBudget())
+        return planner.plan(record.question, record.context.items, runner)
+
+    return plan
 
 
 def evaluate_records(
@@ -59,6 +93,7 @@ def evaluate_records(
     chat: ChatFn,
     *,
     retrieve: RetrieveFn | None = None,
+    plan: PlanFn | None = None,
     on_prediction: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Run and score every record in every mode; returns the aggregate metrics.
@@ -68,15 +103,27 @@ def evaluate_records(
     engine retrieves (or the whole :class:`Retrieval`, whose context size and
     planning rounds then go into the prediction); ``retrieved`` mode needs it
     and skips unanswerable records (their withheld fact is in the graph, so
-    retrieval finds it). Each prediction is passed to ``on_prediction`` as it is made.
+    retrieval finds it). ``plan`` (``trace_planner``) runs ``planned`` mode, which
+    takes only ``query_trace`` records and groups metrics by trace pattern. Each
+    prediction is passed to ``on_prediction`` as it is made.
     """
     if RETRIEVED in modes and retrieve is None:
         raise ValueError("retrieved mode needs a retrieve function")
+    if PLANNED in modes and plan is None:
+        raise ValueError("planned mode needs a plan function")
     rows = []
     for mode in modes:
         for record in records:
             context = retrieval = None
-            if mode == RETRIEVED:
+            group = record.task_type
+            if mode == PLANNED:
+                if record.trace is None:
+                    continue
+                assert plan is not None
+                retrieval = plan(record)
+                context, group = retrieval.bundle, record.trace.pattern
+                messages = build_messages(record.question, context)
+            elif mode == RETRIEVED:
                 if not record.answerable:
                     continue
                 retrieved = retrieve(record.question)
@@ -91,7 +138,10 @@ def evaluate_records(
             completion = chat(messages)
             seconds = time.perf_counter() - started
             score = score_answer(record, completion.text, mode=mode, context=context)
-            rows.append((mode, record.task_type, score))
+            if mode == PLANNED:
+                assert retrieval is not None
+                score = dataclasses.replace(score, **score_plan(record, retrieval.rounds))
+            rows.append((mode, group, score))
             if on_prediction is not None:
                 prediction = {
                     "record_id": record.id,
@@ -111,6 +161,10 @@ def evaluate_records(
                 if retrieval is not None:
                     prediction["context_tokens"] = retrieval.context_tokens
                     prediction["planning_rounds"] = len(retrieval.rounds)
+                if mode == PLANNED and retrieval is not None:
+                    prediction["pattern"] = group
+                    prediction["plan_replies"] = [r["reply"] for r in retrieval.rounds]
+                    prediction["plan_errors"] = [e for r in retrieval.rounds for e in r["errors"]]
                 on_prediction(prediction)
     return aggregate(rows)
 
@@ -145,6 +199,10 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
             count = model.count_tokens if model is not None else estimate_tokens
             retriever = Retriever(store, config.retrieval, count_tokens=count)
             retrieve = Engine(retriever, chat, config.planning).retrieve
+        plan = None
+        if PLANNED in settings.modes:
+            count = model.count_tokens if model is not None else estimate_tokens
+            plan = trace_planner(chat, config.retrieval, config.planning, count)
 
         print(f"evaluating {len(records)} {settings.split} records x {len(settings.modes)} modes")
         with (run_dir / PREDICTIONS_FILE).open("w", encoding="utf-8") as out:
@@ -156,7 +214,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 print(f"  [{prediction['mode']}] {prediction['record_id']}: {mark}")
 
             metrics = evaluate_records(
-                records, settings.modes, chat, retrieve=retrieve, on_prediction=save
+                records, settings.modes, chat, retrieve=retrieve, plan=plan, on_prediction=save
             )
     write_json(
         run_dir / METRICS_FILE,
@@ -189,6 +247,11 @@ def format_table(metrics: dict[str, dict[str, dict[str, Any]]]) -> str:
         "invalid_citations",
         "step_order",
         "context_recall",
+        "first_action_correct",
+        "plan_valid",
+        "query_errors",
+        "extra_rounds",
+        "found_expected",
     )
     header = f"{'mode':<13}{'task':<14}" + "".join(f"{c[:12]:>13}" for c in columns)
     lines = [header]
