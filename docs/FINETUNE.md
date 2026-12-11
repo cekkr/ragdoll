@@ -1,9 +1,9 @@
 # Fine-tuning on the committed release (ROCm / CUDA runbook)
 
-This is how to train the reference model on [`datasets/agentic-1k-v1`](../datasets/agentic-1k-v1) on a machine with an AMD (ROCm) or NVIDIA (CUDA) GPU, turn the result into a GGUF the engine loads, and measure it against the unmodified model on the release's held-out test split. Every step is a ragdoll CLI with a tracked config. Every output lands in a run directory with its provenance.
+This is how to train the reference model on [`datasets/agentic-1k-v2`](../datasets/agentic-1k-v2) on a machine with an AMD (ROCm) or NVIDIA (CUDA) GPU, turn the result into a GGUF the engine loads, and measure it against the unmodified model on the release's held-out test split. Every step is a ragdoll CLI with a tracked config. Every output lands in a run directory with its provenance.
 
 ```text
-datasets/agentic-1k-v1 ──sft──▶ token ids ──train──▶ LoRA adapter ──export──▶ model.gguf ──evaluate──▶ metrics ──compare──▶ table
+datasets/agentic-1k-v2 ──sft──▶ token ids ──train──▶ LoRA adapter ──export──▶ model.gguf ──evaluate──▶ metrics ──compare──▶ table
 (train+validation)       (llama.cpp tokenizer)     (BF16 base, GPU)       (merge, convert, Q4_K_M)   (test split)    (vs reference)
 ```
 
@@ -82,7 +82,7 @@ This runs in about a minute and loads only the GGUF's vocabulary, no weights. It
 - `sft.json`: counts, length statistics, left-out steps, tokenizer identity and parity samples;
 - `chat_template.jinja`.
 
-Exit 1 means some steps were left out, because a trace no longer replays or a step is longer than `max_tokens`. Read `left_out` in `sft.json` before training on it. Expected counts for `agentic-1k-v1`:
+Exit 1 means some steps were left out, because a trace no longer replays or a step is longer than `max_tokens`. Read `left_out` in `sft.json` before training on it. Expected counts for `agentic-1k-v2` (the same as for v1):
 
 | Split | Steps | Plan | Answer | Tokens | Completion tokens |
 |---|---|---|---|---|---|

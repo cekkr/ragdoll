@@ -10,7 +10,7 @@ seed = 11
 gguf_run = "agentic-1k-export"
 
 [eval]
-dataset_dir = "../datasets/agentic-1k-v1"
+dataset_dir = "../datasets/agentic-1k-v2"
 split = "test"
 modes = ["with_context", "planned"]
 

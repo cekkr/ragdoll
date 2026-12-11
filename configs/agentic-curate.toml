@@ -8,4 +8,4 @@ kind = "dataset"
 [curate]
 base_run = "agentic-mix"
 render_run = "agentic-render"
-allowed_licences = ["Apache-2.0", "CC-BY-4.0"]
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]

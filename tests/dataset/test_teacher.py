@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import pytest
 
 from ragdoll import paths
 from ragdoll.backends.gguf import Completion
-from ragdoll.config import ImportConfig, TeacherConfig, WorldsConfig, run_config_from_dict
+from ragdoll.config import (
+    ConfigError,
+    ImportConfig,
+    TeacherConfig,
+    WorldsConfig,
+    run_config_from_dict,
+)
 from ragdoll.dataset import teacher
 from ragdoll.dataset.importers import import_records
 from ragdoll.dataset.worlds import generate_worlds_records
@@ -110,7 +117,7 @@ def test_run_writes_patches_that_curate_applies(monkeypatch, tmp_path):
             "name": "d",
             "kind": "dataset",
             "dataset": {
-                "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+                "allowed_licences": ["Apache-2.0", "CC-BY-SA-4.0"],
                 "imports": [{"format": "musique", "path": str(SAMPLE), "splits": ["train"]}],
             },
         }
@@ -132,7 +139,7 @@ def test_run_writes_patches_that_curate_applies(monkeypatch, tmp_path):
     curate_config = tmp_path / "c.toml"
     curate_config.write_text(
         f'name = "c"\nkind = "dataset"\n[curate]\nbase_dir = "{dataset_dir}"\n'
-        'teacher_run = "t"\nallowed_licences = ["CC-BY-4.0"]\n'
+        'teacher_run = "t"\nallowed_licences = ["CC-BY-SA-4.0"]\n'
     )
     assert curate.main([str(curate_config)]) == 0
     (curated,) = (tmp_path / "runs").glob("dataset/*-c")
@@ -141,7 +148,6 @@ def test_run_writes_patches_that_curate_applies(monkeypatch, tmp_path):
 
 
 def test_config_refuses_test_split():
-    from ragdoll.config import ConfigError
 
     with pytest.raises(ConfigError, match="never test"):
         TeacherConfig(dataset_run="x", splits=("train", "test"))
@@ -236,7 +242,7 @@ def test_reuse_run_rechecks_recorded_replies(monkeypatch, tmp_path):
             "name": "d",
             "kind": "dataset",
             "dataset": {
-                "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+                "allowed_licences": ["Apache-2.0", "CC-BY-SA-4.0"],
                 "imports": [{"format": "musique", "path": str(SAMPLE), "splits": ["train"]}],
             },
         }
@@ -263,3 +269,37 @@ def test_reuse_run_rechecks_recorded_replies(monkeypatch, tmp_path):
     report = json.loads((run_dir / "teacher.json").read_text())
     assert report["author"] == "agent:a" and report["reused_replies_from"].endswith("-t")
     assert report["patches"] == 0 and report["checks_version"] == teacher.TEACHER_CHECKS_VERSION
+
+    # A rebuilt copy of the dataset (another directory) reuses the replies of
+    # unchanged texts without a model; a changed text goes to the model.
+    copy = tmp_path / "copy"
+    shutil.copytree(dataset_dir, copy)
+    rebuilt = run_config_from_dict(
+        {
+            "name": "t3",
+            "kind": "teacher",
+            "teacher": {"dataset_dir": str(copy), "attempts": 1, "reuse_run": "t"},
+        }
+    )
+    report = json.loads((teacher.run(rebuilt) / "teacher.json").read_text())
+    assert report["asked_model"] == [] and report["author"] == "agent:a"
+    train = copy / "train.jsonl"
+    train.write_text(train.read_text().replace("Mirela Dovan", "Mirela Dovar"))
+    asked = []
+
+    def live(messages, temperature=0.0):
+        asked.append(messages[-1]["content"])
+        return Completion("x", None, "x", "", 1, 1, "stop")
+
+    rebuilt = run_config_from_dict(
+        {
+            "name": "t4",
+            "kind": "teacher",
+            "teacher": {"dataset_dir": str(copy), "attempts": 1, "reuse_run": "t"},
+        }
+    )
+    report = json.loads(
+        (teacher.run(rebuilt, chat=live, author="agent:b") / "teacher.json").read_text()
+    )
+    assert len(report["asked_model"]) == 1 and len(asked) == 1 and "Dovar" in asked[0]
+    assert report["author"] == "agent:b"

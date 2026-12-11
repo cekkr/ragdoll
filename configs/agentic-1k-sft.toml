@@ -7,7 +7,7 @@ kind = "finetune"
 seed = 11
 
 [sft]
-dataset_dir = "../datasets/agentic-1k-v1"
+dataset_dir = "../datasets/agentic-1k-v2"
 max_tokens = 8192
 
 [retrieval]

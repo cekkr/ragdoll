@@ -1,0 +1,64 @@
+{
+  "bytes": 10900816,
+  "counts": {
+    "test": {
+      "conflicting": 12,
+      "query_trace": 188
+    },
+    "train": {
+      "conflicting": 42,
+      "query_trace": 658
+    },
+    "validation": {
+      "conflicting": 6,
+      "query_trace": 94
+    }
+  },
+  "dataset_name": "agentic-1k",
+  "dataset_version": "50bc0e086fb98a16",
+  "formats": {
+    "context": 1,
+    "kg": 1,
+    "planning": 1,
+    "prompt": 1,
+    "record_schema": 2
+  },
+  "licences": {
+    "Apache-2.0": 400,
+    "CC-BY-SA-4.0": 600
+  },
+  "name": "agentic-1k-v2",
+  "parents": [
+    {
+      "dataset_version": "1fbfb558ca85a329",
+      "name": "agentic-1k-selected"
+    },
+    {
+      "dataset_version": "f5191d9e54b74435",
+      "name": "agentic-curated"
+    },
+    {
+      "dataset_version": "0335845348ff1f96",
+      "name": "agentic-mix"
+    }
+  ],
+  "paths_relative_to": "repository root",
+  "published_from": {
+    "commit": "9b544e251cd40a7c72ab5741dc5f1410478d3dbe",
+    "dirty": true,
+    "submodules": {
+      "thirds/cheetah": "85265a8941b3e144f291a998eb5274e82d0cb7c2"
+    }
+  },
+  "published_utc": "2026-12-11T02:24:58Z",
+  "release_version": 1,
+  "replay": {
+    "conversation_format": 1,
+    "ok": true,
+    "training_steps": {
+      "test": 799,
+      "train": 2795,
+      "validation": 401
+    }
+  }
+}

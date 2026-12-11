@@ -8,7 +8,7 @@ kind = "dataset"
 seed = 11
 
 [dataset]
-allowed_licences = ["Apache-2.0", "CC-BY-4.0"]
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
 
 [dataset.worlds]
 count = 200

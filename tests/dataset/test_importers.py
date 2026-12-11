@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from ragdoll.config import ImportConfig, PlanningConfig, RetrievalConfig
 from ragdoll.context import NOT_IN_CONTEXT
-from ragdoll.dataset.importers import IMPORTERS, ImportFailed, import_records
+from ragdoll.dataset.importers import IMPORTERS, ImportFailed, import_records, wikipedia_url
 from ragdoll.dataset.validate import validate_records
 from ragdoll.finetune.traces import repair_rounds, replay_record
 
@@ -27,7 +30,7 @@ def test_registry_matches_config_formats():
 def test_musique_conversion():
     records, stats = musique()
     assert stats["outcomes"] == {"converted": 2, "converted_unanswerable": 1}
-    assert stats["licence"] == "CC-BY-4.0" and stats["licence_verified"]
+    assert stats["licence"] == "CC-BY-SA-4.0" and stats["licence_verified"]
     first = records[0]
     assert first.task_type == "query_trace" and first.trace.pattern == "decomposed"
     assert first.context.items == ()
@@ -38,8 +41,39 @@ def test_musique_conversion():
     hops = records[1].trace.rounds[0].queries[0]["text"]
     assert hops == "Orrin Lake drains into"
     assert not records[2].answerable and records[2].answer == NOT_IN_CONTEXT
-    report = validate_records(records, allowed_licences=["CC-BY-4.0"])
+    report = validate_records(records, allowed_licences=["CC-BY-SA-4.0"])
     assert report.ok, report.to_dict()["issues"]
+    # Wikipedia text: each source links to its article, for attribution.
+    source = first.trace.graph.sources[0]
+    assert source.licence == "CC-BY-SA-4.0"
+    assert source.uri == wikipedia_url(source.title)
+
+
+def test_wikipedia_url():
+    assert wikipedia_url("Halvor Bridge") == "https://en.wikipedia.org/wiki/Halvor_Bridge"
+    assert wikipedia_url("AC/DC") == "https://en.wikipedia.org/wiki/AC/DC"
+    assert wikipedia_url("Rock & Roll (song)?") == (
+        "https://en.wikipedia.org/wiki/Rock_%26_Roll_(song)%3F"
+    )
+    assert wikipedia_url("Café") == "https://en.wikipedia.org/wiki/Caf%C3%A9"
+
+
+def test_counterfactual_names_do_not_depend_on_the_hash_seed():
+    code = (
+        "from ragdoll.dataset.importers import _counterfactual_names as f;"
+        "print(f('x', ['Keith Richards', 'Rolling Stones', 'Mick Jagger', 'Brian Jones']))"
+    )
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in range(6)
+    }
+    assert len(outputs) == 1
 
 
 def test_counterfactual_replaces_names_everywhere():
@@ -121,7 +155,7 @@ def test_counterfactual_variant_is_not_a_duplicate():
     plain, _ = musique()
     variants, _ = musique(counterfactual=True)
     assert plain[0].question == variants[0].question
-    report = validate_records(plain + variants, allowed_licences=["CC-BY-4.0"])
+    report = validate_records(plain + variants, allowed_licences=["CC-BY-SA-4.0"])
     codes = {issue["code"] for issue in report.to_dict()["issues"]}
     assert not codes & {"exact_duplicate", "exact_duplicate_split"}, codes
 
@@ -171,7 +205,7 @@ def test_counterfactual_without_effect_is_skipped():
             },
         ],
     }
-    record, status = _musique_record(data, "CC-BY-4.0", True, "g")
+    record, status = _musique_record(data, "CC-BY-SA-4.0", True, "g")
     assert record is None and status == "skipped_no_names"
-    record, status = _musique_record(data, "CC-BY-4.0", False, "g")
+    record, status = _musique_record(data, "CC-BY-SA-4.0", False, "g")
     assert record is not None

@@ -25,6 +25,14 @@ Formats (``ragdoll.config.IMPORT_FORMATS``):
     the refusal. Search results are store-specific, so these traces are only
     proven by replay (``ragdoll.finetune.traces``).
 
+    Licence: MuSiQue's own work (questions, decompositions, answers) is
+    CC BY 4.0, but its paragraphs are Wikipedia text, which is CC BY-SA. A
+    licence on a collection cannot remove the share-alike terms of the text
+    in it, and CC BY material may be incorporated into CC BY-SA works, so
+    the records are CC BY-SA 4.0. Each paragraph's source points to its
+    Wikipedia article (:func:`wikipedia_url`, attribution by link as
+    Wikipedia asks reusers); ``provenance.source`` names the MuSiQue example.
+
 Patching on import: ``counterfactual = true`` replaces every name-like answer
 (and alias) by an invented name throughout the example — paragraphs,
 question, sub-questions, answer — so the model cannot answer from memory
@@ -44,6 +52,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from ragdoll.config import ImportConfig
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite
@@ -52,7 +61,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change.
-GENERATOR_VERSION = "3"
+GENERATOR_VERSION = "4"
 
 
 class ImportFailed(ValueError):
@@ -151,6 +160,14 @@ def slug(text: str) -> str:
 # -- MuSiQue -----------------------------------------------------------------
 
 MUSIQUE_URL = "https://github.com/StonyBrookNLP/musique"
+WIKIPEDIA_ARTICLE = "https://en.wikipedia.org/wiki/"
+
+
+def wikipedia_url(title: str) -> str:
+    """The English Wikipedia article a MuSiQue paragraph title names."""
+    return WIKIPEDIA_ARTICLE + quote(title.replace(" ", "_"), safe="/()_,'-.:!")
+
+
 _HASH_RE = re.compile(r"#(\d+)")
 
 
@@ -246,7 +263,7 @@ def _musique_record(
     for p in paragraphs:
         titles.setdefault(detokenize(str(p["title"])), f"s{len(titles):02d}")
     sources = tuple(
-        Source(id=sid, title=title, licence=licence, uri=MUSIQUE_URL)
+        Source(id=sid, title=title, licence=licence, uri=wikipedia_url(title))
         for title, sid in titles.items()
     )
     chunks = tuple(
@@ -362,7 +379,8 @@ def _counterfactual_names(seed: str, answers: list[str]) -> dict[str, str]:
     """Invented replacements for name-like answers (capitalised, no digits) and their surnames."""
     rng = random.Random(f"counterfactual:{seed}")
     out: dict[str, str] = {}
-    for answer in sorted(set(answers), key=len, reverse=True):
+    # Longest first, ties by text: set order varies with the string hash seed.
+    for answer in sorted(set(answers), key=lambda a: (-len(a), a)):
         if not _NAME_LIKE.match(answer) or len(answer) < 3 or answer in out:
             continue
         words = answer.split()
@@ -393,8 +411,13 @@ IMPORTERS: dict[str, Importer] = {
         format="musique",
         title="MuSiQue",
         url=MUSIQUE_URL,
-        licence="CC-BY-4.0",
-        licence_evidence="README, section Data: distributed under a CC BY 4.0 License",
+        licence="CC-BY-SA-4.0",
+        licence_evidence=(
+            "README, section Data: MuSiQue is distributed under a CC BY 4.0 License; "
+            "its paragraphs are Wikipedia text (CC BY-SA, en.wikipedia.org/wiki/"
+            "Wikipedia:Copyrights), and CC BY works may be incorporated into CC BY-SA "
+            "works (creativecommons.org/faq), so the records are CC BY-SA 4.0"
+        ),
         convert=_musique,
     ),
 }

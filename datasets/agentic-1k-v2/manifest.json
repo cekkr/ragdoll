@@ -1,0 +1,306 @@
+{
+  "counts": {
+    "test": {
+      "conflicting": 12,
+      "query_trace": 188
+    },
+    "train": {
+      "conflicting": 42,
+      "query_trace": 658
+    },
+    "validation": {
+      "conflicting": 6,
+      "query_trace": 94
+    }
+  },
+  "dataset_version": "50bc0e086fb98a16",
+  "files": {
+    "test": {
+      "bytes": 2243213,
+      "path": "test.jsonl",
+      "records": 200,
+      "sha256": "1429ed0a8eca89dc7bc3550c5e07990b2498f66a77e5b3e152ae540c8bf2b207"
+    },
+    "train": {
+      "bytes": 7623456,
+      "path": "train.jsonl",
+      "records": 700,
+      "sha256": "2467996639fe8724e59bf9582f91a3cbdfde7536c33998347a13c4dc260fc0ee"
+    },
+    "validation": {
+      "bytes": 1025743,
+      "path": "validation.jsonl",
+      "records": 100,
+      "sha256": "ff5f1fb29ecffccb143ef993e4f932634efe6eeb5fa7891a14d220b5d3960091"
+    }
+  },
+  "formats": {
+    "context": 1,
+    "kg": 1,
+    "planning": 1,
+    "prompt": 1,
+    "record_schema": 2
+  },
+  "generator": {
+    "name": "ragdoll.dataset.curate",
+    "seed": 0,
+    "version": "1"
+  },
+  "licences": [
+    "Apache-2.0",
+    "CC-BY-SA-4.0"
+  ],
+  "manifest_version": 1,
+  "name": "agentic-1k",
+  "parent": {
+    "dataset_dir": "runs/dataset/20261211T012542Z-agentic-1k-selected",
+    "dataset_version": "1fbfb558ca85a329"
+  },
+  "sources": [
+    {
+      "generator": "ragdoll.dataset.worlds",
+      "generator_version": "1",
+      "kind": "worlds",
+      "licence": "Apache-2.0",
+      "records": 3480,
+      "settings": {
+        "conflicts": 0.1,
+        "count": 200,
+        "distractors": 2,
+        "entities": 24,
+        "max_facts": 5,
+        "max_hops": 3,
+        "patterns": [
+          "known",
+          "chain",
+          "compare",
+          "missing",
+          "conflict"
+        ],
+        "questions": 3
+      }
+    },
+    {
+      "counterfactual": false,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "4",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": 5000,
+      "outcomes": {
+        "converted": 5000
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_train.jsonl",
+      "records": 5000,
+      "splits": [
+        "train",
+        "validation"
+      ]
+    },
+    {
+      "counterfactual": true,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "4",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": 5000,
+      "outcomes": {
+        "converted": 4796,
+        "skipped_counterfactual_unverified": 137,
+        "skipped_no_names": 67
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_train.jsonl",
+      "records": 4796,
+      "splits": [
+        "train",
+        "validation"
+      ]
+    },
+    {
+      "counterfactual": false,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "4",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": null,
+      "outcomes": {
+        "converted": 2417
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_dev.jsonl",
+      "records": 2417,
+      "splits": [
+        "test"
+      ]
+    },
+    {
+      "counterfactual": true,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "4",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": null,
+      "outcomes": {
+        "converted": 2327,
+        "skipped_counterfactual_unverified": 73,
+        "skipped_no_names": 17
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_dev.jsonl",
+      "records": 2327,
+      "splits": [
+        "test"
+      ]
+    },
+    {
+      "applied": 2851,
+      "generator": "ragdoll.dataset.curate",
+      "generator_version": "1",
+      "kind": "curation",
+      "patch_files": [
+        {
+          "path": "runs/finetune/20261211T012400Z-agentic-render/repairs.jsonl",
+          "sha256": "ab300152cfccafa92096fc1a39ad23ea2fda6ad83c94b79ef4c3c6f9330032d8"
+        },
+        {
+          "path": "runs/finetune/20261211T012400Z-agentic-render/drops.jsonl",
+          "sha256": "b8581f9818161e10d63cd8a8e31652968cae84e8f67e39e02c62c533dd20e43a"
+        }
+      ],
+      "rejected": 0
+    },
+    {
+      "applied": 0,
+      "generator": "ragdoll.dataset.curate",
+      "generator_version": "1",
+      "kind": "curation",
+      "patch_files": [],
+      "rejected": 0,
+      "select": {
+        "from": 15397,
+        "seed": 11,
+        "selected": 1000,
+        "shortfalls": {},
+        "size": 1000,
+        "split_targets": {
+          "test": 200,
+          "train": 700,
+          "validation": 100
+        },
+        "strata": {
+          "test": {
+            "musique:2hop": 30,
+            "musique:2hop:cf": 30,
+            "musique:3hop": 18,
+            "musique:3hop:cf": 18,
+            "musique:4hop": 12,
+            "musique:4hop:cf": 12,
+            "worlds:chain": 16,
+            "worlds:compare": 12,
+            "worlds:conflict": 12,
+            "worlds:conflicting": 12,
+            "worlds:known": 14,
+            "worlds:missing": 14
+          },
+          "train": {
+            "musique:2hop": 105,
+            "musique:2hop:cf": 105,
+            "musique:3hop": 63,
+            "musique:3hop:cf": 63,
+            "musique:4hop": 42,
+            "musique:4hop:cf": 42,
+            "worlds:chain": 56,
+            "worlds:compare": 42,
+            "worlds:conflict": 42,
+            "worlds:conflicting": 42,
+            "worlds:known": 49,
+            "worlds:missing": 49
+          },
+          "validation": {
+            "musique:2hop": 15,
+            "musique:2hop:cf": 15,
+            "musique:3hop": 9,
+            "musique:3hop:cf": 9,
+            "musique:4hop": 6,
+            "musique:4hop:cf": 6,
+            "worlds:chain": 8,
+            "worlds:compare": 6,
+            "worlds:conflict": 6,
+            "worlds:conflicting": 6,
+            "worlds:known": 7,
+            "worlds:missing": 7
+          }
+        },
+        "stratum_shares": {
+          "musique:2hop": 0.15,
+          "musique:2hop:cf": 0.15,
+          "musique:3hop": 0.09,
+          "musique:3hop:cf": 0.09,
+          "musique:4hop": 0.06,
+          "musique:4hop:cf": 0.06,
+          "worlds:chain": 0.08,
+          "worlds:compare": 0.06,
+          "worlds:conflict": 0.06,
+          "worlds:conflicting": 0.06,
+          "worlds:known": 0.07,
+          "worlds:missing": 0.07
+        }
+      }
+    },
+    {
+      "applied": 644,
+      "generator": "ragdoll.dataset.curate",
+      "generator_version": "1",
+      "kind": "curation",
+      "patch_files": [
+        {
+          "path": "runs/teacher/20261211T012551Z-agentic-1k-recheck/patches.jsonl",
+          "sha256": "57db75711b49b3a8a8f26dbbdd67a69bfcdb59c628f0c5b18e67654043416bf4"
+        },
+        {
+          "path": "datasets/patches/agentic-1k-review.jsonl",
+          "sha256": "e70d5af2d48c145e770e84e9a70fab2799ca1d1e6de500ab2ed1c8072289eb6d"
+        }
+      ],
+      "rejected": 0
+    }
+  ],
+  "trace_patterns": {
+    "test": {
+      "chain": 16,
+      "compare": 12,
+      "conflict": 12,
+      "decomposed": 120,
+      "known": 14,
+      "missing": 14
+    },
+    "train": {
+      "chain": 56,
+      "compare": 42,
+      "conflict": 42,
+      "decomposed": 420,
+      "known": 49,
+      "missing": 49
+    },
+    "validation": {
+      "chain": 8,
+      "compare": 6,
+      "conflict": 6,
+      "decomposed": 60,
+      "known": 7,
+      "missing": 7
+    }
+  },
+  "validation": {
+    "errors": 0,
+    "issues_by_code": {},
+    "ok": true,
+    "warnings": 0
+  }
+}

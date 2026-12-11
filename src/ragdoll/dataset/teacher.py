@@ -458,8 +458,9 @@ def teacher_patches(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``edit`` patches for the records of ``settings.splits`` and a summary.
 
-    With ``replies`` (record id → recorded reply texts of an earlier run) no model
-    is asked: the recorded replies are checked again, in order, with the current checks.
+    With ``replies`` (record id → recorded reply texts of an earlier run) the
+    recorded replies are checked again, in order, with the current checks; only
+    records without recorded replies are given to ``chat``.
     """
     patches: list[dict[str, Any]] = []
     counts: Counter[str] = Counter()
@@ -468,10 +469,10 @@ def teacher_patches(
         kind = kind_of(record)
         if record.split not in settings.splits or kind is None:
             continue
-        if replies is None:
+        if replies is None or record.id not in replies:
             text, attempts = rewrite(record, chat, settings)
         else:
-            recorded = list(replies.get(record.id, []))
+            recorded = list(replies[record.id])
             text, attempts = rewrite(
                 record, _replayed(recorded), settings, max_attempts=len(recorded)
             )
@@ -532,6 +533,22 @@ def recorded_replies(run_dir: Path) -> dict[str, list[str]]:
     return out
 
 
+def changed_texts(records: Sequence[Record], run_dir: Path) -> list[str]:
+    """Ids of ``records`` whose text differs from what a teacher run rewrote."""
+    rewrote: dict[str, str] = {}
+    with (run_dir / RESULTS_FILE).open(encoding="utf-8") as lines:
+        for line in lines:
+            row = json.loads(line)
+            rewrote[row["record"]] = row["original"]
+    return [
+        record.id
+        for record in records
+        if record.id in rewrote
+        and rewrote[record.id]
+        != (record.question if kind_of(record) == "question" else record.answer)
+    ]
+
+
 def run(config: RunConfig, *, chat: ChatFn | None = None, author: str | None = None) -> Path:
     """Write teacher patches for the dataset ``[teacher]`` names; ``chat`` overrides the model."""
     if config.teacher is None:
@@ -549,16 +566,26 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, author: str | None = N
     model = None
     replies = None
     reused = None
+    changed: list[str] = []
     if settings.reuse_run is not None:
         reused = latest_run("teacher", settings.reuse_run)
         if reused is None:
             raise ConfigError(f"no teacher run named {settings.reuse_run!r}")
         earlier = json.loads((reused / REPORT_FILE).read_text(encoding="utf-8"))
-        if Path(earlier["dataset_dir"]).resolve() != dataset_dir.resolve():
-            raise ConfigError(f"{reused} rewrote {earlier['dataset_dir']}, not {dataset_dir}")
         replies = recorded_replies(reused)
-        author = earlier.get("author")
-        chat = _replayed([])
+        if Path(earlier["dataset_dir"]).resolve() != dataset_dir.resolve():
+            # A rebuilt dataset reuses the replies of the texts that did not
+            # change; the changed ones go to the model like a new run.
+            for record_id in changed_texts(records, reused):
+                replies.pop(record_id, None)
+        changed = [
+            r.id
+            for r in records
+            if r.split in settings.splits and kind_of(r) is not None and r.id not in replies
+        ]
+        if not changed:
+            author = earlier.get("author")
+            chat = _replayed([])
     if chat is None:
         model = GGUFModel(config.inference, seed=config.seed)
         gguf = config.inference.resolved_gguf_path()
@@ -595,6 +622,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, author: str | None = N
             "prompt_version": TEACHER_PROMPT_VERSION,
             "checks_version": TEACHER_CHECKS_VERSION,
             "reused_replies_from": str(reused) if reused is not None else None,
+            "asked_model": changed,
             "author": author,
             "splits": list(settings.splits),
             "patches": len(patches),

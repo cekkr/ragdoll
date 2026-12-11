@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "test": {
+      "conflicting": 12,
+      "query_trace": 188
+    },
+    "train": {
+      "conflicting": 42,
+      "query_trace": 658
+    },
+    "validation": {
+      "conflicting": 6,
+      "query_trace": 94
+    }
+  },
+  "errors": 0,
+  "issues": [],
+  "issues_by_code": {},
+  "ok": true,
+  "records": 1000,
+  "warnings": 0
+}

@@ -18,7 +18,7 @@ def build_mix(tmp_path):
             "kind": "dataset",
             "seed": 1,
             "dataset": {
-                "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+                "allowed_licences": ["Apache-2.0", "CC-BY-SA-4.0"],
                 "kg_path": str(paths.REPO_ROOT / "examples" / "toy-kg.json"),
                 "worlds": {"count": 2, "questions": 1},
                 "imports": [{"format": "musique", "path": str(SAMPLE)}],
@@ -116,7 +116,7 @@ def test_render_repair_curate_render_loop(monkeypatch, tmp_path):
     config.write_text(
         'name = "c"\nkind = "dataset"\n[curate]\n'
         f'base_dir = "{dataset_dir}"\nrender_run = "r"\n'
-        'allowed_licences = ["Apache-2.0", "CC-BY-4.0"]\n'
+        'allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]\n'
     )
     assert curate.main([str(config)]) == 0
     (curated,) = (tmp_path / "runs").glob("dataset/*-c")

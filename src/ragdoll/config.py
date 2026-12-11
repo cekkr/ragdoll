@@ -277,8 +277,9 @@ class TeacherConfig:
     retry_temperature: float = 0.7
     #: At most this many records (in dataset order), for trial runs.
     limit: int | None = None
-    #: Ask no model: check again the replies recorded by the latest teacher run of this
-    #: name (on the same dataset) with the current checks.
+    #: Check again, with the current checks, the replies recorded by the latest teacher
+    #: run of this name. On a rebuilt dataset, records whose text changed since (or that
+    #: run did not try) are asked to the model; with none, no model is loaded.
     reuse_run: str | None = None
 
     def __post_init__(self) -> None:

@@ -11,8 +11,11 @@ The Python package lives in `src/ragdoll/`:
 - `ragdoll.engine` — graph queries, retrieval and the request interface
 
 A first reviewed dataset release, 1,000 query-trace records from fictional worlds
-and MuSiQue, is committed in [`datasets/agentic-1k-v1/`](datasets/agentic-1k-v1)
-(read its data card before using it).
+and MuSiQue, is committed in [`datasets/agentic-1k-v2/`](datasets/agentic-1k-v2)
+(read its data card before using it). Each record carries its own licence: the
+fictional-world records are Apache-2.0, the MuSiQue-derived ones CC BY-SA 4.0
+because they contain Wikipedia text; the repository's Apache-2.0 licence does
+not cover them.
 
 The knowledge graph backend is [cheetah](https://github.com/Geckos-Ink/cheetah),
 a git submodule in `thirds/cheetah/` (an in-process store is available too).

@@ -93,7 +93,7 @@ def test_import_splits_restrict_assignment(tmp_path, monkeypatch):
             "name": "held-out",
             "kind": "dataset",
             "dataset": {
-                "allowed_licences": ["CC-BY-4.0"],
+                "allowed_licences": ["CC-BY-SA-4.0"],
                 "imports": [{"format": "musique", "path": str(sample), "splits": ["test"]}],
             },
         }

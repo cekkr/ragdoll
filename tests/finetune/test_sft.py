@@ -42,7 +42,7 @@ def decode(ids):
 
 def build_dataset(tmp_path, imports=True):
     dataset = {
-        "allowed_licences": ["Apache-2.0", "CC-BY-4.0"],
+        "allowed_licences": ["Apache-2.0", "CC-BY-SA-4.0"],
         "worlds": {"count": 2, "questions": 1},
     }
     if imports:
