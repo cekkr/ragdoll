@@ -111,3 +111,14 @@ def test_every_trace_replays_through_the_engine_planner(records):
         rounds = record.trace.rounds if record.trace is not None else ()
         assert [s["target"] for s in plans] == [r.text() for r in rounds]
         assert replay.steps[-1]["kind"] == "answer"
+
+
+def test_distractors_include_value_facts(records):
+    # A value fact has no object; that must not exclude every value fact from the pool.
+    distractors = 0
+    for record in records:
+        if record.trace is None or record.trace.pattern != "lookup":
+            continue
+        graph = record.context.graph
+        distractors += sum(1 for i in record.context.items if graph.node(i).value is not None)
+    assert distractors > 0

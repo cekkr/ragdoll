@@ -63,7 +63,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.worlds"
 #: Bump when generated worlds, questions or answers change.
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 #: Generated content is part of this repository's output.
 LICENCE = "Apache-2.0"
 
@@ -707,7 +707,8 @@ class _Questions:
             anchors = [f for f in self.about.get(entity, []) if f.id not in needed]
             if anchors:
                 items.append(self.rng.choice(anchors).id)
-        touched = set(named) | {f.subject for f in path} | {f.object for f in path}
+        touched = set(named) | {f.subject for f in path}
+        touched |= {f.object for f in path if f.object is not None}
         pool = [
             f
             for f in self.kg.facts
