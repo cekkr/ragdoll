@@ -29,7 +29,7 @@ def imported():
 def test_supported_programs_convert_and_the_rest_are_counted(imported):
     records, stats = imported
     assert stats["outcomes"] == {
-        "converted": 9,
+        "converted": 13,
         "skipped_ambiguous": 1,  # "Velmora" names a city and a river, nothing filters
         "skipped_answer_mismatch": 1,  # KQA's answer is not the knowledge base's value
         "skipped_function_Count": 1,
@@ -125,3 +125,41 @@ def test_relation_questions_and_concept_starts(imported):
         {"op": "about", "entity": "e-c7", "relation": "object"},
     )
     assert "Ilsa Brann" in speakers.answer
+
+
+def test_and_picks_one_entity_of_a_name_by_a_relation(imported):
+    records, _ = imported
+    by_question = {r.question: r for r in records}
+    # "Velmora" names a city and a river: And keeps the one twinned with Dunmere,
+    # so every trace starts with the facts pointing to Dunmere.
+    find_velmora = {"op": "about", "entity": "e-q3", "relation": "object"}
+    twin = "f-q1-twinned-administrative-body-q3"
+
+    relation = by_question[
+        "How is the Velmora twinned with Dunmere related to the Republic of Ostara?"
+    ]
+    assert [r.queries for r in relation.trace.rounds] == [
+        (find_velmora,),
+        ({"op": "about", "entity": "e-q1"},),
+        (),
+    ]
+    assert relation.citations == (twin, "f-q1-country-q2")
+    assert relation.trace.pattern == "inverse"
+
+    compare = by_question[
+        "Which has more inhabitants, the Velmora twinned with Dunmere or Saltholm?"
+    ]
+    assert [r.queries for r in compare.trace.rounds] == [
+        (find_velmora,),
+        ({"op": "about", "entity": "e-q1"}, {"op": "about", "entity": "e-q4"}),
+        (),
+    ]
+    assert compare.trace.pattern == "compare" and twin in compare.citations
+
+    attribute = by_question["When was the Velmora twinned with Dunmere founded?"]
+    assert attribute.answer_keys == ("1803-05-02",) and twin in attribute.citations
+
+    # The hop already found the relation asked for: no further query.
+    found = by_question["How is the Velmora twinned with Dunmere related to Dunmere?"]
+    assert [r.queries for r in found.trace.rounds] == [(find_velmora,), ()]
+    assert found.citations == (twin,)

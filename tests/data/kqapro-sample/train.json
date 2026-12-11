@@ -400,5 +400,214 @@
     "inputs": []
    }
   ]
+ },
+ {
+  "question": "How is the Velmora twinned with Dunmere related to the Republic of Ostara?",
+  "answer": "country",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "twinned administrative body",
+     "backward"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "And",
+    "dependencies": [
+     1,
+     2
+    ],
+    "inputs": []
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "QueryRelation",
+    "dependencies": [
+     3,
+     4
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "Which has more inhabitants, the Velmora twinned with Dunmere or Saltholm?",
+  "answer": "Saltholm",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "twinned administrative body",
+     "backward"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "And",
+    "dependencies": [
+     1,
+     2
+    ],
+    "inputs": []
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Saltholm"
+    ]
+   },
+   {
+    "function": "SelectBetween",
+    "dependencies": [
+     3,
+     4
+    ],
+    "inputs": [
+     "population",
+     "greater"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "When was the Velmora twinned with Dunmere founded?",
+  "answer": "1803-05-02",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "twinned administrative body",
+     "backward"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "And",
+    "dependencies": [
+     1,
+     2
+    ],
+    "inputs": []
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     3
+    ],
+    "inputs": [
+     "inception"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "How is the Velmora twinned with Dunmere related to Dunmere?",
+  "answer": "twinned administrative body",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "twinned administrative body",
+     "backward"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "And",
+    "dependencies": [
+     1,
+     2
+    ],
+    "inputs": []
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "QueryRelation",
+    "dependencies": [
+     3,
+     4
+    ],
+    "inputs": []
+   }
+  ]
  }
 ]

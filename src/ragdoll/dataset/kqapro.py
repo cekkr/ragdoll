@@ -18,11 +18,18 @@ Programs this importer converts (everything else is skipped and counted as
   ``What``: one ``about`` round per ``Relate`` (``"relation": "object"`` when
   KQA follows the relation backwards), then ``about`` the last entity for
   ``QueryAttr``; pattern ``inverse`` when a hop goes backwards, else ``chain``;
-* ``SelectBetween`` of two ``Find`` (+ ``FilterConcept``) branches: one round
-  ``about`` both entities, pattern ``compare``;
-* ``QueryRelation`` of two such branches (how is A related to B?): ``about``
-  A, which returns the one fact from A to B; the answer names its predicate,
-  pattern ``chain``. KQA's answer is always the relation from A to B.
+* ``SelectBetween`` of two branches: their hops (one round each), then one
+  round ``about`` both entities, pattern ``compare``;
+* ``QueryRelation`` of two branches (how is A related to B?): their hops, then
+  ``about`` A, which returns the one fact from A to B (no query when a hop
+  already found it); the answer names its predicate, pattern ``chain``
+  (``inverse`` with a backward hop). KQA's answer is always the relation from
+  A to B.
+
+``And`` of a ``Relate`` branch and a ``Find`` branch keeps the entities of
+that name the relation reaches ("the Velmora twinned with Dunmere"): the
+trace walks the relation, so the name needs no lookup. ``And`` of two
+branches that both walked relations is skipped (``skipped_and_with_hops``).
 
 ``Find`` looks a name up among entities; only when no entity has it, among
 concepts ("lawyer", "Hebrew"), which then act as entities: facts pointing to
@@ -230,6 +237,13 @@ class _Branch:
     #: Hops as [from entity, predicate, direction, to entity (set on resolve)].
     hops: list[list[Any]] = field(default_factory=list)
 
+    @property
+    def end(self) -> str:
+        """The entity the branch resolved to (after :meth:`resolve`)."""
+        node = self.hops[-1][3] if self.hops else self.start
+        assert node is not None
+        return node
+
     def resolve(self) -> str:
         if len(self.candidates) != 1:
             raise _Skip("ambiguous")
@@ -312,6 +326,16 @@ class _Example:
             branch.hops.append([node, predicate, direction, None])
             branch.candidates = list(dict.fromkeys(found))
             return branch
+        if function == "And":
+            first, second = _copy(deps[0]), _copy(deps[1])
+            if first.hops and second.hops:
+                raise _Skip("and_with_hops")
+            # Keep the branch that walked relations: the other one only names the
+            # entity ("the Speed whose original language is Hindi").
+            base, other = (second, first) if second.hops else (first, second)
+            keep = set(other.candidates)
+            base.candidates = [e for e in base.candidates if e in keep]
+            return base
         if function == "QueryAttr":
             branch = _copy(deps[0])
             branch.resolve()
@@ -324,29 +348,21 @@ class _Example:
             first, second = _copy(deps[0]), _copy(deps[1])
             first.resolve()
             second.resolve()
-            if first.hops or second.hops:
-                raise _Skip("compare_with_hops")
-            return ("compare", first.start, second.start, inputs[0], inputs[1])
+            return ("compare", first, second, inputs[0], inputs[1])
         if function == "QueryRelation":
             first, second = _copy(deps[0]), _copy(deps[1])
             first.resolve()
             second.resolve()
-            if first.hops or second.hops:
-                raise _Skip("relation_with_hops")
-            return ("relation", first.start, second.start)
+            return ("relation", first, second)
         raise _Skip(f"function_{function}")
 
     # -- traces -------------------------------------------------------------------
 
-    def _chain(self, branch: _Branch, key: str | None) -> Record:
-        start = branch.start
-        assert start is not None
-        if not branch.hops and key is None:
-            raise _Skip("trivial")
-        needed: list[str] = []
-        queries: list[tuple[About, str]] = []
-        clauses: list[str] = []
-        path = [start]
+    def _walk(self, branch: _Branch) -> _Walk:
+        """The facts, queries and answer clauses of a branch's relation hops."""
+        assert branch.start is not None
+        walk = _Walk(path=[branch.start])
+        needed, queries, clauses, path = walk.needed, walk.queries, walk.clauses, walk.path
         for node, predicate, direction, target in branch.hops:
             if direction == "forward":
                 fact = self._relation(node, predicate, target)
@@ -357,40 +373,58 @@ class _Example:
             needed.append(fact)
             clauses.append(self._clause(fact))
             path.append(target)
-        last = path[-1]
+            walk.backward |= direction == "backward"
+        return walk
+
+    def _chain(self, branch: _Branch, key: str | None) -> Record:
+        if not branch.hops and key is None:
+            raise _Skip("trivial")
+        walk = self._walk(branch)
+        needed, queries, clauses, path = walk.needed, walk.queries, walk.clauses, walk.path
+        last = branch.end
         if key is not None:
             fact = self._value(last, key)
             queries.append((About(entity=self._eid(last)), fact))
             needed.append(fact)
             clauses.append(self._clause(fact))
         answer = _sentence(", and ".join(clauses))
-        pattern = "inverse" if any(h[2] == "backward" for h in branch.hops) else "chain"
+        pattern = "inverse" if walk.backward else "chain"
         return self._finish(
-            pattern, start, path, needed, queries, [[q] for q, _ in queries], answer
+            pattern, path[0], path, needed, queries, [[q] for q, _ in queries], answer
         )
 
-    def _relation_question(self, first: str, second: str) -> Record:
-        """How is ``first`` related to ``second``: one ``about`` on ``first``."""
+    def _relation_question(self, first_branch: _Branch, second_branch: _Branch) -> Record:
+        """How is A related to B: the hops to each, then ``about`` A for the fact to B.
+
+        When a hop already found that fact ("the Speed whose original language is
+        Hindi": how is it related to Hindi?) no further query is needed.
+        """
+        first, second = first_branch.end, second_branch.end
         if first == second:
             raise _Skip("relation_shape")
         predicates = {p for p, o in self.kb.out.get(first, ()) if o == second}
         if len(predicates) != 1:
             raise _Skip("multivalued" if predicates else "no_relation")
+        walk = self._walk(first_branch).join(self._walk(second_branch))
         fact = self._relation(first, predicates.pop(), second)
-        query = About(entity=self._eid(first))
-        answer = _sentence(self._clause(fact))
+        if fact not in walk.needed:
+            walk.queries.append((About(entity=self._eid(first)), fact))
+            walk.needed.append(fact)
+            walk.clauses.append(self._clause(fact))
         return self._finish(
-            "chain",
-            first,
-            [first, second],
-            [fact],
-            [(query, fact)],
-            [[query]],
-            answer,
-            named=[second],
+            "inverse" if walk.backward else "chain",
+            walk.path[0],
+            walk.path,
+            walk.needed,
+            walk.queries,
+            [[q] for q, _ in walk.queries],
+            _sentence(", and ".join(walk.clauses)),
+            named=[second_branch.start],
         )
 
-    def _compare(self, first: str, second: str, key: str, op: str) -> Record:
+    def _compare(self, first_branch: _Branch, second_branch: _Branch, key: str, op: str) -> Record:
+        """The hops to each entity (one round each), then ``about`` both in one round."""
+        first, second = first_branch.end, second_branch.end
         if first == second or op not in ("greater", "less"):
             raise _Skip("compare_shape")
         fa, fb = self._value(first, key), self._value(second, key)
@@ -402,18 +436,24 @@ class _Example:
         win, lose = (first, second) if (a.number > b.number) == higher else (second, first)
         wf, lf = (fa, fb) if win == first else (fb, fa)
         word = "higher" if higher else "lower"
-        answer = (
+        walk = self._walk(first_branch).join(self._walk(second_branch))
+        found = _sentence(", and ".join(walk.clauses)) + " " if walk.clauses else ""
+        answer = found + (
             f"{self.kb.name(win)} has the {word} {self._predicate(key)}: "
             f"{self.facts[wf].value} {cite(wf)}, against {self.facts[lf].value} {cite(lf)} "
             f"for {self.kb.name(lose)}."
         )
-        queries = [
-            (About(entity=self._eid(first)), fa),
-            (About(entity=self._eid(second)), fb),
-        ]
-        rounds = [[queries[0][0], queries[1][0]]]
+        values = [(About(entity=self._eid(first)), fa), (About(entity=self._eid(second)), fb)]
+        rounds = [[q] for q, _ in walk.queries] + [[q for q, _ in values]]
         return self._finish(
-            "compare", first, [first, second], [fa, fb], queries, rounds, answer, named=[second]
+            "compare",
+            walk.path[0],
+            [*walk.path, first, second],
+            [*walk.needed, fa, fb],
+            [*walk.queries, *values],
+            rounds,
+            answer,
+            named=[second_branch.start],
         )
 
     def _finish(
@@ -432,7 +472,8 @@ class _Example:
         on_path = {self._eid(p) for p in path}
         for query, _fact in queries:
             self._fill(query, needed, on_path)
-        first = [self._anchor(self._eid(n), needed, on_path) for n in (start, *named)]
+        starts = dict.fromkeys((start, *named))
+        first = list(dict.fromkeys(self._anchor(self._eid(n), needed, on_path) for n in starts))
         first += self._distractors(path)
         self.rng.shuffle(first)
         graph = self._graph()
@@ -459,7 +500,7 @@ class _Example:
             id=f"kq.{self.stem}.{self.index:06d}",
             task_type="query_trace",
             split="train",
-            group=f"kqapro-{self.stem}-{self._key(min(start, *named))}",
+            group=f"kqapro-{self.stem}-{self._key(min(starts))}",
             question=self.question,
             answer=answer,
             answerable=True,
@@ -673,6 +714,26 @@ class _Example:
             sources=sources,
             entities=entities,
             facts=tuple(self.facts[i] for i in sorted(self.facts)),
+        )
+
+
+@dataclass
+class _Walk:
+    """What walking one or two branches' relation hops needs and finds."""
+
+    path: list[str]
+    needed: list[str] = field(default_factory=list)
+    queries: list[tuple[About, str]] = field(default_factory=list)
+    clauses: list[str] = field(default_factory=list)
+    backward: bool = False
+
+    def join(self, other: _Walk) -> _Walk:
+        return _Walk(
+            path=[*self.path, *other.path],
+            needed=[*self.needed, *(f for f in other.needed if f not in self.needed)],
+            queries=[*self.queries, *other.queries],
+            clauses=[*self.clauses, *other.clauses],
+            backward=self.backward or other.backward,
         )
 
 

@@ -68,7 +68,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change.
-GENERATOR_VERSION = "6"
+GENERATOR_VERSION = "7"
 
 
 class ImportFailed(ValueError):
