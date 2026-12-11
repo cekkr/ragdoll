@@ -55,3 +55,19 @@ def test_select_takes_everything_when_small():
     kept, summary = select_records(records, SelectConfig(size=100000))
     singles = len({r.id.removesuffix(".cf") for r in records})
     assert len(kept) <= singles and summary["from"] == len(records)
+
+
+def test_kqapro_strata_by_question_kind():
+    kqapro = paths.REPO_ROOT / "tests" / "data" / "kqapro-sample" / "train.json"
+    records, _ = import_records(ImportConfig(format="kqapro", path=kqapro))
+    kinds = Counter(stratum(r) for r in records)
+    assert set(kinds) == {"kqapro:attribute", "kqapro:entity", "kqapro:relation", "kqapro:compare"}
+    assert all(k in STRATUM_SHARES for k in kinds)
+    # Relation and comparison questions are capped below the other KQA Pro kinds.
+    assert STRATUM_SHARES["kqapro:relation"] + STRATUM_SHARES["kqapro:compare"] <= 0.1
+    every = [dataclasses.replace(r, split="train") for r in records]
+    settings = SelectConfig(
+        size=len(every), seed=1, train_share=1.0, validation_share=0.0, test_share=0.0
+    )
+    kept, _ = select_records(every, settings)
+    assert len(kept) == len(every)  # every KQA Pro stratum is selectable

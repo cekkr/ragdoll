@@ -44,7 +44,7 @@ An importer whose licence has not been verified refuses to run until `licence` i
 With MuSiQue (download first, see [`DATASETS_NEXT.md`](DATASETS_NEXT.md); KQA Pro: `configs/kqapro-dataset.toml` → `configs/kqapro-render.toml`):
 
 ```bash
-.venv/bin/python -m ragdoll.dataset.build configs/agentic-mix.toml           # worlds + MuSiQue (plain, counterfactual)
+.venv/bin/python -m ragdoll.dataset.build configs/agentic-mix.toml           # worlds + MuSiQue (plain, counterfactual) + KQA Pro
 .venv/bin/python -m ragdoll.finetune.traces configs/agentic-render.toml      # replay: repairs.jsonl, drops.jsonl
 .venv/bin/python -m ragdoll.dataset.curate configs/agentic-curate.toml       # [curate] render_run applies both
 .venv/bin/python -m ragdoll.finetune.traces configs/agentic-curated-render.toml  # every trace replays
@@ -88,7 +88,7 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 
 `python -m ragdoll.dataset.teacher CONFIG` (`kind = "teacher"`) asks a chat model (default: the local reference GGUF) to rewrite template text of `train`/`validation` records — world questions into natural questions, MuSiQue answers into plain sentences — and keeps a rewrite only if `check_question` / `check_answer` find nothing wrong (see the module docstring for the list). Accepted rewrites become `edit` patches in `runs/teacher/<UTC>-<name>/patches.jsonl`; `results.jsonl` keeps every attempt with its problems, so a reviewer can see what was refused and why. `[curate] teacher_run` applies them. The checks are mechanical: they catch invented names, numbers, lost citations, dropped predicates and flipped comparisons, not every change of meaning — review a sample by hand before publishing.
 
-`[curate.select]` keeps a stratified subset (`ragdoll.dataset.select`), and `python -m ragdoll.dataset.release` copies a validated, fully replayed dataset into `datasets/<name>-v<n>/`, the only data the repository commits. Each release has a hand-written data card (`README.md`). The first release, `datasets/agentic-1k-v2`, is built by `configs/agentic-mix.toml` … `agentic-1k-select.toml` → `agentic-1k-recheck.toml` (the replies of the original `agentic-1k-teacher` run, re-checked; the model is asked only for records whose text changed) → `agentic-1k.toml` → `agentic-1k-render.toml` → `release`.
+`[curate.select]` keeps a stratified subset (`ragdoll.dataset.select`: worlds 35%, MuSiQue 45%, KQA Pro 20% with relation and comparison questions capped at 5% and 4%), and `python -m ragdoll.dataset.release` copies a validated, fully replayed dataset into `datasets/<name>-v<n>/`, the only data the repository commits. Each release has a hand-written data card (`README.md`). The first release, `datasets/agentic-1k-v2`, is built by `configs/agentic-mix.toml` … `agentic-1k-select.toml` → `agentic-1k-recheck.toml` (the replies of the original `agentic-1k-teacher` run, re-checked; the model is asked only for records whose text changed) → `agentic-1k.toml` → `agentic-1k-render.toml` → `release`. Since KQA Pro joined `agentic-mix.toml` (2026-12-12) these configs build a different mix and selection; `agentic-1k-v2` came from them at its publishing commit (`release.json`), so a next release is a new name (`agentic-1k-v3` or larger), never a rebuild of v2.
 
 ## Next sources (not implemented)
 

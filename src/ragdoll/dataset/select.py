@@ -4,12 +4,16 @@
 all patches. Splits keep their assignment (records never move between splits);
 the subset takes ``train_share`` / ``validation_share`` / ``test_share`` of
 ``size`` from the respective splits, and inside each split follows
-:data:`STRATUM_SHARES`: 40% fictional-world records over the eight trace
-patterns and the gold ``conflicting`` records, 60% MuSiQue traces over hop
-counts (2/3/4 hops at 50/30/20, deliberately more long chains than the source,
-whose replay drops remove mostly 3- and 4-hop traces), half plain and half
-counterfactual. A stratum with too few records leaves its quota to the others
-of its split.
+:data:`STRATUM_SHARES`: 35% fictional-world records over the eight trace
+patterns and the gold ``conflicting`` records, 45% MuSiQue traces over hop
+counts (2/3/4 hops at about 50/30/20, deliberately more long chains than the
+source, whose replay drops remove mostly 3- and 4-hop traces), half plain and
+half counterfactual, and 20% KQA Pro traces by question (attribute 6%, entity
+5%, relation 5%, comparison 4%: relation and comparison questions are 74% of
+the converted KQA Pro records, so their shares are capped). A stratum with
+too few records leaves its quota to the others of its split. Shares before
+KQA Pro (the ``agentic-1k-v2`` selection): worlds 40%, MuSiQue 60%; every
+selection summary records the shares it used.
 
 Records are taken in the order of ``sha256(seed:id)``, so the subset is stable
 and spread over worlds and examples. One MuSiQue example appears at most once
@@ -32,21 +36,33 @@ IMPORTERS = "ragdoll.dataset.importers"
 
 #: Target share of each stratum inside a split (shares of absent strata are renormalized).
 STRATUM_SHARES: dict[str, float] = {
-    "worlds:known": 0.05,
-    "worlds:chain": 0.05,
-    "worlds:compare": 0.04,
-    "worlds:missing": 0.05,
-    "worlds:conflict": 0.05,
-    "worlds:conflicting": 0.04,
-    "worlds:inverse": 0.04,
-    "worlds:lookup": 0.04,
-    "worlds:procedure": 0.04,
-    "musique:2hop": 0.15,
-    "musique:2hop:cf": 0.15,
-    "musique:3hop": 0.09,
-    "musique:3hop:cf": 0.09,
-    "musique:4hop": 0.06,
-    "musique:4hop:cf": 0.06,
+    "worlds:known": 0.045,
+    "worlds:chain": 0.04,
+    "worlds:compare": 0.035,
+    "worlds:missing": 0.045,
+    "worlds:conflict": 0.045,
+    "worlds:conflicting": 0.035,
+    "worlds:inverse": 0.035,
+    "worlds:lookup": 0.035,
+    "worlds:procedure": 0.035,
+    "musique:2hop": 0.11,
+    "musique:2hop:cf": 0.11,
+    "musique:3hop": 0.07,
+    "musique:3hop:cf": 0.07,
+    "musique:4hop": 0.045,
+    "musique:4hop:cf": 0.045,
+    "kqapro:attribute": 0.06,
+    "kqapro:entity": 0.05,
+    "kqapro:relation": 0.05,
+    "kqapro:compare": 0.04,
+}
+
+#: KQA Pro question kind by the program's last KoPL function.
+KQAPRO_KINDS = {
+    "QueryAttr": "attribute",
+    "What": "entity",
+    "QueryRelation": "relation",
+    "SelectBetween": "compare",
 }
 
 
@@ -59,6 +75,11 @@ def stratum(record: Record) -> str:
     if generator == IMPORTERS and record.id.startswith("mq."):
         hops = record.id[3:].split("__", 1)[0][:4]
         return f"musique:{hops}" + (":cf" if record.id.endswith(".cf") else "")
+    if generator == IMPORTERS and record.id.startswith("kq."):
+        functions = record.provenance.params.get("functions") or [""]
+        kind = KQAPRO_KINDS.get(str(functions[-1]))
+        if kind is not None:
+            return f"kqapro:{kind}"
     return f"other:{record.task_type}"
 
 
