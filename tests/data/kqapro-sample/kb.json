@@ -25,6 +25,16 @@
   "C6": {
    "name": "human settlement",
    "instanceOf": []
+  },
+  "C7": {
+   "name": "Ostaran",
+   "instanceOf": [
+    "C8"
+   ]
+  },
+  "C8": {
+   "name": "language",
+   "instanceOf": []
   }
  },
  "entities": {
@@ -198,6 +208,12 @@
     {
      "predicate": "member of political party",
      "object": "Q6",
+     "direction": "forward",
+     "qualifiers": {}
+    },
+    {
+     "predicate": "languages spoken, written or signed",
+     "object": "C7",
      "direction": "forward",
      "qualifiers": {}
     }

@@ -286,5 +286,119 @@
     ]
    }
   ]
+ },
+ {
+  "question": "How is Saltholm related to the Republic of Ostara?",
+  "answer": "country",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Saltholm"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "QueryRelation",
+    "dependencies": [
+     0,
+     1
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "What is the connection between Ilsa Brann and Ostaran?",
+  "answer": "languages spoken, written or signed",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Ilsa Brann"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Ostaran"
+    ]
+   },
+   {
+    "function": "QueryRelation",
+    "dependencies": [
+     0,
+     1
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "Who speaks Ostaran?",
+  "answer": "Ilsa Brann",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Ostaran"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "languages spoken, written or signed",
+     "backward"
+    ]
+   },
+   {
+    "function": "What",
+    "dependencies": [
+     1
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "How is Dunmere related to the Harbour Party?",
+  "answer": "member of political party",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Harbour Party"
+    ]
+   },
+   {
+    "function": "QueryRelation",
+    "dependencies": [
+     0,
+     1
+    ],
+    "inputs": []
+   }
+  ]
  }
 ]

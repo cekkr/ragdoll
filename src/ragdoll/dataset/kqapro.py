@@ -19,7 +19,15 @@ Programs this importer converts (everything else is skipped and counted as
   KQA follows the relation backwards), then ``about`` the last entity for
   ``QueryAttr``; pattern ``inverse`` when a hop goes backwards, else ``chain``;
 * ``SelectBetween`` of two ``Find`` (+ ``FilterConcept``) branches: one round
-  ``about`` both entities, pattern ``compare``.
+  ``about`` both entities, pattern ``compare``;
+* ``QueryRelation`` of two such branches (how is A related to B?): ``about``
+  A, which returns the one fact from A to B; the answer names its predicate,
+  pattern ``chain``. KQA's answer is always the relation from A to B.
+
+``Find`` looks a name up among entities; only when no entity has it, among
+concepts ("lawyer", "Hebrew"), which then act as entities: facts pointing to
+them are found with ``"relation": "object"``. ``FilterConcept`` never keeps a
+concept.
 
 Every intermediate set must be one entity (after ``FilterConcept``), every
 queried attribute must have one value, and the reply must contain KQA's
@@ -92,6 +100,7 @@ class KB:
     concept_names: dict[str, str] = field(default_factory=dict)
     concepts_of: dict[str, tuple[str, ...]] = field(default_factory=dict)
     by_name: dict[str, list[str]] = field(default_factory=dict)
+    concepts_by_name: dict[str, list[str]] = field(default_factory=dict)
     out: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     into: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     attributes: dict[str, list[_Attribute]] = field(default_factory=dict)
@@ -128,6 +137,7 @@ def load_kb(path: Path, mtime_ns: int = 0) -> KB:
         kb = KB()
         for cid, concept in data["concepts"].items():
             kb.concept_names[cid] = str(concept["name"])
+            kb.concepts_by_name.setdefault(str(concept["name"]), []).append(cid)
             kb.concepts_of[cid] = tuple(concept.get("instanceOf", ()))
         triples: set[tuple[str, str, str]] = set()
         for eid, entity in data["entities"].items():
@@ -268,17 +278,24 @@ class _Example:
             raise _Skip("no_question")
         if final[0] == "compare":
             return self._compare(*final[1:])
+        if final[0] == "relation":
+            return self._relation_question(*final[1:])
         return self._chain(*final[1:])
 
     def _run(self, function: str, inputs: list[str], deps: list[Any]) -> Any:
         if function == "Find":
-            found = list(self.kb.by_name.get(inputs[0], ()))
+            name = inputs[0]
+            found = list(self.kb.by_name.get(name) or self.kb.concepts_by_name.get(name, ()))
             if not found:
                 raise _Skip("not_found")
             return _Branch(found)
         if function == "FilterConcept":
             branch = _copy(deps[0])
-            branch.candidates = [e for e in branch.candidates if self.kb.is_a(e, inputs[0])]
+            branch.candidates = [
+                e
+                for e in branch.candidates
+                if e not in self.kb.concept_names and self.kb.is_a(e, inputs[0])
+            ]
             return branch
         if function == "Relate":
             branch = _copy(deps[0])
@@ -310,6 +327,13 @@ class _Example:
             if first.hops or second.hops:
                 raise _Skip("compare_with_hops")
             return ("compare", first.start, second.start, inputs[0], inputs[1])
+        if function == "QueryRelation":
+            first, second = _copy(deps[0]), _copy(deps[1])
+            first.resolve()
+            second.resolve()
+            if first.hops or second.hops:
+                raise _Skip("relation_with_hops")
+            return ("relation", first.start, second.start)
         raise _Skip(f"function_{function}")
 
     # -- traces -------------------------------------------------------------------
@@ -343,6 +367,27 @@ class _Example:
         pattern = "inverse" if any(h[2] == "backward" for h in branch.hops) else "chain"
         return self._finish(
             pattern, start, path, needed, queries, [[q] for q, _ in queries], answer
+        )
+
+    def _relation_question(self, first: str, second: str) -> Record:
+        """How is ``first`` related to ``second``: one ``about`` on ``first``."""
+        if first == second:
+            raise _Skip("relation_shape")
+        predicates = {p for p, o in self.kb.out.get(first, ()) if o == second}
+        if len(predicates) != 1:
+            raise _Skip("multivalued" if predicates else "no_relation")
+        fact = self._relation(first, predicates.pop(), second)
+        query = About(entity=self._eid(first))
+        answer = _sentence(self._clause(fact))
+        return self._finish(
+            "chain",
+            first,
+            [first, second],
+            [fact],
+            [(query, fact)],
+            [[query]],
+            answer,
+            named=[second],
         )
 
     def _compare(self, first: str, second: str, key: str, op: str) -> Record:
@@ -549,7 +594,8 @@ class _Example:
     def _anchor(self, eid: str, needed: Sequence[str], on_path: set[str]) -> str:
         """A fact naming ``eid`` that the question does not need: it lists the entity.
 
-        One of its own facts if it has one, else a fact pointing to it.
+        One of its own facts if it has one, else a fact pointing to it, else
+        its class (``instance of``; ``subclass of`` for a concept).
         """
         own = [f.id for f in self.facts.values() if f.subject == eid and f.id not in needed]
         if own:
@@ -574,6 +620,11 @@ class _Example:
                 continue
             if fact not in needed:
                 return fact
+        # Last: what it is (``instanceOf`` in kb.json), for concepts a superclass.
+        predicate = "subclass of" if node in self.kb.concept_names else "instance of"
+        for parent in sorted(self.kb.concepts_of.get(node, ())):
+            if self._eid(parent) not in on_path:
+                return self._relation(node, predicate, parent)
         raise _Skip("no_anchor")
 
     def _distractors(self, path: Sequence[str]) -> list[str]:

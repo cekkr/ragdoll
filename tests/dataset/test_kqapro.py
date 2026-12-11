@@ -29,10 +29,11 @@ def imported():
 def test_supported_programs_convert_and_the_rest_are_counted(imported):
     records, stats = imported
     assert stats["outcomes"] == {
-        "converted": 6,
+        "converted": 9,
         "skipped_ambiguous": 1,  # "Velmora" names a city and a river, nothing filters
         "skipped_answer_mismatch": 1,  # KQA's answer is not the knowledge base's value
         "skipped_function_Count": 1,
+        "skipped_no_relation": 1,  # nothing links Dunmere to the Harbour Party
     }
     assert stats["licence"] == "CC-BY-SA-4.0" and stats["licence_verified"]
     assert {r.trace.pattern for r in records} == {"chain", "inverse", "compare"}
@@ -69,9 +70,10 @@ def test_trace_shapes(imported):
                 about = About(entity=query["entity"], relation=query.get("relation", "subject"))
                 ids, truncated = reference_ids(graph, about)
                 assert not truncated and len(ids) <= MAX_ITEMS
-        assert all(
-            s.uri and s.uri.startswith("https://www.wikidata.org/wiki/Q") for s in graph.sources
-        )
+        for source in graph.sources:  # Wikidata items link; the sample's C ids do not
+            item = source.id.removeprefix("s-").upper()
+            wikidata = f"https://www.wikidata.org/wiki/{item}"
+            assert source.uri == (wikidata if item.startswith("Q") else None)
 
 
 def test_missing_kb_and_counterfactual_are_refused(tmp_path):
@@ -99,3 +101,27 @@ def test_kqa_val_as_the_test_split():
     assert {r.split for r in records if r.id.startswith("kq.train.")} <= {"train", "validation"}
     report = validate_records(records, allowed_licences=["CC-BY-SA-4.0"])
     assert not [i for i in report.issues if i.severity == "error"]
+
+
+def test_relation_questions_and_concept_starts(imported):
+    records, _ = imported
+    by_question = {r.question: r for r in records}
+    relation = by_question["How is Saltholm related to the Republic of Ostara?"]
+    assert relation.trace.pattern == "chain"
+    assert [r.queries for r in relation.trace.rounds] == [({"op": "about", "entity": "e-q4"},), ()]
+    assert relation.citations == ("f-q4-country-q2",) and relation.answer_keys == ("country",)
+    # Both named entities are listed before the first query.
+    listed = {e.id for e in relation.context.graph.entities}
+    assert {"e-q4", "e-q2"} <= listed
+
+    # "Ostaran" is a concept (no entity has that name): it acts as an entity, listed
+    # through its superclass when nothing else points to it.
+    to_concept = by_question["What is the connection between Ilsa Brann and Ostaran?"]
+    assert to_concept.answer_keys == ("languages spoken, written or signed",)
+    assert "f-c7-subclass-of-c8" in to_concept.context.items
+    speakers = by_question["Who speaks Ostaran?"]
+    assert speakers.trace.pattern == "inverse"
+    assert speakers.trace.rounds[0].queries == (
+        {"op": "about", "entity": "e-c7", "relation": "object"},
+    )
+    assert "Ilsa Brann" in speakers.answer

@@ -36,9 +36,9 @@ Formats (``ragdoll.config.IMPORT_FORMATS``):
 ``kqapro``
     KQA Pro (Cao et al., ACL 2022): ``train.json`` / ``val.json`` with
     ``kb.json`` next to them; converted by :mod:`ragdoll.dataset.kqapro`
-    (programs → ``about`` chains, inverse hops and comparisons over a
-    per-example graph cut from the knowledge base). Licence CC BY-SA 4.0, as
-    the authors' README states.
+    (programs → ``about`` chains, inverse hops, comparisons and relation
+    questions over a per-example graph cut from the knowledge base). Licence
+    CC BY-SA 4.0, as the authors' README states.
 
 Patching on import: ``counterfactual = true`` replaces every name-like answer
 (and alias) by an invented name throughout the example — paragraphs,
@@ -68,7 +68,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change.
-GENERATOR_VERSION = "5"
+GENERATOR_VERSION = "6"
 
 
 class ImportFailed(ValueError):
