@@ -16,19 +16,32 @@ Trace patterns (``ragdoll.records.TRACE_PATTERNS``) produced here:
               says what was found and what is missing (what the graph must learn)
     conflict  the last fact has a contradicting twin from another source: the
               answer reports both (what the graph must fix)
+    inverse   "which X has <entity> as its <relation>?": one ``about`` with
+              ``"relation": "object"`` (the facts that point to the entity),
+              optionally followed by an ``about`` on the entity it finds
+    lookup    the question names an entity the context does not list: ``search``
+              its name, then follow the chain with ``about`` queries
 
 ``conflict`` targets also give a gold-context ``conflicting`` record.
 
-Every query is an ``about`` on an entity listed in the prompt, and every
-entity has at most ``max_facts`` facts as subject, so one query returns all of
-them (``ragdoll.config`` checks ``max_facts <= [planning] query_limit``). The
-generator simulates the planner's stop rule (a round that adds nothing ends
-planning) with the shared reference semantics of
+Every ``about`` query names an entity listed in the prompt, and every entity
+has at most ``max_facts`` facts as subject, so one query returns all of them
+(``ragdoll.config`` checks ``max_facts <= [planning] query_limit``); inverse
+questions are only asked about entities with at most ``max_facts`` facts
+pointing to them. The generator simulates the planner's stop rule (a round that
+adds nothing ends planning) with the shared reference semantics of
 :func:`ragdoll.graph_query.reference_ids`, so a trace's rounds are exactly the
 rounds the engine runs; ``ragdoll.finetune.traces`` replays them to prove it.
 
+``search`` ranking is store-specific and has no reference result, so a
+``lookup`` trace searches only words of the entity's name that no other name,
+type, predicate or value of the world contains, and only for entities that at
+most ``max_facts`` nodes mention (the entity, its facts, the facts pointing to
+it). Every node of the trace graph that matches is then returned, whatever the
+ranking. Generated lookups must still replay (``tests/dataset/test_worlds.py``).
+
 A trace's graph is the closure the queries need: the first context, plus every
-fact about each queried entity. Records of one world share a leakage group, so
+item each query returns. Records of one world share a leakage group, so
 test worlds are wholly unseen in training.
 
 Deterministic for a given seed and :class:`~ragdoll.config.WorldsConfig`.
@@ -36,6 +49,7 @@ Deterministic for a given seed and :class:`~ragdoll.config.WorldsConfig`.
 
 from __future__ import annotations
 
+import dataclasses
 import random
 import re
 from collections.abc import Iterator, Sequence
@@ -43,13 +57,13 @@ from dataclasses import dataclass
 
 from ragdoll.config import WorldsConfig
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite
-from ragdoll.graph_query import About, reference_ids
+from ragdoll.graph_query import About, Search, reference_ids
 from ragdoll.knowledge import Entity, Fact, KnowledgeGraph, Source
 from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.worlds"
 #: Bump when generated worlds, questions or answers change.
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 #: Generated content is part of this repository's output.
 LICENCE = "Apache-2.0"
 
@@ -124,6 +138,17 @@ _QUESTION_TEMPLATES = (
     "Find the {p} of {path}.",
     "I need to know the {p} of {path}.",
 )
+
+_INVERSE_TEMPLATES = (
+    "Which {type} has {target} as {its} {p}?",
+    "Name the {type} whose {p} is {target}.",
+)
+_INVERSE_HOP_TEMPLATES = (
+    "What is the {attr} of the {type} whose {p} is {target}?",
+    "Find the {attr} of the {type} whose {p} is {target}.",
+)
+
+_WORD_RE = re.compile(r"[^\W_]+")
 
 
 def slug(text: str) -> str:
@@ -268,8 +293,13 @@ class _Questions:
         self.about: dict[str, list[Fact]] = {}
         for fact in self.kg.facts:
             self.about.setdefault(fact.subject, []).append(fact)
+        self.pointing: dict[str, list[Fact]] = {}
+        for fact in self.kg.facts:
+            if fact.object is not None:
+                self.pointing.setdefault(fact.object, []).append(fact)
         self.names = {e.id: e.name for e in self.kg.entities}
         self.numbers: dict[str, int] = {}
+        self._name_words = _name_word_counts(self.kg)
 
     def records(self) -> Iterator[Record]:
         builders = {
@@ -278,6 +308,8 @@ class _Questions:
             "conflict": lambda: self._chain("conflict"),
             "missing": self._missing,
             "compare": self._compare,
+            "inverse": self._inverse,
+            "lookup": self._lookup,
         }
         for pattern in self.config.patterns:
             made = 0
@@ -445,7 +477,147 @@ class _Questions:
             )
         return None
 
+    def _inverse(self) -> tuple[Record, ...] | None:
+        """``about`` the facts pointing to a named entity, maybe one hop further."""
+        two = self.config.max_hops > 1 and self.rng.random() < 0.5
+        for _attempt in range(50):
+            link = self.rng.choice([f for f in self.kg.facts if f.object is not None])
+            target, holder = link.object, link.subject
+            same = [f for f in self.pointing[target] if f.predicate == link.predicate]
+            if len(same) != 1:
+                continue  # the answer must be unique
+            path = [link]
+            if two:
+                values = [
+                    f
+                    for f in self.about.get(holder, [])
+                    if f.value is not None and (holder, f.predicate) not in self.world.conflicts
+                ]
+                if not values:
+                    continue
+                path.append(self.rng.choice(values))
+            first = self._first_context(path, [target])
+            inverse = About(entity=target, relation="object")
+            steps = [(inverse, (link.id,))]
+            if two:
+                steps.append((About(entity=holder), (path[1].id,)))
+            try:
+                rounds, found = self._query_rounds(steps, first)
+            except _Skip:
+                continue
+            kind = self.kg.entity(holder).type
+            fill = {
+                "type": kind,
+                "p": link.predicate,
+                "target": self.names[target],
+                "its": "their" if kind == "person" else "its",
+            }
+            answer = (
+                f"The {kind} whose {link.predicate} is {self.names[target]} is "
+                f"{self.names[holder]} {cite(link.id)}"
+            )
+            if two:
+                fact = path[1]
+                question = self.rng.choice(_INVERSE_HOP_TEMPLATES).format(
+                    attr=fact.predicate, **fill
+                )
+                answer += f", and the {fact.predicate} of {self.names[holder]} is {fact.value} "
+                answer += cite(fact.id)
+                keys = (fact.value,)
+            else:
+                question = self.rng.choice(_INVERSE_TEMPLATES).format(**fill)
+                keys = (self.names[holder],)
+            return (
+                self._record(
+                    "inverse",
+                    question=question,
+                    answer=answer + ".",
+                    first=first,
+                    rounds=rounds,
+                    queried=[],
+                    found=found,
+                    needed=path,
+                    answer_keys=keys,
+                ),
+            )
+        return None
+
+    def _lookup(self) -> tuple[Record, ...] | None:
+        """``search`` the name of an entity the context does not list, then follow a chain."""
+        found_chain = self._find_chain(self.rng.randint(1, min(2, self.config.max_hops)), "value")
+        if found_chain is None:
+            return None
+        start, path = found_chain
+        text = self._search_text(start)
+        mentions = [start, *(f.id for f in self.about.get(start, []))]
+        mentions += [f.id for f in self.pointing.get(start, [])]
+        if text is None or len(mentions) > self.config.max_facts:
+            raise _Skip("the search result would depend on the ranking")
+        first = self._first_context(path, [])
+        steps: list[tuple[object, tuple[str, ...]]] = [(Search(text=text), (path[0].id,))]
+        steps += [(About(entity=f.subject), (f.id,)) for f in path[1:]]
+        rounds, found = self._query_rounds(steps, first, search_hits=mentions)
+        return (
+            self._record(
+                "lookup",
+                question=self._question(start, path[:-1], path[-1].predicate),
+                answer=self._chain_answer(start, path),
+                first=first,
+                rounds=rounds,
+                queried=[],
+                found=found,
+                needed=path,
+                answer_keys=(path[-1].value,),
+            ),
+        )
+
     # -- building blocks ------------------------------------------------------
+
+    def _query_rounds(
+        self,
+        steps: Sequence[tuple[object, tuple[str, ...]]],
+        first: Sequence[str],
+        *,
+        search_hits: Sequence[str] = (),
+    ) -> tuple[list[TraceRound], list[str]]:
+        """One round per ``(query, expected ids)``, then ``answer``; and every item found.
+
+        A ``search`` finds ``search_hits`` (the caller proved the result does
+        not depend on ranking). Each round must add an item (the stop rule) and
+        return its expected ids, and no ``about`` may be truncated.
+        """
+        rounds: list[TraceRound] = []
+        known = set(first)
+        found: list[str] = []
+        for query, expect in steps:
+            if isinstance(query, Search):
+                ids = list(search_hits)
+            else:
+                assert isinstance(query, About)
+                result, truncated = reference_ids(
+                    self.kg, dataclasses.replace(query, limit=self.config.max_facts)
+                )
+                if truncated:
+                    raise _Skip("an about query would be truncated")
+                ids = list(result)
+            items = [i for i in ids if not isinstance(self.kg.node(i), Entity)]
+            if any(e not in ids for e in expect):
+                raise _Skip("a round does not return what it expects")
+            if not any(i not in known for i in items):
+                raise _Skip("every round must add an item")
+            known.update(items)
+            found += [i for i in items if i not in found]
+            reply = {"action": "query", "queries": [_query_json(query)]}
+            rounds.append(TraceRound(reply, expect))
+        rounds.append(TraceRound({"action": "answer"}))
+        return rounds, found
+
+    def _search_text(self, entity: str) -> str | None:
+        """Words of the entity's name that nothing else in the world contains."""
+        words = [
+            w for w in _WORD_RE.findall(self.names[entity]) if self._name_words.get(w.lower()) == 1
+        ]
+        return " ".join(words) or None
 
     def _find_chain(self, hops: int, final: str) -> tuple[str, list[Fact]] | None:
         """A start entity and the facts along a chain of ``hops`` entities.
@@ -572,10 +744,12 @@ class _Questions:
         needed: Sequence[Fact],
         answer_keys: tuple[str, ...] = (),
         answerable: bool = True,
+        found: Sequence[str] = (),
     ) -> Record:
         closure = list(first)
         for entity in queried:
             closure += [i for i in self._about(entity) if i not in closure]
+        closure += [i for i in found if i not in closure]
         closure += [f.id for f in needed if f.id not in closure]
         graph = self.kg.subgraph(closure)
         self.numbers[pattern] = self.numbers.get(pattern, 0) + 1
@@ -632,6 +806,35 @@ class _Questions:
 
 def _about_plan(entity: str) -> dict:
     return {"action": "query", "queries": [{"op": "about", "entity": entity}]}
+
+
+def _query_json(query: object) -> dict:
+    """The reply form of a generated query: only the keys a model writes."""
+    if isinstance(query, Search):
+        return {"op": "search", "text": query.text}
+    assert isinstance(query, About)
+    data = {"op": "about", "entity": query.entity}
+    if query.relation != "subject":
+        data["relation"] = query.relation
+    return data
+
+
+def _name_word_counts(kg: KnowledgeGraph) -> dict[str, int]:
+    """How often each lower-cased word occurs in the world's searchable text.
+
+    Entity names count once per entity; a word of any type, predicate, value
+    or source title counts as common (2), so it is never a search word.
+    """
+    counts: dict[str, int] = {}
+    for entity in kg.entities:
+        for word in set(_WORD_RE.findall(entity.name.lower())):
+            counts[word] = counts.get(word, 0) + 1
+    common = [e.type for e in kg.entities] + [s.title for s in kg.sources]
+    common += [f.predicate for f in kg.facts] + [f.value for f in kg.facts if f.value]
+    for text in common:
+        for word in _WORD_RE.findall(text.lower()):
+            counts[word] = 2
+    return counts
 
 
 def _sentence(text: str) -> str:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 import pytest
@@ -65,6 +66,41 @@ def test_pattern_shapes(records):
             assert not record.answerable and record.answer.startswith(NOT_IN_CONTEXT)
         if pattern == "conflict":
             assert "disagree" in record.answer and len(record.answer_keys) == 2
+        if pattern == "inverse":
+            first = record.trace.rounds[0].queries[0]
+            assert first["op"] == "about" and first["relation"] == "object"
+            assert first["entity"] in {e.id for e in record.context.graph.entities}
+        if pattern == "lookup":
+            first = record.trace.rounds[0].queries[0]
+            assert first["op"] == "search"
+            assert set(first["text"].split()) <= set(re.findall(r"[^\W_]+", record.question))
+            # The named entity is not listed yet: only the search can find it.
+            subject = record.trace.graph.node(record.citations[0]).subject
+            assert subject not in {e.id for e in record.context.graph.entities}
+
+
+def test_lookup_search_words_are_unique_to_the_entity(records):
+    for record in records:
+        if record.trace is None or record.trace.pattern != "lookup":
+            continue
+        words = record.trace.rounds[0].queries[0]["text"].lower().split()
+        graph = record.trace.graph
+        subject = graph.node(record.citations[0]).subject
+        for entity in graph.entities:
+            named = set(entity.name.lower().replace("-", " ").split())
+            assert (entity.id == subject) == bool(named & set(words)), (record.id, entity)
+
+
+def test_inverse_answers_are_unique(records):
+    for record in records:
+        if record.trace is None or record.trace.pattern != "inverse":
+            continue
+        link = record.trace.graph.node(record.citations[0])
+        world = build_world(int(record.id.split(".")[1][1:]), CONFIG, seed=3)
+        same = [
+            f for f in world.kg.facts if f.object == link.object and f.predicate == link.predicate
+        ]
+        assert same == [link]
 
 
 def test_every_trace_replays_through_the_engine_planner(records):

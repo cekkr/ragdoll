@@ -65,8 +65,21 @@ TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable", "conflicting"
 #:   compare     look up several entities in one round, then compare
 #:   missing     the chain breaks: the graph lacks a fact; say what is missing
 #:   conflict    the graph holds contradicting facts; report both
+#:   inverse     ask for the facts that point to an entity (``about`` with
+#:               ``relation: object``)
+#:   lookup      the question names an entity the context does not list: ``search``
+#:               its name first
 #:   decomposed  search with sub-questions, each built from the previous answer
-TRACE_PATTERNS = ("known", "chain", "compare", "missing", "conflict", "decomposed")
+TRACE_PATTERNS = (
+    "known",
+    "chain",
+    "compare",
+    "missing",
+    "conflict",
+    "inverse",
+    "lookup",
+    "decomposed",
+)
 
 SPLITS = ("train", "validation", "test")
 

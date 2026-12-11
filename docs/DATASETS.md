@@ -15,6 +15,8 @@ A `query_trace` record teaches that whole exchange: what to ask, round by round,
 | `compare` | look up several entities in one round, then compare | worlds |
 | `missing` | the chain breaks: say what was found and which fact the graph lacks (*what to learn*) | worlds |
 | `conflict` | two sources disagree: report both, cite both (*what to fix*) | worlds |
+| `inverse` | ask for the facts that *point to* an entity (`about` with `"relation": "object"`), then maybe one `about` on the entity found | worlds |
+| `lookup` | the question names an entity the context does not list: `search` its name first, then follow the chain | worlds |
 | `decomposed` | search with sub-questions, each filled in with the previous answer | MuSiQue import |
 
 `conflicting` records (gold context with contradicting facts) accompany every `conflict` trace.

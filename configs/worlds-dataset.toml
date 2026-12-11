@@ -15,7 +15,7 @@ count = 60           # every world is one leakage group
 entities = 24
 max_facts = 5        # <= [planning] query_limit (default 5)
 max_hops = 3
-patterns = ["known", "chain", "compare", "missing", "conflict"]
+patterns = ["known", "chain", "compare", "missing", "conflict", "inverse", "lookup"]
 questions = 3
 conflicts = 0.1
 distractors = 2

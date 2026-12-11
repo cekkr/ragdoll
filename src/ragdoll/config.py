@@ -65,7 +65,7 @@ MAX_PLANNING_ROUNDS = 8
 TEMPLATE_TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable")
 
 #: Trace patterns the world generator (ragdoll.dataset.worlds) produces.
-WORLD_PATTERNS = ("known", "chain", "compare", "missing", "conflict")
+WORLD_PATTERNS = ("known", "chain", "compare", "missing", "conflict", "inverse", "lookup")
 
 #: External dataset formats ragdoll.dataset.importers reads.
 IMPORT_FORMATS = ("musique",)
