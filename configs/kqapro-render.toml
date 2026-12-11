@@ -1,0 +1,14 @@
+# Render the latest kqapro-dataset run as training conversations (trace replay).
+# Run: .venv/bin/python -m ragdoll.finetune.traces configs/kqapro-render.toml
+name = "kqapro-render"
+kind = "finetune"
+
+[render]
+dataset_run = "kqapro-dataset"
+
+[retrieval]
+token_budget = 4096  # generous: packing must not depend on the tokenizer
+
+[planning]
+query_limit = 5
+max_entities = 32

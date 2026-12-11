@@ -1,0 +1,642 @@
+"""KQA Pro importer: knowledge-base questions with programs as graph-query traces.
+
+KQA Pro (Cao et al., ACL 2022) pairs ~120K questions over a Wikidata-derived
+knowledge base with KoPL programs. Files as distributed by the authors
+(``KQAPro_Baselines`` README): ``train.json`` and ``val.json`` (JSON arrays of
+``question``, ``sparql``, ``program`` (``function``, ``dependencies``,
+``inputs``), ``choices``, ``answer``), ``test.json`` (no answers: not
+importable) and ``kb.json`` (``concepts``: ``name``, ``instanceOf``;
+``entities``: ``name``, ``instanceOf``, ``attributes`` (``key``, ``value``
+with ``type`` string/quantity/date/year, ``value``, ``unit``), ``relations``
+(``predicate``, ``object``, ``direction`` forward/backward)). ``kb.json`` is
+read from the same directory as the question file.
+
+Programs this importer converts (everything else is skipped and counted as
+``skipped_function_<name>``):
+
+* a chain ``Find`` → (``Relate`` | ``FilterConcept``)* → ``QueryAttr`` or
+  ``What``: one ``about`` round per ``Relate`` (``"relation": "object"`` when
+  KQA follows the relation backwards), then ``about`` the last entity for
+  ``QueryAttr``; pattern ``inverse`` when a hop goes backwards, else ``chain``;
+* ``SelectBetween`` of two ``Find`` (+ ``FilterConcept``) branches: one round
+  ``about`` both entities, pattern ``compare``.
+
+Every intermediate set must be one entity (after ``FilterConcept``), every
+queried attribute must have one value, and the reply must contain KQA's
+answer; otherwise the example is skipped (``skipped_ambiguous``,
+``skipped_multivalued``, ``skipped_answer_mismatch``, ...).
+
+Each example gets its own small graph cut from the knowledge base: the facts
+the program needs, up to :data:`MAX_ITEMS` facts per queried entity and
+direction (the needed ones plus other real facts of that entity, never of the
+same predicate, so the answer stays unique and one ``about`` returns all of
+them), an anchor fact naming the start entity in the first context, and
+:data:`DISTRACTORS` attribute facts of unrelated entities. Rounds are checked
+with the shared reference semantics (:func:`ragdoll.graph_query.reference_ids`)
+like the world generator's: each returns its expected fact, adds an item and
+is not truncated.
+
+Licence: the authors' README states that the dataset is CC BY-SA 4.0 (a
+third-party Hugging Face mirror labels it MIT; the authors' statement wins).
+Sources point to the Wikidata item of each fact's subject.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import random
+import re
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ragdoll.config import ImportConfig
+from ragdoll.context import ContextBundle, cite
+from ragdoll.dataset.importers import GENERATOR, GENERATOR_VERSION, ImportFailed, pick, slug
+from ragdoll.graph_query import About, reference_ids
+from ragdoll.knowledge import PREDICATE_RE, Entity, Fact, KnowledgeGraph, Source
+from ragdoll.records import Provenance, Record, Trace, TraceRound
+
+KQAPRO_URL = "https://github.com/shijx12/KQAPro_Baselines"
+WIKIDATA_ITEM = "https://www.wikidata.org/wiki/"
+#: Items one ``about`` may return in a trace (<= the default ``[planning] query_limit``).
+MAX_ITEMS = 5
+#: Attribute facts of unrelated entities in the first context.
+DISTRACTORS = 2
+#: Most ``Relate`` hops converted.
+MAX_HOPS = 4
+
+
+class _Skip(Exception):
+    """The example does not fit what this importer converts; the message is the outcome."""
+
+
+# -- knowledge base ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Attribute:
+    key: str
+    text: str
+    number: float | None
+    unit: str
+
+
+@dataclass
+class KB:
+    """The parts of ``kb.json`` the importer uses."""
+
+    names: dict[str, str] = field(default_factory=dict)
+    concept_names: dict[str, str] = field(default_factory=dict)
+    concepts_of: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    by_name: dict[str, list[str]] = field(default_factory=dict)
+    out: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    into: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    attributes: dict[str, list[_Attribute]] = field(default_factory=dict)
+
+    def name(self, node: str) -> str:
+        return self.names.get(node) or self.concept_names[node]
+
+    def kind(self, node: str) -> str:
+        if node in self.concept_names:
+            return "concept"
+        concepts = self.concepts_of.get(node, ())
+        return self.concept_names.get(concepts[0], "entity") if concepts else "entity"
+
+    def is_a(self, node: str, concept_name: str) -> bool:
+        """Whether ``node`` is an instance of a concept named ``concept_name`` (or a subclass)."""
+        seen: set[str] = set()
+        todo = list(self.concepts_of.get(node, ()))
+        while todo:
+            concept = todo.pop()
+            if concept in seen:
+                continue
+            seen.add(concept)
+            if self.concept_names.get(concept) == concept_name:
+                return True
+            todo.extend(self.concepts_of.get(concept, ()))
+        return False
+
+
+@functools.lru_cache(maxsize=2)
+def load_kb(path: Path, mtime_ns: int = 0) -> KB:
+    """Read ``kb.json`` (cached per path and modification time)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        kb = KB()
+        for cid, concept in data["concepts"].items():
+            kb.concept_names[cid] = str(concept["name"])
+            kb.concepts_of[cid] = tuple(concept.get("instanceOf", ()))
+        triples: set[tuple[str, str, str]] = set()
+        for eid, entity in data["entities"].items():
+            name = str(entity["name"])
+            kb.names[eid] = name
+            kb.by_name.setdefault(name, []).append(eid)
+            kb.concepts_of[eid] = tuple(entity.get("instanceOf", ()))
+            kb.attributes[eid] = [
+                a
+                for raw in entity.get("attributes", ())
+                if (a := _attribute(str(raw["key"]), raw["value"])) is not None
+            ]
+            for rel in entity.get("relations", ()):
+                obj, predicate = str(rel["object"]), str(rel["predicate"])
+                if rel.get("direction", "forward") == "forward":
+                    triples.add((eid, predicate, obj))
+                else:
+                    triples.add((obj, predicate, eid))
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise ImportFailed(f"{path}: not a KQA Pro knowledge base: {exc}") from exc
+    for subject, predicate, obj in sorted(triples):
+        kb.out.setdefault(subject, []).append((predicate, obj))
+        kb.into.setdefault(obj, []).append((predicate, subject))
+    return kb
+
+
+def _attribute(key: str, value: Mapping[str, Any]) -> _Attribute | None:
+    kind, raw = value.get("type"), value.get("value")
+    if raw is None:
+        return None
+    if kind == "quantity":
+        number = float(raw)
+        unit = str(value.get("unit") or "1")
+        text = _number_text(number)
+        return _Attribute(key, text if unit == "1" else f"{text} {unit}", number, unit)
+    if kind == "year":
+        number = float(raw)
+        return _Attribute(key, _number_text(number), number, "year")
+    if kind in ("string", "date"):
+        text = str(raw).strip()
+        return _Attribute(key, text, None, "") if text else None
+    return None
+
+
+def _number_text(number: float) -> str:
+    return str(int(number)) if number.is_integer() else repr(number)
+
+
+# -- conversion -----------------------------------------------------------------
+
+
+def convert(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
+    """Records of one KQA Pro question file (the ``kqapro`` importer)."""
+    if config.counterfactual:
+        raise ImportFailed("kqapro: counterfactual imports are not implemented")
+    kb_path = config.path.with_name("kb.json")
+    if not kb_path.is_file():
+        raise ImportFailed(f"kqapro: {kb_path} not found; download it from {KQAPRO_URL}")
+    kb = load_kb(kb_path, kb_path.stat().st_mtime_ns)
+    try:
+        examples = json.loads(config.path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ImportFailed(f"{config.path}: invalid JSON: {exc}") from exc
+    if not isinstance(examples, list):
+        raise ImportFailed(f"{config.path}: expected a JSON array of questions")
+    stem = slug(config.path.stem)
+    keys = [f"{stem}-{i}" for i in range(len(examples))]
+    chosen = pick(keys, config.limit)
+    distractor_pool = sorted(e for e, attrs in kb.attributes.items() if attrs)
+    for index, data in enumerate(examples):
+        if chosen is not None and keys[index] not in chosen:
+            continue
+        if not isinstance(data, dict) or "answer" not in data or "program" not in data:
+            yield None, "skipped_no_answer"
+            continue
+        try:
+            yield _Example(kb, stem, index, data, licence, distractor_pool).record(), "converted"
+        except _Skip as skip:
+            yield None, f"skipped_{skip}"
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise ImportFailed(f"{config.path}: question {index}: malformed: {exc}") from exc
+
+
+@dataclass
+class _Branch:
+    """An entity set during program execution, and how it was reached."""
+
+    candidates: list[str]
+    start: str | None = None
+    #: Hops as [from entity, predicate, direction, to entity (set on resolve)].
+    hops: list[list[Any]] = field(default_factory=list)
+
+    def resolve(self) -> str:
+        if len(self.candidates) != 1:
+            raise _Skip("ambiguous")
+        node = self.candidates[0]
+        if self.start is None:
+            self.start = node
+        elif self.hops[-1][3] is None:
+            self.hops[-1][3] = node
+        return node
+
+
+class _Example:
+    def __init__(
+        self,
+        kb: KB,
+        stem: str,
+        index: int,
+        data: Mapping[str, Any],
+        licence: str,
+        distractor_pool: Sequence[str],
+    ) -> None:
+        self.kb = kb
+        self.stem = stem
+        self.index = index
+        self.question = str(data["question"]).strip()
+        self.answer = str(data["answer"]).strip()
+        self.program = list(data["program"])
+        self.licence = licence
+        self.pool = distractor_pool
+        self.rng = random.Random(f"kqapro:{stem}:{index}")
+        self.facts: dict[str, Fact] = {}
+        #: KB ids of the entities and concepts the facts so far mention.
+        self.nodes: dict[str, None] = {}
+
+    # -- program execution ------------------------------------------------------
+
+    def record(self) -> Record:
+        values: list[Any] = []
+        for step in self.program:
+            function = str(step["function"])
+            inputs = [str(i) for i in step.get("inputs", ())]
+            deps = [values[d] for d in step.get("dependencies", ())]
+            values.append(self._run(function, inputs, deps))
+        final = values[-1]
+        if not isinstance(final, tuple):
+            raise _Skip("no_question")
+        if final[0] == "compare":
+            return self._compare(*final[1:])
+        return self._chain(*final[1:])
+
+    def _run(self, function: str, inputs: list[str], deps: list[Any]) -> Any:
+        if function == "Find":
+            found = list(self.kb.by_name.get(inputs[0], ()))
+            if not found:
+                raise _Skip("not_found")
+            return _Branch(found)
+        if function == "FilterConcept":
+            branch = _copy(deps[0])
+            branch.candidates = [e for e in branch.candidates if self.kb.is_a(e, inputs[0])]
+            return branch
+        if function == "Relate":
+            branch = _copy(deps[0])
+            node = branch.resolve()
+            predicate, direction = inputs[0], inputs[1]
+            if direction == "forward":
+                found = [o for p, o in self.kb.out.get(node, ()) if p == predicate]
+            elif direction == "backward":
+                found = [s for p, s in self.kb.into.get(node, ()) if p == predicate]
+            else:
+                raise _Skip("direction")
+            if len(branch.hops) >= MAX_HOPS:
+                raise _Skip("too_many_hops")
+            branch.hops.append([node, predicate, direction, None])
+            branch.candidates = list(dict.fromkeys(found))
+            return branch
+        if function == "QueryAttr":
+            branch = _copy(deps[0])
+            branch.resolve()
+            return ("chain", branch, inputs[0])
+        if function == "What":
+            branch = _copy(deps[0])
+            branch.resolve()
+            return ("chain", branch, None)
+        if function == "SelectBetween":
+            first, second = _copy(deps[0]), _copy(deps[1])
+            first.resolve()
+            second.resolve()
+            if first.hops or second.hops:
+                raise _Skip("compare_with_hops")
+            return ("compare", first.start, second.start, inputs[0], inputs[1])
+        raise _Skip(f"function_{function}")
+
+    # -- traces -------------------------------------------------------------------
+
+    def _chain(self, branch: _Branch, key: str | None) -> Record:
+        start = branch.start
+        assert start is not None
+        if not branch.hops and key is None:
+            raise _Skip("trivial")
+        needed: list[str] = []
+        queries: list[tuple[About, str]] = []
+        clauses: list[str] = []
+        path = [start]
+        for node, predicate, direction, target in branch.hops:
+            if direction == "forward":
+                fact = self._relation(node, predicate, target)
+                queries.append((About(entity=self._eid(node)), fact))
+            else:
+                fact = self._relation(target, predicate, node)
+                queries.append((About(entity=self._eid(node), relation="object"), fact))
+            needed.append(fact)
+            clauses.append(self._clause(fact))
+            path.append(target)
+        last = path[-1]
+        if key is not None:
+            fact = self._value(last, key)
+            queries.append((About(entity=self._eid(last)), fact))
+            needed.append(fact)
+            clauses.append(self._clause(fact))
+        answer = _sentence(", and ".join(clauses))
+        pattern = "inverse" if any(h[2] == "backward" for h in branch.hops) else "chain"
+        return self._finish(
+            pattern, start, path, needed, queries, [[q] for q, _ in queries], answer
+        )
+
+    def _compare(self, first: str, second: str, key: str, op: str) -> Record:
+        if first == second or op not in ("greater", "less"):
+            raise _Skip("compare_shape")
+        fa, fb = self._value(first, key), self._value(second, key)
+        a = self._number(first, key)
+        b = self._number(second, key)
+        if a.unit != b.unit or a.number == b.number:
+            raise _Skip("compare_values")
+        higher = op == "greater"
+        win, lose = (first, second) if (a.number > b.number) == higher else (second, first)
+        wf, lf = (fa, fb) if win == first else (fb, fa)
+        word = "higher" if higher else "lower"
+        answer = (
+            f"{self.kb.name(win)} has the {word} {self._predicate(key)}: "
+            f"{self.facts[wf].value} {cite(wf)}, against {self.facts[lf].value} {cite(lf)} "
+            f"for {self.kb.name(lose)}."
+        )
+        queries = [
+            (About(entity=self._eid(first)), fa),
+            (About(entity=self._eid(second)), fb),
+        ]
+        rounds = [[queries[0][0], queries[1][0]]]
+        return self._finish(
+            "compare", first, [first, second], [fa, fb], queries, rounds, answer, named=[second]
+        )
+
+    def _finish(
+        self,
+        pattern: str,
+        start: str,
+        path: Sequence[str],
+        needed: Sequence[str],
+        queries: Sequence[tuple[About, str]],
+        rounds_of: Sequence[Sequence[About]],
+        answer: str,
+        named: Sequence[str] = (),
+    ) -> Record:
+        if self.answer.casefold() not in answer.casefold():
+            raise _Skip("answer_mismatch")
+        on_path = {self._eid(p) for p in path}
+        for query, _fact in queries:
+            self._fill(query, needed, on_path)
+        first = [self._anchor(self._eid(n), needed, on_path) for n in (start, *named)]
+        first += self._distractors(path)
+        self.rng.shuffle(first)
+        graph = self._graph()
+        expect = {id(q): f for q, f in queries}
+        if len({(q.entity, q.relation) for q, _ in queries}) != len(queries):
+            raise _Skip("repeated_query")  # the planner refuses a query it already ran
+        known = set(first)
+        rounds: list[TraceRound] = []
+        for group in rounds_of:
+            found: list[str] = []
+            for query in group:
+                ids, truncated = reference_ids(graph, query)
+                if truncated or len(ids) > MAX_ITEMS:
+                    raise _Skip("too_many_items")
+                found += ids
+            wanted = tuple(expect[id(q)] for q in group)
+            if any(w not in found for w in wanted) or not set(found) - known:
+                raise _Skip("round_check")
+            known.update(found)
+            reply = {"action": "query", "queries": [_query_json(q) for q in group]}
+            rounds.append(TraceRound(reply, wanted))
+        rounds.append(TraceRound({"action": "answer"}))
+        return Record(
+            id=f"kq.{self.stem}.{self.index:06d}",
+            task_type="query_trace",
+            split="train",
+            group=f"kqapro-{self.stem}-{self._key(min(start, *named))}",
+            question=self.question,
+            answer=answer,
+            answerable=True,
+            context=ContextBundle.from_graph(graph, first),
+            provenance=Provenance(
+                generator=GENERATOR,
+                generator_version=GENERATOR_VERSION,
+                source=f"kqapro:{self.stem}:{self.index}",
+                licence=self.licence,
+                params={
+                    "format": "kqapro",
+                    "functions": [str(s["function"]) for s in self.program],
+                },
+            ),
+            citations=tuple(needed),
+            answer_keys=(self.answer,),
+            trace=Trace(pattern=pattern, graph=graph, rounds=tuple(rounds)),
+        )
+
+    # -- graph building -----------------------------------------------------------
+
+    def _key(self, node: str) -> str:
+        return slug(node.lower())
+
+    def _eid(self, node: str) -> str:
+        return f"e-{self._key(node)}"
+
+    def _predicate(self, text: str) -> str:
+        predicate = " ".join(text.strip().lower().split())
+        if not PREDICATE_RE.fullmatch(predicate):
+            raise _Skip("predicate")
+        return predicate
+
+    def _add(self, fact: Fact, *nodes: str) -> str:
+        for node in nodes:
+            self.nodes.setdefault(node, None)
+        self.facts.setdefault(fact.id, fact)
+        return fact.id
+
+    def _relation(self, subject: str, predicate: str, obj: str) -> str:
+        p = self._predicate(predicate)
+        fact = Fact(
+            id=f"f-{self._key(subject)}-{slug(p)}-{self._key(obj)}",
+            subject=self._eid(subject),
+            predicate=p,
+            object=self._eid(obj),
+            sources=(self._source_id(subject),),
+        )
+        return self._add(fact, subject, obj)
+
+    def _value(self, node: str, key: str) -> str:
+        values = {a.text for a in self.kb.attributes.get(node, ()) if a.key == key}
+        if len(values) != 1:
+            raise _Skip("multivalued" if values else "no_value")
+        return self._attribute_fact(node, key, values.pop())
+
+    def _number(self, node: str, key: str) -> _Attribute:
+        attrs = [a for a in self.kb.attributes.get(node, ()) if a.key == key]
+        if len(attrs) != 1 or attrs[0].number is None:
+            raise _Skip("compare_values")
+        return attrs[0]
+
+    def _attribute_fact(self, node: str, key: str, text: str) -> str:
+        p = self._predicate(key)
+        fact = Fact(
+            id=f"f-{self._key(node)}-{slug(p)}",
+            subject=self._eid(node),
+            predicate=p,
+            value=text,
+            sources=(self._source_id(node),),
+        )
+        return self._add(fact, node)
+
+    def _clause(self, fact_id: str) -> str:
+        fact = self.facts[fact_id]
+        target = fact.value if fact.value is not None else self._name_of(fact.object)
+        return f"the {fact.predicate} of {self._name_of(fact.subject)} is {target} {cite(fact.id)}"
+
+    def _name_of(self, eid: str | None) -> str:
+        return self.kb.name(self._node_of(eid))
+
+    def _node_of(self, eid: str | None) -> str:
+        for node in self.nodes:
+            if self._eid(node) == eid:
+                return node
+        raise KeyError(eid)
+
+    def _source_id(self, node: str) -> str:
+        return f"s-{self._key(node)}"
+
+    def _fill(self, query: About, needed: Sequence[str], on_path: set[str]) -> None:
+        """Other real facts for ``query``'s results, up to :data:`MAX_ITEMS`."""
+        node = self._node_of(query.entity)
+        have = [
+            f
+            for f in self.facts.values()
+            if (f.subject if query.relation == "subject" else f.object) == query.entity
+        ]
+        taken = {f.predicate for f in have}
+        options: list[tuple[str, Any]] = []
+        if query.relation == "subject":
+            options += [("attr", a) for a in self.kb.attributes.get(node, ())]
+            options += [("out", r) for r in self.kb.out.get(node, ())]
+        else:
+            options += [("in", r) for r in self.kb.into.get(node, ())]
+        self.rng.shuffle(options)
+        for kind, option in options:
+            if len(have) >= MAX_ITEMS:
+                break
+            raw = option.key if kind == "attr" else option[0]
+            predicate = " ".join(raw.strip().lower().split())
+            if predicate in taken or not PREDICATE_RE.fullmatch(predicate):
+                continue
+            if kind == "attr":
+                same = {a.text for a in self.kb.attributes[node] if a.key == option.key}
+                if len(same) != 1:
+                    continue
+                fact_id = self._attribute_fact(node, option.key, option.text)
+            elif kind == "out":
+                other = option[1]
+                if self._eid(other) in on_path:
+                    continue
+                fact_id = self._relation(node, option[0], other)
+            else:
+                other = option[1]
+                if self._eid(other) in on_path:
+                    continue
+                fact_id = self._relation(other, option[0], node)
+            taken.add(predicate)
+            have.append(self.facts[fact_id])
+
+    def _anchor(self, eid: str, needed: Sequence[str], on_path: set[str]) -> str:
+        """A fact naming ``eid`` that the question does not need: it lists the entity.
+
+        One of its own facts if it has one, else a fact pointing to it.
+        """
+        own = [f.id for f in self.facts.values() if f.subject == eid and f.id not in needed]
+        if own:
+            return self.rng.choice(own)
+        node = self._node_of(eid)
+        attrs = [a for a in self.kb.attributes.get(node, ())]
+        self.rng.shuffle(attrs)
+        taken = {f.predicate for f in self.facts.values() if f.subject == eid}
+        for attr in attrs:
+            try:
+                predicate = self._predicate(attr.key)
+            except _Skip:
+                continue
+            if predicate not in taken:
+                return self._attribute_fact(node, attr.key, attr.text)
+        pointing = [r for r in self.kb.into.get(node, ()) if self._eid(r[1]) not in on_path]
+        self.rng.shuffle(pointing)
+        for predicate, other in pointing:
+            try:
+                fact = self._relation(other, predicate, node)
+            except _Skip:
+                continue
+            if fact not in needed:
+                return fact
+        raise _Skip("no_anchor")
+
+    def _distractors(self, path: Sequence[str]) -> list[str]:
+        chosen: list[str] = []
+        for node in self.rng.sample(list(self.pool), min(len(self.pool), DISTRACTORS * 4)):
+            if len(chosen) >= DISTRACTORS:
+                break
+            if node in path or self._eid(node) in {f.subject for f in self.facts.values()}:
+                continue
+            attr = self.rng.choice(self.kb.attributes[node])
+            try:
+                chosen.append(self._attribute_fact(node, attr.key, attr.text))
+            except _Skip:
+                continue
+        return chosen
+
+    def _graph(self) -> KnowledgeGraph:
+        nodes = list(self.nodes)
+        named = {f.subject for f in self.facts.values()}
+        named |= {f.object for f in self.facts.values() if f.object is not None}
+        entities = tuple(
+            Entity(
+                id=self._eid(n),
+                type=self.kb.kind(n),
+                name=self.kb.name(n),
+                sources=(self._source_id(n),),
+            )
+            for n in sorted(nodes, key=self._eid)
+            if self._eid(n) in named
+        )
+        cited = {s for f in self.facts.values() for s in f.sources}
+        cited |= {s for e in entities for s in e.sources}
+        sources = tuple(
+            Source(
+                id=self._source_id(n),
+                title=f"Wikidata: {self.kb.name(n)}",
+                licence=self.licence,
+                uri=WIKIDATA_ITEM + n if re.fullmatch(r"Q\d+", n) else None,
+            )
+            for n in sorted(nodes, key=self._eid)
+            if self._source_id(n) in cited
+        )
+        return KnowledgeGraph(
+            id=f"kqapro-{self.stem}-{self.index:06d}",
+            version="1",
+            sources=sources,
+            entities=entities,
+            facts=tuple(self.facts[i] for i in sorted(self.facts)),
+        )
+
+
+def _copy(branch: Any) -> _Branch:
+    if not isinstance(branch, _Branch):
+        raise _Skip("program_shape")
+    return _Branch(list(branch.candidates), branch.start, [list(h) for h in branch.hops])
+
+
+def _query_json(query: About) -> dict[str, str]:
+    data = {"op": "about", "entity": query.entity}
+    if query.relation != "subject":
+        data["relation"] = query.relation
+    return data
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:] + "."

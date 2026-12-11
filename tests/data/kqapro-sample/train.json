@@ -1,0 +1,290 @@
+[
+ {
+  "question": "What is the area of the country of Dunmere?",
+  "answer": "81200 square kilometre",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "country",
+     "forward"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "area"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Which city is the capital of the Republic of Ostara?",
+  "answer": "Saltholm",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "capital",
+     "forward"
+    ]
+   },
+   {
+    "function": "What",
+    "dependencies": [
+     1
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "Which country has Saltholm as its capital?",
+  "answer": "Republic of Ostara",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Saltholm"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "capital",
+     "backward"
+    ]
+   },
+   {
+    "function": "What",
+    "dependencies": [
+     1
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "When was the head of state of the country of the human settlement Velmora born?",
+  "answer": "1958-11-30",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "FilterConcept",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "human settlement"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "country",
+     "forward"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     2
+    ],
+    "inputs": [
+     "head of state",
+     "forward"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     3
+    ],
+    "inputs": [
+     "date of birth"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Which has more inhabitants, Dunmere or Saltholm?",
+  "answer": "Saltholm",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Saltholm"
+    ]
+   },
+   {
+    "function": "SelectBetween",
+    "dependencies": [
+     0,
+     1
+    ],
+    "inputs": [
+     "population",
+     "greater"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "How many cities are in the Republic of Ostara?",
+  "answer": "3",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "country",
+     "backward"
+    ]
+   },
+   {
+    "function": "FilterConcept",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "city"
+    ]
+   },
+   {
+    "function": "Count",
+    "dependencies": [
+     2
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "What is the length of Velmora?",
+  "answer": "140 kilometre",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "length"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "What is the population of the city of Velmora?",
+  "answer": "50000",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "FilterConcept",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "city"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "population"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "In what year was the Harbour Party founded?",
+  "answer": "1947",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Harbour Party"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "inception"
+    ]
+   }
+  ]
+ }
+]

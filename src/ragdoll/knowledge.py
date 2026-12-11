@@ -46,7 +46,8 @@ from typing import Any
 KG_FORMAT_VERSION = 1
 
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_PREDICATE_RE = re.compile(r"[a-z0-9][a-z0-9 '()/,-]*")
+#: What a fact predicate may look like: a lower-case phrase.
+PREDICATE_RE = re.compile(r"[a-z0-9][a-z0-9 '()/,-]*")
 
 
 class KnowledgeGraphError(ValueError):
@@ -453,7 +454,7 @@ def _validate(kg: KnowledgeGraph) -> None:
         if (fact.value is None) == (fact.object is None):
             fail(f"{owner}: exactly one of value and object must be set")
         require(fact.object, Entity, owner, "object")
-        if not _PREDICATE_RE.fullmatch(fact.predicate):
+        if not PREDICATE_RE.fullmatch(fact.predicate):
             fail(f"{owner}: predicate {fact.predicate!r} must be a lower-case phrase")
         _require_sources(fact.sources, owner, fail, require)
     for procedure in kg.procedures:

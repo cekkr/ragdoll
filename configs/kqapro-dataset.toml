@@ -1,0 +1,23 @@
+# KQA Pro knowledge-base questions as graph-query traces (ragdoll.dataset.kqapro).
+# Download train.json, val.json and kb.json from the authors (KQAPro_Baselines README,
+# see docs/DATASETS_NEXT.md) into thirds/datasets/kqapro/ (ignored by git). KQA train
+# goes to train/validation only; KQA val (its test.json has no answers) is the test set.
+# Run: .venv/bin/python -m ragdoll.dataset.build configs/kqapro-dataset.toml
+name = "kqapro-dataset"
+kind = "dataset"
+seed = 11
+
+[dataset]
+allowed_licences = ["CC-BY-SA-4.0"]
+
+[[dataset.imports]]
+format = "kqapro"
+path = "../thirds/datasets/kqapro/train.json"
+limit = 5000
+splits = ["train", "validation"]
+
+[[dataset.imports]]
+format = "kqapro"
+path = "../thirds/datasets/kqapro/val.json"
+limit = 1000
+splits = ["test"]

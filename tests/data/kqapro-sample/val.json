@@ -1,0 +1,42 @@
+[
+ {
+  "question": "Which party does the head of state of the Republic of Ostara belong to?",
+  "answer": "Harbour Party",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "head of state",
+     "forward"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "member of political party",
+     "forward"
+    ]
+   },
+   {
+    "function": "What",
+    "dependencies": [
+     2
+    ],
+    "inputs": []
+   }
+  ]
+ }
+]

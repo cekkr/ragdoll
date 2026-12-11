@@ -33,6 +33,13 @@ Formats (``ragdoll.config.IMPORT_FORMATS``):
     Wikipedia article (:func:`wikipedia_url`, attribution by link as
     Wikipedia asks reusers); ``provenance.source`` names the MuSiQue example.
 
+``kqapro``
+    KQA Pro (Cao et al., ACL 2022): ``train.json`` / ``val.json`` with
+    ``kb.json`` next to them; converted by :mod:`ragdoll.dataset.kqapro`
+    (programs → ``about`` chains, inverse hops and comparisons over a
+    per-example graph cut from the knowledge base). Licence CC BY-SA 4.0, as
+    the authors' README states.
+
 Patching on import: ``counterfactual = true`` replaces every name-like answer
 (and alias) by an invented name throughout the example — paragraphs,
 question, sub-questions, answer — so the model cannot answer from memory
@@ -155,6 +162,13 @@ def pick(ids: Iterable[str], limit: int | None) -> set[str] | None:
 
 def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._") or "x"
+
+
+def _kqapro(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
+    # Imported here: ragdoll.dataset.kqapro uses this module's helpers.
+    from ragdoll.dataset.kqapro import convert
+
+    yield from convert(config, licence)
 
 
 # -- MuSiQue -----------------------------------------------------------------
@@ -512,5 +526,18 @@ IMPORTERS: dict[str, Importer] = {
             "works (creativecommons.org/faq), so the records are CC BY-SA 4.0"
         ),
         convert=_musique,
+    ),
+    "kqapro": Importer(
+        format="kqapro",
+        title="KQA Pro",
+        url="https://github.com/shijx12/KQAPro_Baselines",
+        licence="CC-BY-SA-4.0",
+        licence_evidence=(
+            "KQAPro_Baselines README (the authors' repository): 'This dataset is licensed "
+            "under a Creative Commons Attribution-ShareAlike 4.0 International'; the "
+            "repository code is MIT; the third-party Hugging Face mirror drt/kqa_pro "
+            "labels the data MIT, which the authors do not state"
+        ),
+        convert=_kqapro,
     ),
 }

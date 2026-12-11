@@ -1,0 +1,273 @@
+{
+ "concepts": {
+  "C1": {
+   "name": "city",
+   "instanceOf": [
+    "C6"
+   ]
+  },
+  "C2": {
+   "name": "country",
+   "instanceOf": []
+  },
+  "C3": {
+   "name": "human",
+   "instanceOf": []
+  },
+  "C4": {
+   "name": "political party",
+   "instanceOf": []
+  },
+  "C5": {
+   "name": "river",
+   "instanceOf": []
+  },
+  "C6": {
+   "name": "human settlement",
+   "instanceOf": []
+  }
+ },
+ "entities": {
+  "Q1": {
+   "name": "Velmora",
+   "instanceOf": [
+    "C1"
+   ],
+   "attributes": [
+    {
+     "key": "population",
+     "value": {
+      "type": "quantity",
+      "value": 48210,
+      "unit": "1"
+     },
+     "qualifiers": {}
+    },
+    {
+     "key": "inception",
+     "value": {
+      "type": "date",
+      "value": "1803-05-02"
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": [
+    {
+     "predicate": "country",
+     "object": "Q2",
+     "direction": "forward",
+     "qualifiers": {}
+    },
+    {
+     "predicate": "twinned administrative body",
+     "object": "Q3",
+     "direction": "forward",
+     "qualifiers": {}
+    }
+   ]
+  },
+  "Q2": {
+   "name": "Republic of Ostara",
+   "instanceOf": [
+    "C2"
+   ],
+   "attributes": [
+    {
+     "key": "area",
+     "value": {
+      "type": "quantity",
+      "value": 81200,
+      "unit": "square kilometre"
+     },
+     "qualifiers": {}
+    },
+    {
+     "key": "inception",
+     "value": {
+      "type": "year",
+      "value": 1921
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": [
+    {
+     "predicate": "capital",
+     "object": "Q4",
+     "direction": "forward",
+     "qualifiers": {}
+    },
+    {
+     "predicate": "head of state",
+     "object": "Q5",
+     "direction": "forward",
+     "qualifiers": {}
+    },
+    {
+     "predicate": "country",
+     "object": "Q1",
+     "direction": "backward",
+     "qualifiers": {}
+    }
+   ]
+  },
+  "Q3": {
+   "name": "Dunmere",
+   "instanceOf": [
+    "C1"
+   ],
+   "attributes": [
+    {
+     "key": "population",
+     "value": {
+      "type": "quantity",
+      "value": 12000,
+      "unit": "1"
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": [
+    {
+     "predicate": "country",
+     "object": "Q2",
+     "direction": "forward",
+     "qualifiers": {}
+    }
+   ]
+  },
+  "Q4": {
+   "name": "Saltholm",
+   "instanceOf": [
+    "C1"
+   ],
+   "attributes": [
+    {
+     "key": "population",
+     "value": {
+      "type": "quantity",
+      "value": 230400,
+      "unit": "1"
+     },
+     "qualifiers": {}
+    },
+    {
+     "key": "elevation above sea level",
+     "value": {
+      "type": "quantity",
+      "value": 41,
+      "unit": "metre"
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": [
+    {
+     "predicate": "country",
+     "object": "Q2",
+     "direction": "forward",
+     "qualifiers": {}
+    }
+   ]
+  },
+  "Q5": {
+   "name": "Ilsa Brann",
+   "instanceOf": [
+    "C3"
+   ],
+   "attributes": [
+    {
+     "key": "date of birth",
+     "value": {
+      "type": "date",
+      "value": "1958-11-30"
+     },
+     "qualifiers": {}
+    },
+    {
+     "key": "family name",
+     "value": {
+      "type": "string",
+      "value": "Brann"
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": [
+    {
+     "predicate": "member of political party",
+     "object": "Q6",
+     "direction": "forward",
+     "qualifiers": {}
+    }
+   ]
+  },
+  "Q6": {
+   "name": "Harbour Party",
+   "instanceOf": [
+    "C4"
+   ],
+   "attributes": [
+    {
+     "key": "inception",
+     "value": {
+      "type": "year",
+      "value": 1947
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": []
+  },
+  "Q7": {
+   "name": "Velmora",
+   "instanceOf": [
+    "C5"
+   ],
+   "attributes": [
+    {
+     "key": "length",
+     "value": {
+      "type": "quantity",
+      "value": 140,
+      "unit": "kilometre"
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": [
+    {
+     "predicate": "country",
+     "object": "Q2",
+     "direction": "forward",
+     "qualifiers": {}
+    }
+   ]
+  },
+  "Q8": {
+   "name": "Kesh Lighthouse",
+   "instanceOf": [],
+   "attributes": [
+    {
+     "key": "height",
+     "value": {
+      "type": "quantity",
+      "value": 38.5,
+      "unit": "metre"
+     },
+     "qualifiers": {}
+    },
+    {
+     "key": "inception",
+     "value": {
+      "type": "year",
+      "value": 1888
+     },
+     "qualifiers": {}
+    }
+   ],
+   "relations": []
+  }
+ }
+}

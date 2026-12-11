@@ -11,11 +11,11 @@ A `query_trace` record teaches that whole exchange: what to ask, round by round,
 | Pattern | Teaches | Source |
 | --- | --- | --- |
 | `known` | the first context already answers: reply `answer` at once (*what it already knows*) | worlds |
-| `chain` | follow a relation chain, one `about` per hop, each built on the previous result | worlds |
-| `compare` | look up several entities in one round, then compare | worlds |
+| `chain` | follow a relation chain, one `about` per hop, each built on the previous result | worlds, KQA Pro import |
+| `compare` | look up several entities in one round, then compare | worlds, KQA Pro import |
 | `missing` | the chain breaks: say what was found and which fact the graph lacks (*what to learn*) | worlds |
 | `conflict` | two sources disagree: report both, cite both (*what to fix*) | worlds |
-| `inverse` | ask for the facts that *point to* an entity (`about` with `"relation": "object"`), then maybe one `about` on the entity found | worlds |
+| `inverse` | ask for the facts that *point to* an entity (`about` with `"relation": "object"`), then maybe one `about` on the entity found | worlds, KQA Pro import |
 | `lookup` | the question names an entity the context does not list: `search` its name first, then follow the chain | worlds |
 | `procedure` | `about` a device to find its branching service procedure, then give only the steps the reading in the question selects (`steps` holds that run) | worlds |
 | `decomposed` | search with sub-questions, each filled in with the previous answer | MuSiQue import |
@@ -25,7 +25,7 @@ A `query_trace` record teaches that whole exchange: what to ask, round by round,
 ## Sources
 
 - **Worlds** (`[dataset.worlds]`, `ragdoll.dataset.worlds`): procedurally generated fictional knowledge graphs. Nothing in them exists, so the model cannot answer from pretraining. Every world is one leakage group, so test worlds are unseen in training. Deterministic per seed.
-- **Imports** (`[[dataset.imports]]`, `ragdoll.dataset.importers`): external datasets you download yourself (ragdoll never fetches data). Put them under `thirds/datasets/<name>/` (ignored by git). Implemented: **MuSiQue** (records CC BY-SA 4.0: MuSiQue itself is CC BY 4.0, verified from its README, but its paragraphs are Wikipedia text under CC BY-SA, which a collection licence cannot remove; each paragraph's source links to its Wikipedia article for attribution). `counterfactual = true` replaces answer entities (and the last word of a multi-word name, for people or when that word stands alone and belongs to no other name in the example) with invented names everywhere in an example (a patch applied on import, recorded in lineage). `limit` takes a sample by id hash, not the first lines (MuSiQue files are sorted by hop count). MuSiQue reuses single-hop questions across examples, so examples that share a sub-question id or the question text form one leakage group.
+- **Imports** (`[[dataset.imports]]`, `ragdoll.dataset.importers`): external datasets you download yourself (ragdoll never fetches data). Put them under `thirds/datasets/<name>/` (ignored by git). Implemented: **MuSiQue** (records CC BY-SA 4.0: MuSiQue itself is CC BY 4.0, verified from its README, but its paragraphs are Wikipedia text under CC BY-SA, which a collection licence cannot remove; each paragraph's source links to its Wikipedia article for attribution). `counterfactual = true` replaces answer entities (and the last word of a multi-word name, for people or when that word stands alone and belongs to no other name in the example) with invented names everywhere in an example (a patch applied on import, recorded in lineage). `limit` takes a sample by id hash, not the first lines (MuSiQue files are sorted by hop count). MuSiQue reuses single-hop questions across examples, so examples that share a sub-question id or the question text form one leakage group. **KQA Pro** (`ragdoll.dataset.kqapro`; CC BY-SA 4.0 as the authors' README states; a Hugging Face mirror's MIT label is not the authors'): `train.json` or `val.json` with `kb.json` in the same directory. The importer runs each question's KoPL program on the knowledge base and keeps the shapes the planner can express — `Find` → `Relate`/`FilterConcept` hops → `QueryAttr`/`What` as `chain` or `inverse` traces, `SelectBetween` of two entities as `compare` — when every step leads to one entity, the attribute has one value and the reply contains KQA's answer; everything else is counted in the import outcomes (`skipped_function_Count`, `skipped_ambiguous`, ...). Each example gets a small graph cut from the knowledge base (needed facts plus other real facts of the same entities, at most 5 per query; unrelated distractors in the first context); sources link to the Wikidata item. One group per start entity and file; KQA val is the test split (its `test.json` has no answers). No counterfactual mode yet. Real questions over Wikidata are partly answerable from pretraining, unlike worlds.
 - **KG templates** (`kg_path`, `ragdoll.dataset.synthetic`): the original fact/multi-hop/procedure/unanswerable templates over a knowledge graph.
 
 An importer whose licence has not been verified refuses to run until `licence` is set in the config — set it only after reading the dataset's terms, including whether training on it is allowed.
@@ -41,7 +41,7 @@ An importer whose licence has not been verified refuses to run until `licence` i
 .venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml   # new dataset version with lineage
 ```
 
-With MuSiQue (download first, see [`DATASETS_NEXT.md`](DATASETS_NEXT.md)):
+With MuSiQue (download first, see [`DATASETS_NEXT.md`](DATASETS_NEXT.md); KQA Pro: `configs/kqapro-dataset.toml` → `configs/kqapro-render.toml`):
 
 ```bash
 .venv/bin/python -m ragdoll.dataset.build configs/agentic-mix.toml           # worlds + MuSiQue (plain, counterfactual)
@@ -95,4 +95,4 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 Ordered plan and source references with licence status: [`DATASETS_NEXT.md`](DATASETS_NEXT.md).
 
 
-From the roadmap document: BREAK/QDMR (decomposition), KQA Pro and GrailQA (semantic graph queries; their programs would map to `about`/`search` chains), ProofWriter and EntailmentBank (deduction over supplied facts), ClariQ/QReCC (clarification and query rewriting), AgentSim/ASQ (agent traces), Faithfulness-QA and ClashEval (counterfactual and conflicting evidence). Each needs a verified licence and an importer in `ragdoll.dataset.importers`; ProofWriter's licence and original file layout could not be confirmed yet.
+From the roadmap document: BREAK/QDMR (decomposition), GrailQA (semantic graph queries, like KQA Pro), ProofWriter and EntailmentBank (deduction over supplied facts), ClariQ/QReCC (clarification and query rewriting), AgentSim/ASQ (agent traces), Faithfulness-QA and ClashEval (counterfactual and conflicting evidence). Each needs a verified licence and an importer in `ragdoll.dataset.importers`; ProofWriter's licence and original file layout could not be confirmed yet.
