@@ -147,7 +147,7 @@ The first comparison measures training alone; the second also includes the quant
 - **`with_context`:** 200 records. Is the answer right and cited, given the gold context?
 - **`planned`:** 188 traces. The model plans its own graph queries for up to 5 rounds on the record's trace graph, then answers.
 
-`compare` prints every metric per mode and group: all, task type, trace pattern (`known`, `chain`, `compare`, `missing`, `conflict`, `decomposed`). The reference baseline (2026-12-11, numbers in `AGENTS.md`: planned answer_correct 0.46 overall, 0.25 on `decomposed`) has weak points that the data trains, so look at these first:
+`compare` prints every metric per mode and group: all, task type, trace pattern (`known`, `chain`, `compare`, `missing`, `conflict`, `decomposed`). The reference baseline (2026-12-11, numbers in `AGENTS.md`: planned answer_correct 0.45 overall, 0.24 on `decomposed`) has weak points that the data trains, so look at these first:
 
 - `first_action_correct` on `known`: answer at once when the context already has the answer;
 - `query_errors` on `missing`: no repeated queries;
