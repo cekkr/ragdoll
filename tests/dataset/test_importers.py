@@ -209,3 +209,35 @@ def test_counterfactual_without_effect_is_skipped():
     assert record is None and status == "skipped_no_names"
     record, status = _musique_record(data, "CC-BY-SA-4.0", False, "g")
     assert record is not None
+
+
+def test_surnames_are_renamed_only_for_people():
+    from ragdoll.dataset.importers import _counterfactual_names, _person_answers
+
+    questions = [
+        "Who designed the Halvor Bridge?",
+        "#1 >> spouse",
+        "#2 >> applies to jurisdiction",
+        "Who invaded South Korea?",
+        "Who is the manufacturer of the Velka Mk II?",
+    ]
+    answers = ["Mirela Dovan", "Osric Lend", "European Union", "North Varn", "Brannock Works"]
+    persons = _person_answers(questions, answers)
+    assert persons == {"Mirela Dovan", "Osric Lend"}
+    names = _counterfactual_names("x", answers, persons=persons)
+    assert set(answers) <= set(names)
+    assert {"Dovan", "Lend"} <= set(names)
+    assert not {"Union", "Varn", "Works"} & set(names)
+
+
+def test_short_forms_are_renamed_unless_another_name_uses_them():
+    from ragdoll.dataset.importers import _counterfactual_names
+
+    watt = ["Lap Engine was built by James Watt.", "In 1754 Watt studied in Glasgow."]
+    assert "Watt" in _counterfactual_names("x", ["James Watt"], paragraphs=watt)
+    union = ["The European Union has 27 members.", "The Union was founded in 1993."]
+    assert "Union" in _counterfactual_names("x", ["European Union"], paragraphs=union)
+    other = [*union, "The Soviet Union dissolved in 1991."]
+    assert "Union" not in _counterfactual_names("x", ["European Union"], paragraphs=other)
+    never_alone = ["Orange County lies south of Los Angeles."]
+    assert "County" not in _counterfactual_names("x", ["Orange County"], paragraphs=never_alone)

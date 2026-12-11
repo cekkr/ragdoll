@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 
 import pytest
@@ -62,6 +63,13 @@ def test_question_checks():
     assert any("one question" in p for p in teacher.check_question(record, good + " And?"))
     leak = f"{record.question.rstrip('?.')} — is it {record.answer_keys[0]}?"
     assert any("answer in the question" in p for p in teacher.check_question(record, leak))
+
+
+def test_question_checks_keep_numbers():
+    record = world_record("procedure")  # the reading in the question selects the branch
+    reading = re.search(r"reads (\d+)", record.question).group(1)
+    dropped = record.question.replace(f"reads {reading}", "reads")
+    assert any("numbers changed or lost" in p for p in teacher.check_question(record, dropped))
 
 
 def test_answer_checks():

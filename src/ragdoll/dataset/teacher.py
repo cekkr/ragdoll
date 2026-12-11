@@ -55,7 +55,7 @@ GENERATOR = "ragdoll.dataset.teacher"
 #: Version of the teacher prompts and checks; part of every patch reason.
 TEACHER_PROMPT_VERSION = "1"
 #: Version of the acceptance checks (``check_question``, ``check_answer``).
-TEACHER_CHECKS_VERSION = "2"
+TEACHER_CHECKS_VERSION = "3"
 PATCHES_FILE = "patches.jsonl"
 RESULTS_FILE = "results.jsonl"
 REPORT_FILE = "teacher.json"
@@ -351,6 +351,10 @@ def check_question(record: Record, text: str) -> list[str]:
     lost = [n for n in names if n not in text]
     if lost:
         problems.append(f"names changed or lost: {lost}")
+    # A number can decide the answer (the reading that selects a procedure branch).
+    numbers = [n for n in _NUMBER_RE.findall(original) if n not in _NUMBER_RE.findall(text)]
+    if numbers:
+        problems.append(f"numbers changed or lost: {numbers}")
     first, _, rest = text.partition(" ")
     extra = [w for w in _unsupported(rest, original) if w.lower() not in _STOP]
     if _NUMBER_RE.search(first) and first not in original:

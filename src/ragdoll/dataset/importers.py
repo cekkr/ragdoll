@@ -48,7 +48,7 @@ import json
 import random
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -61,7 +61,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change.
-GENERATOR_VERSION = "4"
+GENERATOR_VERSION = "5"
 
 
 class ImportFailed(ValueError):
@@ -243,7 +243,13 @@ def _musique_record(
 
     substitutions: dict[str, str] = {}
     if counterfactual:
-        substitutions = _counterfactual_names(source_id, [*step_answers, answer, *aliases])
+        persons = _person_answers(step_questions, step_answers)
+        substitutions = _counterfactual_names(
+            source_id,
+            [*step_answers, answer, *aliases],
+            persons=persons,
+            paragraphs=[*texts.values(), question, *step_questions],
+        )
         if not substitutions:
             return None, "skipped_no_names"
         sub = _substituter(substitutions)
@@ -375,8 +381,94 @@ _NAME_LIKE = re.compile(r"^[A-Z][^\d]*[A-Za-z]$")
 _SYLLABLES = ("ka", "lo", "mir", "ven", "dra", "sul", "tor", "nel", "rav", "zen", "bri", "qua")
 
 
-def _counterfactual_names(seed: str, answers: list[str]) -> dict[str, str]:
-    """Invented replacements for name-like answers (capitalised, no digits) and their surnames."""
+#: MuSiQue sub-question relations (``#1 >> relation``) whose answer is a person.
+PERSON_RELATIONS = frozenset(
+    {
+        "author",
+        "cast member",
+        "child",
+        "composer",
+        "creator",
+        "director",
+        "father",
+        "founded by",
+        "lyrics by",
+        "mother",
+        "performer",
+        "producer",
+        "screenwriter",
+        "sibling",
+        "spouse",
+    }
+)
+#: Natural-language sub-questions that ask for a person ("who wrote ...").
+_PERSON_QUESTION_RE = re.compile(
+    r"^(?:who(?:'s| is| was)(?! the (?:manufacturer|publisher|developer|owner|operator|"
+    r"record label|broadcaster|company|network|team|country|organization|band|group)\b)"
+    r"|who (?:sings|sang|wrote|plays|played|fathered|signed|said|created|scored|served|"
+    r"founded|composed|designed|directed|painted|married|invented)\b|whom is)",
+    re.IGNORECASE,
+)
+
+
+def _person_answers(questions: Sequence[str], answers: Sequence[str]) -> frozenset[str]:
+    """Answers of sub-questions that ask for a person (by relation or question form)."""
+    persons = set()
+    for question, answer in zip(questions, answers, strict=True):
+        if " >> " in question:
+            relation = question.split(" >> ", 1)[1].strip()
+            if relation in PERSON_RELATIONS:
+                persons.add(answer)
+        elif _PERSON_QUESTION_RE.match(question.strip()):
+            persons.add(answer)
+    return frozenset(persons)
+
+
+#: Capitalised words that start a sentence or title a name rather than being part of one.
+_NOT_NAME_PARTS = frozenset(
+    """A After An And As At Before But By Dr During For From He If In Lady Lord Mr Mrs Ms
+    Of On Or Prince Princess Queen King Saint Sir She Since St The Their They This To
+    When While With""".split()  # noqa: SIM905 - a word block reads better
+)
+_TOKEN_BEFORE_RE = re.compile(r"([^\s]+)\s+$")
+
+
+def _short_form(words: Sequence[str], texts: Sequence[str]) -> bool:
+    """Whether the last word of a name stands alone in ``texts`` and in no other name.
+
+    "Watt" alone in a paragraph about James Watt is a short form (rename it, or
+    the original name leaks). "Union" in "Soviet Union" belongs to another name,
+    so renaming "Union" everywhere would be wrong.
+    """
+    last, before = words[-1], words[-2]
+    pattern = re.compile(rf"(?<!\w){re.escape(last)}(?!\w)")
+    alone = False
+    for text in texts:
+        for match in pattern.finditer(text):
+            previous = _TOKEN_BEFORE_RE.search(text[: match.start()])
+            token = previous.group(1).strip("\"'([") if previous else ""
+            if token == before:
+                continue  # the full name
+            if token[:1].isupper() and token.isalpha() and token not in _NOT_NAME_PARTS:
+                return False  # part of another name
+            alone = True
+    return alone
+
+
+def _counterfactual_names(
+    seed: str,
+    answers: list[str],
+    persons: frozenset[str] = frozenset(),
+    paragraphs: Sequence[str] = (),
+) -> dict[str, str]:
+    """Invented replacements for name-like answers (capitalised, no digits).
+
+    The last word of a multi-word name is renamed too when the name is one of
+    ``persons`` (people are named again by surname) or when the word stands
+    alone in ``paragraphs`` and is part of no other name there
+    (:func:`_short_form`). Otherwise it is kept: renaming "Union" of "European
+    Union" everywhere would also rename "Soviet Union".
+    """
     rng = random.Random(f"counterfactual:{seed}")
     out: dict[str, str] = {}
     # Longest first, ties by text: set order varies with the string hash seed.
@@ -395,6 +487,7 @@ def _counterfactual_names(seed: str, answers: list[str]) -> dict[str, str]:
             len(words) >= 2
             and all(w[:1].isupper() and w.isalpha() for w in words)
             and len(words[-1]) >= 4
+            and (answer in persons or _short_form(words, paragraphs))
         ):
             out.setdefault(words[-1], fake.split()[-1])
     return out

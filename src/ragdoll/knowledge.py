@@ -36,8 +36,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +105,17 @@ class Procedure:
     sources: tuple[str, ...]
     subject: str | None = None
     preconditions: tuple[str, ...] = ()
+
+    def is_run(self, step_ids: Sequence[str]) -> bool:
+        """Whether ``step_ids`` is one complete run: first step to an end, along transitions."""
+        steps = {step.id: step for step in self.steps}
+        if not step_ids or step_ids[0] != self.steps[0].id:
+            return False
+        for here, there in pairwise(step_ids):
+            if here not in steps or there not in {t.to for t in steps[here].next}:
+                return False
+        last = steps.get(step_ids[-1])
+        return last is not None and not last.next
 
 
 @dataclass(frozen=True)

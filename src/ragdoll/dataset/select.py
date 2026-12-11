@@ -4,7 +4,7 @@
 all patches. Splits keep their assignment (records never move between splits);
 the subset takes ``train_share`` / ``validation_share`` / ``test_share`` of
 ``size`` from the respective splits, and inside each split follows
-:data:`STRATUM_SHARES`: 40% fictional-world records over the seven trace
+:data:`STRATUM_SHARES`: 40% fictional-world records over the eight trace
 patterns and the gold ``conflicting`` records, 60% MuSiQue traces over hop
 counts (2/3/4 hops at 50/30/20, deliberately more long chains than the source,
 whose replay drops remove mostly 3- and 4-hop traces), half plain and half
@@ -32,14 +32,15 @@ IMPORTERS = "ragdoll.dataset.importers"
 
 #: Target share of each stratum inside a split (shares of absent strata are renormalized).
 STRATUM_SHARES: dict[str, float] = {
-    "worlds:known": 0.06,
-    "worlds:chain": 0.06,
-    "worlds:compare": 0.05,
-    "worlds:missing": 0.06,
+    "worlds:known": 0.05,
+    "worlds:chain": 0.05,
+    "worlds:compare": 0.04,
+    "worlds:missing": 0.05,
     "worlds:conflict": 0.05,
     "worlds:conflicting": 0.04,
     "worlds:inverse": 0.04,
     "worlds:lookup": 0.04,
+    "worlds:procedure": 0.04,
     "musique:2hop": 0.15,
     "musique:2hop:cf": 0.15,
     "musique:3hop": 0.09,

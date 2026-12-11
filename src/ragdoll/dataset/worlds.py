@@ -21,6 +21,9 @@ Trace patterns (``ragdoll.records.TRACE_PATTERNS``) produced here:
               optionally followed by an ``about`` on the entity it finds
     lookup    the question names an entity the context does not list: ``search``
               its name, then follow the chain with ``about`` queries
+    procedure ``about`` a device to find its branching service procedure, then
+              give the run of steps that applies to the reading the question
+              states (``steps`` holds that run)
 
 ``conflict`` targets also give a gold-context ``conflicting`` record.
 
@@ -58,12 +61,12 @@ from dataclasses import dataclass
 from ragdoll.config import WorldsConfig
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite
 from ragdoll.graph_query import About, Search, reference_ids
-from ragdoll.knowledge import Entity, Fact, KnowledgeGraph, Source
+from ragdoll.knowledge import Entity, Fact, KnowledgeGraph, Procedure, Source, Step, Transition
 from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.worlds"
 #: Bump when generated worlds, questions or answers change.
-GENERATOR_VERSION = "3"
+GENERATOR_VERSION = "4"
 #: Generated content is part of this repository's output.
 LICENCE = "Apache-2.0"
 
@@ -174,6 +177,8 @@ class World:
     kg: KnowledgeGraph
     #: (subject, predicate) pairs that have a contradicting twin.
     conflicts: frozenset[tuple[str, str]]
+    #: Procedure id -> (gauge, threshold, unit, lowest, highest reading).
+    readings: dict[str, tuple[str, int, str, int, int]] = dataclasses.field(default_factory=dict)
 
 
 def build_world(index: int, config: WorldsConfig, seed: int) -> World:
@@ -255,14 +260,93 @@ def build_world(index: int, config: WorldsConfig, seed: int) -> World:
             conflicts.add((entity.id, first.predicate))
         facts.extend(own)
     facts.sort(key=lambda f: f.id)
+    procedures, readings = _procedures(index, entities, facts, sources, config, seed)
     kg = KnowledgeGraph(
         id=f"world-{world_id}",
         version="1",
         sources=sources,
         entities=tuple(entities),
         facts=tuple(facts),
+        procedures=tuple(procedures),
     )
-    return World(id=world_id, kg=kg, conflicts=frozenset(conflicts))
+    return World(id=world_id, kg=kg, conflicts=frozenset(conflicts), readings=readings)
+
+
+_GAUGES = (
+    ("pressure", "kPa", 100, 900),
+    ("temperature", "degrees", 20, 300),
+    ("vibration", "mm/s", 2, 40),
+    ("voltage", "V", 12, 480),
+)
+_PARTS = ("valve", "rotor", "coil", "filter", "bearing", "gasket", "lens", "spring", "belt")
+_HIGH_ACTIONS = ("Replace the {part}", "Vent the {part}", "Remove the {part}")
+_LOW_ACTIONS = ("Tighten the {part}", "Clean the {part}", "Oil the {part}")
+_TASKS = ("Service", "Inspect", "Recalibrate")
+
+
+def _procedures(
+    index: int,
+    entities: Sequence[Entity],
+    facts: Sequence[Fact],
+    sources: Sequence[Source],
+    config: WorldsConfig,
+    seed: int,
+) -> tuple[list[Procedure], dict[str, tuple[str, int, str, int, int]]]:
+    """Branching service procedures for a share of the devices.
+
+    Five steps: switch off, read a gauge (branch on a threshold), one action
+    per branch, switch back on. A device gets one only if it has room under
+    ``max_facts`` (``about`` must return everything about it). Drawn from a
+    separate random stream, so the facts of a world do not depend on it.
+    """
+    rng = random.Random(f"{seed}:procedures:{index}")
+    held: dict[str, int] = {}
+    for fact in facts:
+        held[fact.subject] = held.get(fact.subject, 0) + 1
+    procedures: list[Procedure] = []
+    readings: dict[str, tuple[str, int, str, int, int]] = {}
+    for entity in entities:
+        if entity.type != "device" or rng.random() >= config.procedures:
+            continue
+        if held.get(entity.id, 0) >= config.max_facts:
+            continue
+        gauge, unit, low, high = rng.choice(_GAUGES)
+        threshold = rng.randint(low + 1, high - 1)
+        read_at, act_on = rng.sample(_PARTS, 2)
+        task = rng.choice(_TASKS)
+        pid = f"p-{slug(entity.name)}-{slug(task)}"
+        ids = [f"{pid}.s{i}" for i in range(1, 6)]
+        above = rng.choice(_HIGH_ACTIONS).format(part=act_on)
+        below = rng.choice(_LOW_ACTIONS).format(part=act_on)
+        steps = (
+            Step(
+                ids[0],
+                f"Switch off {entity.name} and wait {rng.randint(2, 30)} minutes.",
+                (Transition(ids[1]),),
+            ),
+            Step(
+                ids[1],
+                f"Read the {gauge} at the {read_at}.",
+                (
+                    Transition(ids[2], f"the {gauge} is above {threshold} {unit}"),
+                    Transition(ids[3], f"the {gauge} is {threshold} {unit} or below"),
+                ),
+            ),
+            Step(ids[2], f"{above} and log the reading.", (Transition(ids[4]),)),
+            Step(ids[3], f"{below}.", (Transition(ids[4]),)),
+            Step(ids[4], f"Switch {entity.name} back on."),
+        )
+        procedures.append(
+            Procedure(
+                id=pid,
+                name=f"{task} {entity.name}",
+                steps=steps,
+                sources=(rng.choice(sources).id,),
+                subject=entity.id,
+            )
+        )
+        readings[pid] = (gauge, threshold, unit, low, high)
+    return procedures, readings
 
 
 def _name(rng: random.Random, kind: str, used: set[str]) -> str:
@@ -297,6 +381,10 @@ class _Questions:
         for fact in self.kg.facts:
             if fact.object is not None:
                 self.pointing.setdefault(fact.object, []).append(fact)
+        self.procedures: dict[str, list[Procedure]] = {}
+        for proc in self.kg.procedures:
+            if proc.subject is not None:
+                self.procedures.setdefault(proc.subject, []).append(proc)
         self.names = {e.id: e.name for e in self.kg.entities}
         self.numbers: dict[str, int] = {}
         self._name_words = _name_word_counts(self.kg)
@@ -310,6 +398,7 @@ class _Questions:
             "compare": self._compare,
             "inverse": self._inverse,
             "lookup": self._lookup,
+            "procedure": self._procedure,
         }
         for pattern in self.config.patterns:
             made = 0
@@ -551,6 +640,7 @@ class _Questions:
         text = self._search_text(start)
         mentions = [start, *(f.id for f in self.about.get(start, []))]
         mentions += [f.id for f in self.pointing.get(start, [])]
+        mentions += [p.id for p in self.procedures.get(start, [])]
         if text is None or len(mentions) > self.config.max_facts:
             raise _Skip("the search result would depend on the ranking")
         first = self._first_context(path, [])
@@ -568,6 +658,55 @@ class _Questions:
                 found=found,
                 needed=path,
                 answer_keys=(path[-1].value,),
+            ),
+        )
+
+    def _procedure(self) -> tuple[Record, ...] | None:
+        """``about`` a device, then the run of its procedure that a stated reading selects."""
+        if not self.kg.procedures:
+            return None
+        proc = self.rng.choice(self.kg.procedures)
+        device = proc.subject
+        assert device is not None
+        gauge, threshold, unit, low, high = self.world.readings[proc.id]
+        above = self.rng.random() < 0.5
+        reading = (
+            self.rng.randint(threshold + 1, high) if above else self.rng.randint(low, threshold)
+        )
+        first_step, check, if_above, if_below, last = proc.steps
+        taken = if_above if above else if_below
+        condition = check.next[0 if above else 1].when
+        first = self._first_context([], [device])
+        rounds, found = self._query_rounds([(About(entity=device), (proc.id,))], first)
+        verb = proc.name.split()[0].lower()
+        name = self.names[device]
+        question = self.rng.choice(
+            (
+                f"What are the steps to {verb} {name} when its {gauge} reads {reading} {unit}?",
+                f"The {gauge} of {name} reads {reading} {unit}. How do I {verb} it?",
+            )
+        )
+        answer = "\n".join(
+            (
+                f"To {verb} {name} {cite(proc.id)} with a {gauge} of {reading} {unit}:",
+                f"1. {first_step.text} {cite(first_step.id)}",
+                f"2. {check.text} {cite(check.id)} At {reading} {unit}, {condition}.",
+                f"3. {taken.text} {cite(taken.id)}",
+                f"4. {last.text} {cite(last.id)}",
+            )
+        )
+        return (
+            self._record(
+                "procedure",
+                question=question,
+                answer=answer,
+                first=first,
+                rounds=rounds,
+                queried=[],
+                found=found,
+                needed=[proc],
+                answer_keys=(taken.text.split(" and ")[0].rstrip("."),),
+                steps=(first_step.id, check.id, taken.id, last.id),
             ),
         )
 
@@ -742,10 +881,11 @@ class _Questions:
         first: Sequence[str],
         rounds: Sequence[TraceRound],
         queried: Sequence[str],
-        needed: Sequence[Fact],
+        needed: Sequence[Fact | Procedure],
         answer_keys: tuple[str, ...] = (),
         answerable: bool = True,
         found: Sequence[str] = (),
+        steps: tuple[str, ...] = (),
     ) -> Record:
         closure = list(first)
         for entity in queried:
@@ -766,6 +906,7 @@ class _Questions:
             provenance=self._provenance(pattern, len(rounds)),
             citations=tuple(f.id for f in needed),
             answer_keys=answer_keys,
+            steps=steps,
             trace=Trace(pattern=pattern, graph=graph, rounds=tuple(rounds)),
         )
 
@@ -824,7 +965,8 @@ def _name_word_counts(kg: KnowledgeGraph) -> dict[str, int]:
     """How often each lower-cased word occurs in the world's searchable text.
 
     Entity names count once per entity; a word of any type, predicate, value
-    or source title counts as common (2), so it is never a search word.
+    or source title, or of a procedure (apart from its subject's name), counts
+    as common (2), so it is never a search word.
     """
     counts: dict[str, int] = {}
     for entity in kg.entities:
@@ -832,6 +974,14 @@ def _name_word_counts(kg: KnowledgeGraph) -> dict[str, int]:
             counts[word] = counts.get(word, 0) + 1
     common = [e.type for e in kg.entities] + [s.title for s in kg.sources]
     common += [f.predicate for f in kg.facts] + [f.value for f in kg.facts if f.value]
+    names = {e.id: e.name for e in kg.entities}
+    for proc in kg.procedures:
+        own = set(_WORD_RE.findall(names[proc.subject].lower())) if proc.subject else set()
+        texts = [proc.name, *proc.preconditions]
+        texts += [s.text for s in proc.steps] + [
+            t.when for s in proc.steps for t in s.next if t.when
+        ]
+        common += [" ".join(w for w in _WORD_RE.findall(t.lower()) if w not in own) for t in texts]
     for text in common:
         for word in _WORD_RE.findall(text.lower()):
             counts[word] = 2

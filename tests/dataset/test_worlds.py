@@ -122,3 +122,29 @@ def test_distractors_include_value_facts(records):
         graph = record.context.graph
         distractors += sum(1 for i in record.context.items if graph.node(i).value is not None)
     assert distractors > 0
+
+
+def test_procedure_traces_give_the_run_the_reading_selects(records):
+    runs = set()
+    for record in records:
+        if record.trace is None or record.trace.pattern != "procedure":
+            continue
+        proc = record.trace.graph.node(record.citations[0])
+        assert proc.is_run(record.steps) and record.steps != tuple(s.id for s in proc.steps)
+        check = proc.steps[1]
+        reading = int(re.search(r"reads (\d+)", record.question).group(1))
+        threshold = int(re.search(r"(\d+)", check.next[0].when).group(1))
+        taken = record.steps[2]
+        assert taken == check.next[0 if reading > threshold else 1].to
+        runs.add(taken == check.next[0].to)
+        query = record.trace.rounds[0].queries[0]
+        assert query == {"op": "about", "entity": proc.subject}
+    assert runs == {True, False}  # both branches occur
+
+
+def test_procedures_fit_under_max_facts():
+    world = build_world(0, WorldsConfig(count=1, entities=40, procedures=1.0), seed=1)
+    assert world.kg.procedures
+    items = Counter(f.subject for f in world.kg.facts)
+    items.update(p.subject for p in world.kg.procedures)
+    assert max(items.values()) <= 5

@@ -163,3 +163,19 @@ def test_trace_expect_and_stops():
         {"action": "query", "queries": [{"op": "get", "ids": [record.context.items[0]]}]}
     )
     assert "trace_stops" in _codes(_with_rounds(record, [get_known, *rounds]))
+
+
+def test_procedure_trace_steps_must_be_a_run():
+    from ragdoll.config import WorldsConfig
+    from ragdoll.dataset.worlds import generate_worlds_records
+
+    records = generate_worlds_records(WorldsConfig(count=2, patterns=("procedure",)), seed=5)
+    record = records[0]
+    assert _codes(record) == set()
+    first, check, taken, last = record.steps
+    proc = record.trace.graph.node(record.citations[0])
+    other = next(t.to for t in proc.steps[1].next if t.to != taken)
+    both = dataclasses.replace(record, steps=(first, check, taken, other, last))
+    assert "steps_mismatch" in _codes(both)
+    everything = dataclasses.replace(record, steps=tuple(s.id for s in proc.steps))
+    assert "steps_mismatch" not in _codes(everything)  # the whole list stays allowed

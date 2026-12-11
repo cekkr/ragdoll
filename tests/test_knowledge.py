@@ -133,3 +133,14 @@ def test_load_errors_name_the_file(tmp_path):
     with pytest.raises(KnowledgeGraphError) as info:
         load_kg(bad)
     assert str(bad) in str(info.value) and "version must be" in str(info.value)
+
+
+def test_procedure_runs():
+    proc = load_kg(TOY_KG).node("p-replace-seal")
+    s = [f"p-replace-seal.s{i}" for i in range(1, 8)]
+    assert proc.is_run([s[0], s[1], s[2], s[3], s[4], s[5], s[6]])  # vent first
+    assert proc.is_run([s[0], s[1], s[3], s[4], s[5], s[6]])  # pressure already low
+    assert not proc.is_run([s[0], s[1], s[4], s[5], s[6]])  # skips the branch target
+    assert not proc.is_run([s[1], s[3], s[4], s[5], s[6]])  # does not start at the start
+    assert not proc.is_run([s[0], s[1], s[3]])  # stops before the end
+    assert not proc.is_run([])

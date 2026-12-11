@@ -11,7 +11,9 @@ Checks (issue codes):
     citation_missing      a required citation is absent from the answer   error
     citation_outside      the answer cites an id not in its context       error
     answer_key_missing    an answer key is absent from the answer         error
-    steps_mismatch        procedure steps differ from the cited procedure  error
+    steps_mismatch        steps are neither every step nor one complete    error
+                          run of a cited procedure (traces: in the gold
+                          context)
     group_leak            one leakage group appears in several splits     error
     exact_duplicate       same question and context (and trace graph) in different splits  error
     exact_duplicate_split same question and context twice in one split    warning
@@ -196,15 +198,18 @@ def _record_problems(record: Record, allowed: set[str]) -> Iterable[tuple[str, s
     for key in record.answer_keys:
         if _normalize(key) not in answer:
             yield "answer_key_missing", rid, f"answer lacks answer key {key!r}"
-    if record.steps and record.context is not None:
+    gold = record.gold_context()
+    if record.steps and gold is not None:
         procedures = [
-            record.context.graph.node(c)
+            gold.graph.node(c)
             for c in record.citations
-            if c in record.context.graph and isinstance(record.context.graph.node(c), Procedure)
+            if c in gold.graph and isinstance(gold.graph.node(c), Procedure)
         ]
-        expected = [tuple(s.id for s in p.steps) for p in procedures]
-        if tuple(record.steps) not in expected:
-            yield "steps_mismatch", rid, "steps are not the step list of a cited procedure"
+        if not any(
+            tuple(record.steps) == tuple(s.id for s in p.steps) or p.is_run(record.steps)
+            for p in procedures
+        ):
+            yield "steps_mismatch", rid, "steps are not the steps or a run of a cited procedure"
     if record.trace is not None:
         yield from trace_problems(record)
 

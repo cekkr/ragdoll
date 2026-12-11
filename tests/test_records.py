@@ -90,7 +90,7 @@ def test_messages(fact_record):
         ({"answerable": False}, "fact_qa records are answerable"),
         ({"citations": ()}, "answerable records need citations"),
         ({"citations": ("f-kaltra-hq",)}, "citations not in context"),
-        ({"steps": ("x",)}, "steps only for procedures"),
+        ({"steps": ("x",)}, "steps only for procedure records and traces"),
         ({"schema_version": 3}, "unsupported schema_version"),
         (
             {"task_type": "unanswerable", "answerable": False, "citations": ()},

@@ -69,6 +69,8 @@ TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable", "conflicting"
 #:               ``relation: object``)
 #:   lookup      the question names an entity the context does not list: ``search``
 #:               its name first
+#:   procedure   ``about`` an entity to find its procedure, then give the steps
+#:               that apply to the condition the question states
 #:   decomposed  search with sub-questions, each built from the previous answer
 TRACE_PATTERNS = (
     "known",
@@ -78,6 +80,7 @@ TRACE_PATTERNS = (
     "conflict",
     "inverse",
     "lookup",
+    "procedure",
     "decomposed",
 )
 
@@ -282,7 +285,8 @@ class Record:
     citations: tuple[str, ...] = ()
     #: Strings a correct answer must contain (case-insensitive), e.g. ``("42 kPa",)``.
     answer_keys: tuple[str, ...] = ()
-    #: Procedure tasks: step ids in the order a correct answer gives them.
+    #: Procedure tasks and procedure traces: step ids in the order a correct
+    #: answer gives them (every step, or one run through the branches).
     steps: tuple[str, ...] = ()
     #: ``query_trace`` records only: the planning rounds and the graph they query.
     trace: Trace | None = None
@@ -321,10 +325,10 @@ class Record:
             check(bool(self.citations), "answerable records need citations")
         if self.task_type == "conflicting":
             check(len(self.citations) >= 2, "conflicting records cite both sides")
+        check(self.task_type != "procedure" or bool(self.steps), "procedure records need steps")
         check(
-            (self.task_type == "procedure") == bool(self.steps)
-            or (self.task_type == "query_trace" and not self.steps),
-            "steps only for procedures",
+            not self.steps or self.task_type in ("procedure", "query_trace"),
+            "steps only for procedure records and traces",
         )
         if self.trace is not None:
             check(self.context is not None, "query_trace records need their first context")

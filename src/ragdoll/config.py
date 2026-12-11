@@ -65,7 +65,16 @@ MAX_PLANNING_ROUNDS = 8
 TEMPLATE_TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable")
 
 #: Trace patterns the world generator (ragdoll.dataset.worlds) produces.
-WORLD_PATTERNS = ("known", "chain", "compare", "missing", "conflict", "inverse", "lookup")
+WORLD_PATTERNS = (
+    "known",
+    "chain",
+    "compare",
+    "missing",
+    "conflict",
+    "inverse",
+    "lookup",
+    "procedure",
+)
 
 #: External dataset formats ragdoll.dataset.importers reads.
 IMPORT_FORMATS = ("musique",)
@@ -144,6 +153,8 @@ class WorldsConfig:
     conflicts: float = 0.1
     #: Unrelated items in the first context of a trace.
     distractors: int = 2
+    #: Share of devices given a branching service procedure (``procedure`` traces).
+    procedures: float = 0.5
 
     def __post_init__(self) -> None:
         _check(1 <= self.count <= 100_000, "dataset.worlds.count must be in [1, 100000]")
@@ -156,6 +167,7 @@ class WorldsConfig:
         _check(1 <= self.questions <= 100, "dataset.worlds.questions must be in [1, 100]")
         _check(0 <= self.conflicts <= 0.5, "dataset.worlds.conflicts must be in [0, 0.5]")
         _check(0 <= self.distractors <= 16, "dataset.worlds.distractors must be in [0, 16]")
+        _check(0 <= self.procedures <= 1, "dataset.worlds.procedures must be in [0, 1]")
 
 
 @dataclass(frozen=True)
