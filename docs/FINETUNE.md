@@ -156,7 +156,7 @@ The first comparison measures training alone; the second also includes the quant
 - `answer_correct` on `inverse`: KQA Pro and world questions that need an `about` with `relation: object`, where the unmodified model stops early and refuses;
 - `answer_correct` on `decomposed`: the MuSiQue dev multi-hop questions, which with the KQA Pro val questions are the non-template part of the test split.
 
-Small groups move by whole records, so read `n`. Then record the run ids, the commits in both `run.json` files and the table in `AGENTS.md` (*Evaluation harness*). An improvement is claimed only from this comparison, never from training loss.
+Small groups move by whole records, so read `n`. Add `--gate` to either comparison to get exit 1 when an overall metric (answer and refusal correctness, citations, plan validity, query errors, found ids) drops by more than `--tolerance` (default 0.02): a fine-tuned model that fails it against the control is not an improvement, whatever the other rows say. Then record the run ids, the commits in both `run.json` files and the table in `AGENTS.md` (*Evaluation harness*). An improvement is claimed only from this comparison, never from training loss.
 
 ## Running the model
 

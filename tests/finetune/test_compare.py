@@ -47,3 +47,44 @@ def test_different_datasets_are_refused(tmp_path, capsys):
         == 0
     )
     assert "answer_correct" in capsys.readouterr().out and json.loads(out.read_text())
+
+
+def test_gate_fails_on_drops_beyond_the_tolerance():
+    base = metrics(answer=0.5, errors=0.2)
+    assert compare.gate(base, metrics(answer=0.49, errors=0.21)) == []  # within 0.02
+    failures = compare.gate(base, metrics(answer=0.4, errors=0.3))
+    assert [f.split(":")[0] for f in failures] == [
+        "planned answer_correct",
+        "planned query_errors",  # lower is better: a rise is a drop
+    ]
+    assert compare.gate(base, metrics(answer=0.4), tolerance=0.2) == []
+    assert compare.gate(base, metrics(answer=0.4), metrics=("query_errors",)) == []
+    # Groups are not gated: "known" falls from 1.0 to 0.0 without failing.
+    small = metrics()
+    small["metrics"]["planned"]["known"]["answer_correct"] = 0.0
+    assert compare.gate(base, small) == []
+
+
+def test_gate_fails_when_the_candidate_lacks_a_mode_or_metric():
+    partial = metrics()
+    del partial["metrics"]["with_context"]
+    del partial["metrics"]["planned"]["all"]["query_errors"]
+    assert compare.gate(metrics(), partial) == [
+        "planned query_errors: missing in the candidate",
+        "with_context: missing in the candidate",
+    ]
+
+
+def test_gate_cli_exit_codes(tmp_path, capsys):
+    for name, data in (("a", metrics()), ("b", metrics(answer=0.3)), ("c", metrics(answer=0.6))):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "metrics.json").write_text(json.dumps(data))
+    a, b, c = (str(tmp_path / n) for n in "abc")
+    assert compare.main([a, b]) == 0  # no gate: a report only
+    assert compare.main([a, b, "--gate"]) == 1
+    assert "gate FAILED" in capsys.readouterr().out
+    assert compare.main([a, c, "--gate"]) == 0
+    assert "gate passed" in capsys.readouterr().out
+    assert compare.main([a, b, "--gate", "--tolerance", "0.3"]) == 0
+    assert compare.main([a, b, "--gate", "--gate-metric", "query_errors"]) == 0
+    assert compare.main([a, b, "--gate", "--tolerance", "-1"]) == 2
