@@ -30,7 +30,7 @@ Endpoints (request and response bodies are JSON, UTF-8):
     also ``reasoning`` and ``retrieval`` (queries, ranking, planning rounds).
 ``POST /v1/query`` with ``{"queries": [{"op": "search", "text": "..."}, ...]}``
     Runs up to 16 graph queries (``ragdoll.engine.query`` JSON form: ``search``,
-    ``about``, ``neighbors``, ``get``, ``path``) under one budget:
+    ``about``, ``neighbors``, ``get``, ``path``, ``branch``) under one budget:
     ``{"results": [{"query", "ids", "scores"?, "edges"?, "truncated"?}]}``.
 
 Errors are ``{"error": "<message>"}`` with status 400 (malformed request or

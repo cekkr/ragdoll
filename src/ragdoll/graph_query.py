@@ -22,14 +22,20 @@ Operations:
   to entity ``end`` (each fact joins its subject and its object, followed either
   way), at most ``max_hops`` facts long (:func:`shortest_path`).
 
-``path`` is for direct callers (``/v1/query``, retrieval code); the planner does
+* ``branch``    — the steps a procedure goes to when ``condition`` holds: the
+  targets of its conditional transitions whose ``when`` text best matches
+  ``condition`` (word overlap, comparison words such as "above" and "below"
+  kept; ``ragdoll.engine.query``).
+
+``path`` and ``branch`` are for direct callers (``/v1/query``, retrieval code); the planner does
 not offer it to the model (``ragdoll.planning.PLAN_OPS``).
 
 :func:`reference_ids` gives the result ids of the graph-structural operations
 (``about``, ``neighbors``, ``get``, ``path``) on a :class:`~ragdoll.knowledge.KnowledgeGraph`
 exactly as every store returns them (the store contract fixes edge order), so
 dataset code can check what a planned query will find without a store.
-``search`` ranking is backend-specific and has no reference here.
+``search`` ranking is backend-specific and ``branch`` matching lives in the
+engine; neither has a reference here.
 """
 
 from __future__ import annotations
@@ -185,9 +191,28 @@ class FindPath:
         )
 
 
-Query = Search | About | Neighbors | Get | FindPath
+@dataclass(frozen=True)
+class Branch:
+    """Targets of ``procedure``'s conditional transitions that best match ``condition``."""
 
-QUERY_TYPES: dict[str, type] = {cls.op: cls for cls in (Search, About, Neighbors, Get, FindPath)}
+    op: ClassVar[str] = "branch"
+    procedure: str
+    condition: str
+
+    def __post_init__(self) -> None:
+        _check_id(self.procedure, "procedure")
+        _check(
+            isinstance(self.condition, str) and self.condition.strip() != "",
+            "condition must not be empty",
+        )
+        _check(len(self.condition) <= MAX_TEXT, f"condition must be at most {MAX_TEXT} characters")
+
+
+Query = Search | About | Neighbors | Get | FindPath | Branch
+
+QUERY_TYPES: dict[str, type] = {
+    cls.op: cls for cls in (Search, About, Neighbors, Get, FindPath, Branch)
+}
 
 #: ``step(entity)`` → the ``(fact id, other entity)`` links of an entity, and
 #: whether a limit cut them (see :func:`shortest_path`).

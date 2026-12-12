@@ -92,6 +92,17 @@ def test_same_paths(stores):
 
 
 @pytest.mark.cheetah
+def test_same_branches(stores):
+    from ragdoll.engine.query import Branch, QueryRunner
+
+    kg, memory, ch = stores
+    for proc in kg.procedures:
+        for condition in ("pressure above 5 kPa", "5 kPa or below", "otherwise"):
+            query = Branch(procedure=proc.id, condition=condition)
+            assert QueryRunner(ch).run(query) == QueryRunner(memory).run(query)
+
+
+@pytest.mark.cheetah
 def test_search_agrees_on_the_best_hit(stores):
     _, memory, ch = stores
     for question, best in [

@@ -20,13 +20,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ragdoll.engine.store import GraphStore, NodeRecord
-from ragdoll.engine.text import terms
+from ragdoll.engine.text import terms, tokens
 from ragdoll.graph_query import (
     MAX_IDS,
     MAX_LIMIT,
     MAX_TEXT,
     QUERY_TYPES,
     About,
+    Branch,
     FindPath,
     Get,
     Neighbors,
@@ -45,6 +46,7 @@ __all__ = [
     "MAX_TEXT",
     "QUERY_TYPES",
     "About",
+    "Branch",
     "BudgetExceeded",
     "FindPath",
     "Get",
@@ -63,6 +65,56 @@ __all__ = [
 #: Most query terms sent to the store (cheetah's GRAPH_RECALL seed cap).
 MAX_TERMS = 32
 
+#: Words ignored when ``branch`` compares conditions. Unlike search stop words,
+#: comparison and negation words ("above", "below", "not", "more") count.
+CONDITION_STOPWORDS = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "is",
+        "are",
+        "was",
+        "be",
+        "been",
+        "if",
+        "it",
+        "its",
+        "of",
+        "to",
+        "and",
+        "when",
+        "then",
+    ]
+)
+
+
+def condition_words(text: str) -> set[str]:
+    """The words ``branch`` compares: tokens without :data:`CONDITION_STOPWORDS`."""
+    return {t for t in tokens(text) if t not in CONDITION_STOPWORDS}
+
+
+def match_branches(record: Mapping[str, Any], condition: str) -> list[tuple[str, str, float]]:
+    """``(from step, to step, score)`` of a procedure record's best-matching transitions.
+
+    Score = share of the transition's ``when`` words found in ``condition``;
+    every conditional transition with the highest score (> 0) is returned, in
+    step order. ``otherwise`` matches only a condition that says "otherwise".
+    """
+    wanted = condition_words(condition)
+    found = []
+    for step in record.get("steps", ()):
+        for transition in step.get("next", ()):
+            when = transition.get("when")
+            if not when:
+                continue
+            words = condition_words(when)
+            score = len(words & wanted) / len(words) if words else 0.0
+            if score > 0:
+                found.append((step["id"], transition["to"], round(score, 4)))
+    best = max((s for _, _, s in found), default=0.0)
+    return [f for f in found if f[2] == best]
+
 
 class BudgetExceeded(QueryError):
     """A request ran more queries or touched more nodes than its budget allows."""
@@ -72,8 +124,9 @@ class BudgetExceeded(QueryError):
 class QueryResult:
     """What a query returned: node ids (best first for ``search``) and their scores.
 
-    ``edges`` is filled by ``neighbors``, ``records`` by ``get`` (not part of
-    the JSON trace); ``truncated`` means the query's ``limit`` cut the answer.
+    ``edges`` is filled by ``neighbors`` (and by ``branch``: ``(step, "next", step)``),
+    ``records`` by ``get`` (not part of the JSON trace); ``truncated`` means the
+    query's ``limit`` cut the answer.
     """
 
     query: Query
@@ -128,6 +181,8 @@ class QueryRunner:
             result = self._about(query)
         elif isinstance(query, Neighbors):
             result = self._neighbors(query)
+        elif isinstance(query, Branch):
+            result = self._branch(query)
         elif isinstance(query, FindPath):
             ids, cut = shortest_path(query, self._links)
             result = QueryResult(query, ids, truncated=cut)
@@ -164,6 +219,18 @@ class QueryRunner:
             ids = [i for i in ids if i in records and records[i].data.get("predicate") == wanted]
         cut = len(ids) > query.limit or len(edges) > MAX_LIMIT
         return QueryResult(query, tuple(ids[: query.limit]), truncated=cut)
+
+    def _branch(self, query: Branch) -> QueryResult:
+        record = self.store.nodes([query.procedure]).get(query.procedure)
+        if record is None or record.kind != "procedure":
+            return QueryResult(query, ())
+        matches = match_branches(record.data, query.condition)
+        return QueryResult(
+            query,
+            tuple(to for _, to, _ in matches),
+            tuple(score for _, _, score in matches),
+            edges=tuple((here, "next", to) for here, to, _ in matches),
+        )
 
     def _links(self, entity: str) -> tuple[list[tuple[str, str]], bool]:
         """``(fact, other entity)`` links for ``path`` (``graph_query.kg_links`` on a store)."""

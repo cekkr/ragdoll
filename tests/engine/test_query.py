@@ -35,6 +35,7 @@ def store():
         {"op": "about", "entity": "e-zorvex7", "relation": "object", "predicate": None},
         {"op": "neighbors", "node": "f-p2-flow", "relation": "source", "direction": "out"},
         {"op": "get", "ids": ["f-p2-flow", "e-ps4"]},
+        {"op": "branch", "procedure": "p-replace-seal", "condition": "pressure above 5 kPa"},
     ],
 )
 def test_parse_round_trip(data):
@@ -114,3 +115,50 @@ def test_budget(store):
 def test_run_queries_json(store):
     results = run_queries(store, [{"op": "get", "ids": ["e-ps4"]}, {"op": "search", "text": "ps4"}])
     assert [r.to_dict()["query"]["op"] for r in results] == ["get", "search"]
+
+
+@pytest.mark.parametrize(
+    ("condition", "target", "score"),
+    [
+        ("the pressure is above 5 kPa", "p-replace-seal.s3", 1.0),
+        ("Pressure reads 3 kPa, below the limit", "p-replace-seal.s4", 0.6),
+        ("pressure 5 kPa or below", "p-replace-seal.s4", 1.0),
+    ],
+)
+def test_branch_follows_the_matching_condition(store, condition, target, score):
+    from ragdoll.engine.query import Branch, QueryRunner
+
+    result = QueryRunner(store).run(Branch(procedure="p-replace-seal", condition=condition))
+    assert result.ids == (target,) and result.scores == (score,)
+    assert result.edges == (("p-replace-seal.s2", "next", target),)
+
+
+def test_branch_finds_nothing(store):
+    from ragdoll.engine.query import Branch, QueryError, QueryRunner, parse_query
+
+    runner = QueryRunner(store)
+    assert runner.run(Branch(procedure="p-replace-seal", condition="flow rate")).ids == ()
+    assert runner.run(Branch(procedure="p-calibrate-ps4", condition="pressure above")).ids == ()
+    assert runner.run(Branch(procedure="f-p2-flow", condition="pressure")).ids == ()  # a fact
+    assert runner.run(Branch(procedure="p-missing", condition="pressure")).ids == ()
+    for bad in ({"procedure": "p-x", "condition": " "}, {"procedure": "p x", "condition": "c"}):
+        with pytest.raises(QueryError):
+            parse_query({"op": "branch", **bad})
+
+
+def test_match_branches_keeps_comparison_words():
+    from ragdoll.engine.query import condition_words, match_branches
+
+    assert {"above", "not"} <= condition_words("If the level is not above the mark")
+    record = {
+        "steps": [
+            {
+                "id": "s1",
+                "next": [{"to": "s2", "when": "level high"}, {"to": "s3", "when": "otherwise"}],
+            },
+            {"id": "s2"},
+            {"id": "s3", "next": [{"to": "s1", "when": "level high again"}]},
+        ]
+    }
+    assert match_branches(record, "the level is high") == [("s1", "s2", 1.0)]
+    assert match_branches(record, "otherwise") == [("s1", "s3", 1.0)]
