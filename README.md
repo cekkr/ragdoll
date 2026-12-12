@@ -37,6 +37,8 @@ scripts/setup_env.sh --with-base  # also the BF16 base for fine-tuning (~19.3 GB
 scripts/setup_env.sh --help
 ```
 
+To see what this checkout can run and how to add what is missing: `.venv/bin/python -m ragdoll.doctor`.
+
 Local inference smoke test (installs llama-cpp-python, which compiles llama.cpp):
 
 ```bash

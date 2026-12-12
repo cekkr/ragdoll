@@ -19,6 +19,7 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 - [ ] Confirm the Python version that works for both `gguf` and `ml` extras. 3.14: `gguf` verified; `ml` resolves to cp314 wheels (torch 2.15.0, transformers 5.27.0) but is not installed or exercised — finish when the training approach is chosen.
 - [x] Shared configuration format for runs: strict TOML → typed dataclasses (`ragdoll.config`), run directories `runs/<kind>/<UTC>-<name>/` with `run.json` provenance (`ragdoll.runs`), `/runs/` git-ignored.
 - [ ] CI: ruff + pytest on push — workflow added (`.github/workflows/ci.yml`, Python 3.11 and 3.14); tick after its first green run on GitHub.
+- [x] Environment inventory: `python -m ragdoll.doctor` reports which packages, models, cheetah and llama.cpp builds and source datasets are present, and how to get each missing one (2026-12-12).
 - [?] Commit/branch conventions.
 - [?] Thinking-mode policy: the reference model's reasoning block is off unless `enable_thinking`; under greedy decoding it runs past 1,000 tokens. Decide per task type whether training data and the engine use it, and which sampling settings apply.
 - [x] CLI overrides for run-config values: `--set KEY=VALUE` on every CLI (TOML values, validated like the file, `KEY=` removes a key; 2026-12-12).
