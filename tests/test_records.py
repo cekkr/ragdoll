@@ -96,6 +96,14 @@ def test_messages(fact_record):
             {"task_type": "unanswerable", "answerable": False, "citations": ()},
             "unanswerable answer must be",
         ),
+        (
+            {"task_type": "not_in_graph", "answerable": False, "citations": ()},
+            "not_in_graph answer must be",
+        ),
+        (
+            {"task_type": "not_in_graph", "answerable": False},
+            "not_in_graph records cite nothing",
+        ),
     ],
 )
 def test_invalid_records(fact_record, changes, message):
@@ -104,10 +112,11 @@ def test_invalid_records(fact_record, changes, message):
     assert message in str(info.value)
 
 
-def test_unanswerable_record(fact_record):
+@pytest.mark.parametrize("task_type", ["unanswerable", "not_in_graph"])
+def test_refusal_records(fact_record, task_type):
     record = dataclasses.replace(
         fact_record,
-        task_type="unanswerable",
+        task_type=task_type,
         answerable=False,
         citations=(),
         answer_keys=(),

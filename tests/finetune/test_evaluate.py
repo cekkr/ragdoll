@@ -119,11 +119,15 @@ def test_retrieved_mode(dataset_dir):
         json.loads(line) for line in (run_dir / evaluate.PREDICTIONS_FILE).read_text().splitlines()
     ]
     retrieved = [p for p in predictions if p["mode"] == "retrieved"]
-    assert len(retrieved) == sum(r.answerable for r in records)  # unanswerable skipped
+    # unanswerable records are skipped, not_in_graph records are scored
+    assert len(retrieved) == sum(r.answerable or r.task_type == "not_in_graph" for r in records)
+    assert {p["task_type"] for p in retrieved} >= {"fact_qa", "not_in_graph"}
     assert all(p["context_items"] for p in retrieved)
     metrics = json.loads((run_dir / evaluate.METRICS_FILE).read_text())
     cell = metrics["metrics"]["retrieved"]["all"]
     assert cell["answer_correct"] == 1.0
+    absent = metrics["metrics"]["retrieved"]["not_in_graph"]
+    assert absent["refusal_correct"] == 1.0
     assert cell["invalid_citations"] == 0.0  # the toy test split retrieves every gold item
     assert metrics["graph"]["kg_id"] == "toy-brennmoor"
 

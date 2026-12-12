@@ -2,14 +2,15 @@
 # Run: .venv/bin/python -m ragdoll.dataset.build configs/toy-dataset.toml
 name = "toy-dataset"
 kind = "dataset"
-# Seed 6: every split gets all four task types (the toy KG has only 3 procedures;
+# Seed 6: every split gets all five task types (the toy KG has only 3 procedures
+# and 4 not_in_graph questions;
 # splits are assigned by hashing seed + group, see ragdoll.dataset.synthetic).
 seed = 6
 
 [dataset]
 kg_path = "../examples/toy-kg.json"
 allowed_licences = ["Apache-2.0"]
-task_types = ["fact_qa", "multi_hop", "procedure", "unanswerable"]
+task_types = ["fact_qa", "multi_hop", "procedure", "unanswerable", "not_in_graph"]
 distractors = 3
 validation_fraction = 0.15
 test_fraction = 0.25

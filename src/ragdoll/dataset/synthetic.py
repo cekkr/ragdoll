@@ -11,6 +11,11 @@ Task types produced (see ragdoll.records.TASK_TYPES):
     multi_hop     fact A points at entity X, fact B gives a value of X
     procedure     all steps of a procedure, in order, branches spelled out
     unanswerable  a fact_qa question whose fact is missing from the context
+    not_in_graph  a question about a fact the whole graph lacks: a predicate
+                  other entities of the subject's type have, asked about the
+                  subject directly or through one hop ("What is the <p> of the
+                  <q> of <X>?"); the context holds what retrieval would find
+                  (the hop and the subject's other facts), never the answer
 
 Context = the needed items plus ``distractors`` other facts/procedures, in a
 seeded order. A distractor is never a fact with the same subject and predicate
@@ -24,6 +29,12 @@ Split assignment hashes the record's *group* with the seed, so every record
 about the same target (fact, fact pair, procedure) lands in the same split;
 fact_qa and unanswerable records of one fact share a group because they share
 the question text.
+
+Unlike ``unanswerable`` records, ``not_in_graph`` records stay unanswerable under
+real retrieval from the same graph, so retrieval modes score them. A question
+is skipped when any fact, procedure or chunk mentions both the subject's name
+and the predicate (free text might answer it). Documents ingested into the
+engine graph later are not checked: they may answer such a question.
 """
 
 from __future__ import annotations
@@ -35,11 +46,12 @@ from collections.abc import Iterator, Sequence
 from ragdoll.config import DatasetConfig
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite, serialize_context
 from ragdoll.knowledge import Fact, KnowledgeGraph, Procedure
-from ragdoll.records import SPLITS, Provenance, Record
+from ragdoll.records import REFUSAL_TASK_TYPES, SPLITS, Provenance, Record
 
 GENERATOR = "ragdoll.dataset.synthetic"
-#: Bump when generated text or selection logic changes.
-GENERATOR_VERSION = "1"
+#: Bump when generated text or selection logic changes. 2: ``not_in_graph``
+#: records (the other task types are unchanged).
+GENERATOR_VERSION = "2"
 
 
 def kg_source_id(kg: KnowledgeGraph) -> str:
@@ -95,6 +107,7 @@ class _Generator:
         self._text = {
             n.id: serialize_context(ContextBundle.from_graph(kg, [n.id])).lower() for n in self.pool
         }
+        self._chunk_text = [c.text.lower() for c in kg.chunks]
 
     # -- task types -----------------------------------------------------------
 
@@ -122,6 +135,13 @@ class _Generator:
                 needed=[],
                 exclude=[fact],
             )
+
+    def not_in_graph(self) -> Iterator[Record]:
+        for entity_id, predicate in self._absent_facts():
+            yield self._absent_record(entity_id, predicate, hop=None)
+            for hop in self.kg.facts:
+                if hop.object == entity_id:
+                    yield self._absent_record(entity_id, predicate, hop=hop)
 
     def multi_hop(self) -> Iterator[Record]:
         for first in self.kg.facts:
@@ -161,6 +181,47 @@ class _Generator:
 
     # -- helpers --------------------------------------------------------------
 
+    def _absent_facts(self) -> list[tuple[str, str]]:
+        """(entity, predicate) pairs no node answers, predicates from the entity's type."""
+        of_type: dict[str, set[str]] = {}
+        for fact in self.kg.facts:
+            of_type.setdefault(self.kg.entity(fact.subject).type, set()).add(fact.predicate)
+        texts = [*self._text.values(), *self._chunk_text]
+        pairs = []
+        for entity in self.kg.entities:
+            has = {f.predicate for f in self.kg.facts_about(entity.id)}
+            name = entity.name.lower()
+            for predicate in sorted(of_type.get(entity.type, set()) - has):
+                if not any(name in text and predicate in text for text in texts):
+                    pairs.append((entity.id, predicate))
+        return pairs
+
+    def _absent_record(self, entity_id: str, predicate: str, hop: Fact | None) -> Record:
+        slug = "-".join(predicate.replace("/", " ").replace(",", " ").replace("'", "").split())
+        slug = "".join(ch for ch in slug if ch.isalnum() or ch == "-")
+        if hop is None:
+            group = f"{entity_id}.no-{slug}"
+            question = f"What is the {predicate} of {self._name(entity_id)}?"
+            needed: list[Fact] = []
+        else:
+            group = f"{hop.id}.no-{slug}"
+            question = (
+                f"What is the {predicate} of the {hop.predicate} of {self._name(hop.subject)}?"
+            )
+            needed = [hop]
+        # What retrieval would find: the subject's other facts (a seeded few).
+        rng = random.Random(f"{self.seed}:not_in_graph.{group}:near")
+        near = list(self.kg.facts_about(entity_id))
+        near = rng.sample(near, min(self.config.distractors, len(near)))
+        return self._record(
+            task_type="not_in_graph",
+            group=group,
+            question=question,
+            answer=NOT_IN_CONTEXT,
+            needed=[*needed, *near],
+            params={"absent": {"entity": entity_id, "predicate": predicate}},
+        )
+
     def _record(
         self,
         *,
@@ -173,6 +234,7 @@ class _Generator:
         citations: tuple[str, ...] = (),
         answer_keys: tuple[str, ...] = (),
         steps: tuple[str, ...] = (),
+        params: dict | None = None,
     ) -> Record:
         record_id = f"{task_type}.{group}"
         rng = random.Random(f"{self.seed}:{record_id}")
@@ -203,14 +265,18 @@ class _Generator:
             group=group,
             question=question,
             answer=answer,
-            answerable=task_type != "unanswerable",
+            answerable=task_type not in REFUSAL_TASK_TYPES,
             context=context,
             provenance=Provenance(
                 generator=GENERATOR,
                 generator_version=GENERATOR_VERSION,
                 source=self.source,
                 licence=" AND ".join(sorted({s.licence for s in context.graph.sources})) or "none",
-                params={"seed": self.seed, "distractors": self.config.distractors},
+                params={
+                    "seed": self.seed,
+                    "distractors": self.config.distractors,
+                    **(params or {}),
+                },
             ),
             citations=citations,
             answer_keys=answer_keys,

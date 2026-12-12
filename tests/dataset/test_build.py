@@ -40,7 +40,7 @@ def test_build_toy_dataset(monkeypatch, tmp_path, capsys):
         assert {r.split for r in records} <= {split}
     # Every task type is in every split with the toy config's seed.
     for counts in manifest["counts"].values():
-        assert set(counts) == {"fact_qa", "multi_hop", "procedure", "unanswerable"}
+        assert set(counts) == {"fact_qa", "multi_hop", "procedure", "unanswerable", "not_in_graph"}
     assert "dataset written to" in capsys.readouterr().out
     run_record = json.loads((run_dir / "run.json").read_text())
     assert run_record["config"]["dataset"]["allowed_licences"] == ["Apache-2.0"]

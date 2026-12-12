@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 from collections import Counter
 
 import pytest
@@ -13,7 +14,7 @@ from ragdoll.dataset.synthetic import (
     kg_source_id,
     procedure_answer,
 )
-from ragdoll.knowledge import load_kg
+from ragdoll.knowledge import Chunk, load_kg
 
 CONFIG = DatasetConfig(kg_path=paths.REPO_ROOT / "x", allowed_licences=("Apache-2.0",))
 
@@ -38,6 +39,7 @@ def test_counts_and_determinism(kg, records):
         "unanswerable": 22,
         "multi_hop": 13,
         "procedure": 3,
+        "not_in_graph": 4,
     }
     assert generate_records(kg, CONFIG, seed=6) == records
     assert [r.split for r in generate_records(kg, CONFIG, seed=7)] != [r.split for r in records]
@@ -73,6 +75,50 @@ def test_unanswerable_shares_group_and_withholds_answer(records):
         assert twin.citations[0] not in r.context.items
         # The withheld answer is not stated anywhere in the context.
         assert twin.answer_keys[0].lower() not in serialize_context(r.context).lower()
+
+
+def test_not_in_graph_records(records, kg):
+    table = by_id(records)
+    direct = table["not_in_graph.e-kaltra.no-support-hours"]
+    assert direct.question == "What is the support hours of Kaltra Fluidics?"
+    assert direct.answer == NOT_IN_CONTEXT and not direct.answerable and not direct.citations
+    # The context holds what retrieval would find: the company's other facts.
+    assert {"f-kaltra-hq", "f-kaltra-founded"} <= set(direct.context.items)
+    assert direct.provenance.params["absent"] == {
+        "entity": "e-kaltra",
+        "predicate": "support hours",
+    }
+    hop = table["not_in_graph.f-zorvex7-maker.no-support-hours"]
+    assert hop.question == (
+        "What is the support hours of the manufacturer of Zorvex-7 relief valve?"
+    )
+    assert "f-zorvex7-maker" in hop.context.items
+    for r in records:
+        if r.task_type != "not_in_graph":
+            continue
+        absent = r.provenance.params["absent"]
+        # No node of the graph states the asked fact.
+        assert not any(
+            f.subject == absent["entity"] and f.predicate == absent["predicate"] for f in kg.facts
+        )
+        # Other entities of the same type have the predicate (a plausible question).
+        entity_type = kg.entity(absent["entity"]).type
+        assert any(
+            f.predicate == absent["predicate"] and kg.entity(f.subject).type == entity_type
+            for f in kg.facts
+        )
+
+
+def test_not_in_graph_skips_predicates_free_text_mentions(kg):
+    chunk = Chunk(
+        id="c-kaltra-hours",
+        source=kg.chunks[0].source,
+        text="Kaltra Fluidics support hours are 9 to 5.",
+    )
+    with_chunk = dataclasses.replace(kg, chunks=(*kg.chunks, chunk))
+    config = dataclasses.replace(CONFIG, task_types=("not_in_graph",))
+    groups = {r.group for r in generate_records(with_chunk, config, seed=6)}
+    assert groups == {"e-ostrel.no-headquarters-city", "f-seal-supplier.no-headquarters-city"}
 
 
 def test_distractors_never_answer(records, kg):

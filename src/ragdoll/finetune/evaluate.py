@@ -6,7 +6,8 @@ Reads a ``kind = "eval"`` run config, loads the dataset split through the
 shared record schema (ragdoll.records; never ragdoll.dataset), runs every
 record in each mode (``closed_book``: question only; ``with_context``: the
 record's gold context plus distractors; ``retrieved``: what the engine
-retrieves from the ``[engine]`` graph, answerable records only; ``planned``:
+retrieves from the ``[engine]`` graph, answerable and ``not_in_graph`` records
+only (an ``unanswerable`` record's withheld fact is in the graph); ``planned``:
 ``query_trace`` records only — the model runs the engine planner on the
 record's trace graph from its first context, ``[planning] max_rounds`` rounds,
 then answers from what it found; metrics are grouped by trace pattern — all
@@ -94,6 +95,13 @@ def trace_planner(
     return plan
 
 
+def retrievable(record: Record) -> bool:
+    """Whether ``retrieved`` mode scores ``record``: answerable records and
+    ``not_in_graph`` ones (the graph lacks the answer, so the model must refuse),
+    not ``unanswerable`` ones (they withhold a fact the graph holds)."""
+    return record.answerable or record.task_type == "not_in_graph"
+
+
 def evaluate_records(
     records: Sequence[Record],
     modes: Sequence[str],
@@ -109,8 +117,9 @@ def evaluate_records(
     or a stand-in). ``retrieve`` maps a question to the context bundle the
     engine retrieves (or the whole :class:`Retrieval`, whose context size and
     planning rounds then go into the prediction); ``retrieved`` mode needs it
-    and skips unanswerable records (their withheld fact is in the graph, so
-    retrieval finds it). ``plan`` (``trace_planner``) runs ``planned`` mode, which
+    and skips ``unanswerable`` records (their withheld fact is in the graph, so
+    retrieval finds it); ``not_in_graph`` records stay, the model must refuse
+    from what retrieval found. ``plan`` (``trace_planner``) runs ``planned`` mode, which
     takes only ``query_trace`` records and groups metrics by trace pattern. Each
     prediction is passed to ``on_prediction`` as it is made.
     """
@@ -131,7 +140,7 @@ def evaluate_records(
                 context, group = retrieval.bundle, record.trace.pattern
                 messages = build_messages(record.question, context)
             elif mode == RETRIEVED:
-                if not record.answerable:
+                if not retrievable(record):
                     continue
                 retrieved = retrieve(record.question)
                 if isinstance(retrieved, Retrieval):

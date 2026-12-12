@@ -76,7 +76,7 @@ STORE_BACKENDS = ("memory", "cheetah")
 MAX_PLANNING_ROUNDS = 8
 
 #: Task types the KG template builder (ragdoll.dataset.synthetic) generates.
-TEMPLATE_TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable")
+TEMPLATE_TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable", "not_in_graph")
 
 #: Trace patterns the world generator (ragdoll.dataset.worlds) produces.
 WORLD_PATTERNS = (

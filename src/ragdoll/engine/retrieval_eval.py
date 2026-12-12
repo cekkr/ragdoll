@@ -9,8 +9,9 @@ is ignored) and ``[engine]`` (graph, documents, store), plus the optional
 ``[retrieval]`` settings. Every answerable record's question goes through
 :class:`~ragdoll.engine.retrieval.Retriever`; its gold items are the record's
 ``citations`` (the fact, the two facts of a two-hop question, the procedure).
-Unanswerable records are skipped and counted: their withheld fact is in the
-graph, so a retriever that finds it is right, not wrong.
+Records without an answer are skipped and counted (``skipped_unanswerable``):
+an ``unanswerable`` record's withheld fact is in the graph, so a retriever that
+finds it is right, not wrong, and a ``not_in_graph`` record has nothing to find.
 
 Per record::
 

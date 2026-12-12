@@ -55,9 +55,23 @@ READABLE_SCHEMA_VERSIONS = (1, 2)
 #:   multi_hop    two or more linked facts are needed
 #:   procedure    give the steps of a procedure in order
 #:   unanswerable the context does not contain the answer; the model must say so
+#:                (the fact is withheld from the record's context but is in the graph)
+#:   not_in_graph the graph itself lacks the answer, so no retrieval can find it;
+#:                the model must say so (the only refusals retrieval modes score)
 #:   conflicting  the context holds contradicting facts; the answer reports both
 #:   query_trace  the model plans graph queries round by round, then answers
-TASK_TYPES = ("fact_qa", "multi_hop", "procedure", "unanswerable", "conflicting", "query_trace")
+TASK_TYPES = (
+    "fact_qa",
+    "multi_hop",
+    "procedure",
+    "unanswerable",
+    "not_in_graph",
+    "conflicting",
+    "query_trace",
+)
+
+#: Task types whose answer is the bare refusal :data:`~ragdoll.context.NOT_IN_CONTEXT`.
+REFUSAL_TASK_TYPES = ("unanswerable", "not_in_graph")
 
 #: What a query trace teaches (``Trace.pattern``):
 #:   known       the first context already answers: reply "answer" at once
@@ -308,10 +322,11 @@ class Record:
             (self.task_type == "query_trace") == (self.trace is not None),
             "a trace is required for query_trace records and allowed for no other",
         )
-        if self.task_type == "unanswerable":
-            check(not self.answerable, "unanswerable records are not answerable")
-            check(not self.citations and not self.steps, "unanswerable records cite nothing")
-            check(self.answer == NOT_IN_CONTEXT, f"unanswerable answer must be {NOT_IN_CONTEXT!r}")
+        if self.task_type in REFUSAL_TASK_TYPES:
+            kind = self.task_type
+            check(not self.answerable, f"{kind} records are not answerable")
+            check(not self.citations and not self.steps, f"{kind} records cite nothing")
+            check(self.answer == NOT_IN_CONTEXT, f"{kind} answer must be {NOT_IN_CONTEXT!r}")
         elif self.task_type == "query_trace" and not self.answerable:
             # A trace that ends without the answer says so, then may say what it
             # found (citing it) and what is missing.
