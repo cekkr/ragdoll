@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import shutil
@@ -330,3 +331,29 @@ def test_answer_prompt_lists_cited_chunks_and_facts():
     assert "Excerpts:\n[f-q2-capital-q4] Republic of Ostara | capital | Saltholm\n" in prompt
     good = "Saltholm is the capital of the Republic of Ostara [f-q2-capital-q4]."
     assert teacher.check_answer(record, good) == []
+
+
+def test_question_checks_keep_names_and_inverse_direction():
+    records = generate_worlds_records(WorldsConfig(count=40), seed=3)
+    river = next(r for r in records if " river of " in r.question and r.task_type == "query_trace")
+    name = re.search(r"river of ([A-Z][\w-]*(?: [A-Z][\w-]*)*)", river.question).group(1)
+    glued = river.question.replace(f"the river of {name}", f"the {name} River")
+    assert f"name turned into another: '{name} River'" in teacher.check_question(river, glued)
+
+    inverse = next(r for r in records if r.trace is not None and r.trace.pattern == "inverse")
+    match = teacher._INVERSE_RE.search(inverse.question)
+    name = match.group("name1") or match.group("name2")
+    relation = match.group("rel1") or match.group("rel2")
+    flipped = f"Who is the {relation} of {name}?"
+    assert f"asks for the {relation} of {name} instead" in teacher.check_question(inverse, flipped)
+    assert not any("instead" in p for p in teacher.check_question(inverse, inverse.question))
+
+
+def test_answer_key_in_a_citation_id_does_not_count():
+    kqapro = paths.REPO_ROOT / "tests" / "data" / "kqapro-sample" / "train.json"
+    records = import_records(ImportConfig(format="kqapro", path=kqapro))[0]
+    record = next(r for r in records if r.question.startswith("Which city is the capital"))
+    record = dataclasses.replace(record, answer_keys=("capital",))
+    problems = teacher.check_answer(record, "Ostara goes with Saltholm [f-q2-capital-q4].")
+    assert "answer keys missing: ['capital']" in problems
+    assert "answer not in the first or last sentence" in problems

@@ -56,8 +56,11 @@ GENERATOR = "ragdoll.dataset.teacher"
 #: (KQA Pro answers) are listed under "Excerpts" as ``[id] subject | predicate | value``;
 #: prompts with cited chunks only (MuSiQue) are unchanged.
 TEACHER_PROMPT_VERSION = "2"
-#: Version of the acceptance checks (``check_question``, ``check_answer``).
-TEACHER_CHECKS_VERSION = "3"
+#: Version of the acceptance checks (``check_question``, ``check_answer``). 4: a name may
+#: not grow into another ("river of Corardun" → "Corardun River"), and an inverse question
+#: may not ask for the relation of the given name ("has X as their employer" → "X's employer"),
+#: and answer keys must be in the text, not only in a citation id.
+TEACHER_CHECKS_VERSION = "4"
 PATCHES_FILE = "patches.jsonl"
 RESULTS_FILE = "results.jsonl"
 REPORT_FILE = "teacher.json"
@@ -354,6 +357,13 @@ def _unsupported(text: str, allowed: str) -> list[str]:
     return sorted(set(missing))
 
 
+#: An inverse question: "... has NAME as its RELATION?" or "... whose RELATION is NAME".
+_INVERSE_RE = re.compile(
+    r"has (?P<name1>[A-Z][^?]*?) as (?:its|their) (?P<rel1>[a-z][a-z ]*?)\?"
+    r"|whose (?P<rel2>[a-z][a-z ]*?) is (?P<name2>[A-Z][^?.]*?)[?.]"
+)
+
+
 def check_question(record: Record, text: str) -> list[str]:
     """Problems of a paraphrase of ``record.question`` (empty: usable)."""
     original = record.question
@@ -399,6 +409,19 @@ def check_question(record: Record, text: str) -> list[str]:
     wh = sum(1 for w in _WORD_RE.findall(text.lower()) if w in _WH)
     if wh > max(1, sum(1 for w in _WORD_RE.findall(original.lower()) if w in _WH)):
         problems.append("more than one question")
+    # "the river of Corardun" (a settlement) must not become "the Corardun River".
+    for name in names:
+        for glued in re.finditer(re.escape(name) + r" [A-Z][\w-]*", text):
+            if glued.group(0) not in original:
+                problems.append(f"name turned into another: {glued.group(0)!r}")
+    # "Which person has X as their employer?" must not become "Who is X's employer?".
+    inverse = _INVERSE_RE.search(original)
+    if inverse:
+        name = inverse.group("name1") or inverse.group("name2")
+        relation = inverse.group("rel1") or inverse.group("rel2")
+        flat = " ".join(text.lower().split())
+        if f"{relation} of {name.lower()}" in flat or f"{name.lower()}'s {relation}" in flat:
+            problems.append(f"asks for the {relation} of {name} instead")
     who = re.match(r"who (?:is|was) the (\w+)", normalize(text))
     if who and who.group(1) not in _PERSON_RELATIONS:
         problems.append(f"'who' asks for a {who.group(1)}")
@@ -421,7 +444,8 @@ def check_answer(record: Record, text: str) -> list[str]:
     bare = re.sub(r"\[[^\]]*\]", "", text)
     if "[" in bare or "]" in bare:
         problems.append("brackets other than citations")
-    missing = [k for k in record.answer_keys if normalize(k) not in lowered]
+    # Keys are looked for in the text without citations: "country" is in "[f-q1-country-q16]".
+    missing = [k for k in record.answer_keys if normalize(k) not in normalize(bare)]
     if missing:
         problems.append(f"answer keys missing: {missing}")
     allowed = " ".join([record.question, record.answer, *cited_lines(record)])
@@ -440,7 +464,7 @@ def check_answer(record: Record, text: str) -> list[str]:
     draft = set(_WORD_RE.findall(f"{record.question} {record.answer}".lower()))
     if [w for w in negated if w not in draft]:
         problems.append(f"negation not in the draft: {negated}")
-    sentences = _SENTENCE_RE.split(text.strip())
+    sentences = _SENTENCE_RE.split(bare.strip())
     ends = normalize(f"{sentences[0]} {sentences[-1]}")
     if record.answer_keys and not any(normalize(k) in ends for k in record.answer_keys):
         problems.append("answer not in the first or last sentence")

@@ -9,5 +9,6 @@ kind = "dataset"
 base_run = "agentic-1k-selected"
 teacher_run = "agentic-1k-recheck"
 allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
-# Applied after the teacher patches: answer rewrites rejected on hand review.
-patches = ["../datasets/patches/agentic-1k-review.jsonl"]
+# Applied after the teacher patches: answer rewrites rejected on hand review
+# (agentic-1k-v3; agentic-1k-v2 used agentic-1k-review.jsonl).
+patches = ["../datasets/patches/agentic-1k-v3-review.jsonl"]
