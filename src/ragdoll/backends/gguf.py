@@ -153,6 +153,10 @@ class GGUFModel:
         """Token ids of ``text`` exactly as ``chat`` feeds prompts (special tokens parsed, no BOS)."""
         return self._tokenize(text)
 
+    def detokenize(self, ids: Sequence[int]) -> str:
+        """Text of token ids, special tokens written out (the inverse of :meth:`tokenize`)."""
+        return self._llm.detokenize(list(ids), special=True).decode("utf-8", errors="replace")
+
     @property
     def chat_template(self) -> str:
         """The chat template embedded in the GGUF."""

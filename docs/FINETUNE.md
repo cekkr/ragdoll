@@ -58,7 +58,7 @@ scripts/setup_env.sh --extras dev,ml,gguf --torch-index https://download.pytorch
 ```
 
 - `--with-base` clones `Qwen/Qwen3.5-9B` (about 19.3 GB) into `thirds/Qwen3.5-9B`.
-- `--with-llama-cpp` clones llama.cpp into `thirds/llama.cpp`, builds `llama-quantize` and installs its `gguf-py`.
+- `--with-llama-cpp` clones llama.cpp into `thirds/llama.cpp`, builds `llama-quantize` and `llama-imatrix` and installs its `gguf-py`.
 - On ROCm, torch reports the GPU through the `cuda` API, and `torch.version.hip` is set.
 - On CUDA, use the matching CUDA wheel index instead, or leave out `--torch-index`.
 
@@ -142,7 +142,7 @@ The base checkpoint's multi-token-prediction head (`mtp.*`, 15 tensors) is not l
 .venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-v3-planning-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
 ```
 
-The first comparison measures training alone; the second also includes the quantization difference. If the control scores clearly below the reference GGUF, quantization costs more than expected: an importance matrix for both exports is the next step (`llama-imatrix`, ROADMAP). Each evaluation scores 393 rows on the test split:
+The first comparison measures training alone; the second also includes the quantization difference. If the control scores clearly below the reference GGUF, quantization costs more than expected: export both again with an importance matrix, `--set export.imatrix=true` on both export commands (and new run names, e.g. `--set name=agentic-1k-control-export-imatrix`, with the matching `--set inference.gguf_run=...` on the evaluations). The matrix is computed by `llama-imatrix` on the BF16 GGUF from 128 chunks of 512 tokens of train-split SFT steps (`imatrix_chunks`, `imatrix_ctx`), written to `imatrix.gguf` and recorded in `export.json`; verification checks the quantized file carries it. Never mix: a fine-tuned export with an importance matrix is compared only with a control that has one too. Each evaluation scores 393 rows on the test split:
 
 - **`with_context`:** 200 records. Is the answer right and cited, given the gold context?
 - **`planned`:** 193 traces (63 world, 90 MuSiQue dev, 40 KQA Pro val). The model plans its own graph queries for up to 5 rounds on the record's trace graph, then answers.

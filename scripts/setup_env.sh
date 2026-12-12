@@ -322,11 +322,11 @@ setup_llama_cpp() {
     git -C "$LLAMA_CPP_DIR" pull --ff-only || warn "llama.cpp: fast-forward failed, left as is"
   fi
   command -v cmake >/dev/null 2>&1 || die "cmake is required to build llama-quantize"
-  log "Building llama-quantize (CPU build; quantization needs no GPU)"
+  log "Building llama-quantize and llama-imatrix (CPU build; quantization needs no GPU)"
   cmake -S "$LLAMA_CPP_DIR" -B "${LLAMA_CPP_DIR}/build" -DCMAKE_BUILD_TYPE=Release \
     -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF >/dev/null
-  cmake --build "${LLAMA_CPP_DIR}/build" --target llama-quantize -j 8 >/dev/null \
-    || die "llama-quantize build failed"
+  cmake --build "${LLAMA_CPP_DIR}/build" --target llama-quantize llama-imatrix -j 8 >/dev/null \
+    || die "llama-quantize / llama-imatrix build failed"
   local vpy="${VENV_DIR}/bin/python"
   if [[ -x "$vpy" ]]; then
     log "Installing llama.cpp gguf-py (editable) and sentencepiece into the venv"

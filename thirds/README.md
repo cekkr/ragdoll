@@ -16,5 +16,5 @@ scripts/setup_env.sh --skip-venv --update     # also fast-forward existing check
 - `Qwen3.5-9B/` — optional clone of `Qwen/Qwen3.5-9B` (BF16) for fine-tuning.
 - `llama.cpp/` — optional shallow clone of https://github.com/ggml-org/llama.cpp
   (`scripts/setup_env.sh --with-llama-cpp`): `convert_hf_to_gguf.py` and a built
-  `llama-quantize` for exporting fine-tuned models (`ragdoll.finetune.export`).
+  `llama-quantize` and `llama-imatrix` for exporting fine-tuned models (`ragdoll.finetune.export`).
 - `datasets/` — source datasets downloaded by hand for the importers (see `docs/DATASETS_NEXT.md`).

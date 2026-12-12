@@ -13,6 +13,13 @@ Steps, all in ``runs/finetune/<UTC>-<name>/``:
    prompts were rendered with;
 3. ``convert_hf_to_gguf.py --no-mtp`` (llama.cpp) → ``model-bf16.gguf``;
    ``llama-quantize`` → ``model.gguf`` (``[export] quant``, default Q4_K_M).
+   With ``[export] imatrix = true`` an importance matrix is computed first:
+   ``calibration.txt`` holds train-split SFT steps (prompt and completion,
+   detokenized with the BF16 GGUF, in a fixed hash order) until
+   ``imatrix_chunks`` × ``imatrix_ctx`` tokens are reached; ``llama-imatrix``
+   writes ``imatrix.gguf`` and ``llama-quantize --imatrix`` uses it. Only the
+   train split calibrates (never validation or test), and the fine-tuned and
+   control exports must use the same setting to stay comparable;
    transformers does not load the base's multi-token-prediction head, so the
    merged model has none; ``--no-mtp`` keeps the converter from declaring one
    (the reference GGUF has none either);
@@ -56,13 +63,15 @@ from ragdoll.config import (
     add_override_argument,
     load_run_config,
 )
-from ragdoll.finetune.sft import SFT_REPORT, TEMPLATE_FILE
+from ragdoll.finetune.sft import SFT_REPORT, TEMPLATE_FILE, sft_file
 from ragdoll.finetune.train import ADAPTER_DIR, TRAIN_REPORT
 from ragdoll.runs import create_run_dir, git_state, latest_run, write_json
 
 EXPORT_REPORT = "export.json"
 MERGED_DIR = "merged"
 BF16_GGUF = "model-bf16.gguf"
+CALIBRATION_FILE = "calibration.txt"
+IMATRIX_FILE = "imatrix.gguf"
 #: Base-model files that are weights (not copied next to the merged weights).
 WEIGHT_SUFFIXES = (".safetensors", ".bin", ".pt", ".pth", ".gguf")
 
@@ -104,6 +113,57 @@ def llama_tools(llama_cpp_dir: Path) -> tuple[Path, Path]:
             "run scripts/setup_env.sh --with-llama-cpp or set [export] llama_cpp_dir"
         )
     return convert, quantize
+
+
+def imatrix_tool(llama_cpp_dir: Path) -> Path:
+    """The ``llama-imatrix`` binary of a llama.cpp build."""
+    candidates = [
+        llama_cpp_dir / "build" / "bin" / "llama-imatrix",
+        llama_cpp_dir / "build" / "bin" / "Release" / "llama-imatrix.exe",
+        llama_cpp_dir / "llama-imatrix",
+    ]
+    found = next((c for c in candidates if c.is_file()), None)
+    if found is None:
+        raise ExportError(
+            f"{llama_cpp_dir} has no built llama-imatrix: run scripts/setup_env.sh "
+            "--with-llama-cpp (it builds llama-quantize and llama-imatrix)"
+        )
+    return found
+
+
+def calibration_text(sft_dir: Path, detokenize: Any, tokens: int) -> tuple[str, dict[str, Any]]:
+    """Train-split SFT steps as text, in ``sha256(record:step)`` order, ≥ ``tokens`` tokens.
+
+    Returns the text and a summary (steps, tokens, SHA-256 of the text).
+    """
+    path = sft_dir / sft_file("train")
+    if not path.is_file():
+        raise ExportError(f"{sft_dir} has no {path.name}: the imatrix calibrates on train steps")
+    steps = []
+    with path.open(encoding="utf-8") as lines:
+        for line in lines:
+            row = json.loads(line)
+            key = hashlib.sha256(f"{row['record']}:{row['step']}".encode()).hexdigest()
+            steps.append((key, row["prompt_ids"] + row["completion_ids"]))
+    steps.sort(key=lambda s: s[0])
+    parts, total = [], 0
+    for _key, ids in steps:
+        if total >= tokens:
+            break
+        parts.append(detokenize(ids))
+        total += len(ids)
+    if total < tokens:
+        raise ExportError(
+            f"{path.name} has {total} tokens, fewer than the {tokens} the imatrix needs: "
+            "lower [export] imatrix_chunks or imatrix_ctx"
+        )
+    text = "\n\n".join(parts)
+    summary = {
+        "steps": len(parts),
+        "tokens": total,
+        "sha256": hashlib.sha256(text.encode()).hexdigest(),
+    }
+    return text, summary
 
 
 def merge(base_dir: Path, adapter_dir: Path, template: str, out_dir: Path) -> Path:
@@ -163,9 +223,17 @@ def text_layers(model_dir: Path) -> int | None:
 
 
 def verify_gguf(
-    gguf: Path, sft: dict[str, Any], template: str, layers: int | None = None
+    gguf: Path,
+    sft: dict[str, Any],
+    template: str,
+    layers: int | None = None,
+    imatrix: bool | None = None,
 ) -> dict[str, Any]:
-    """What differs between ``gguf``'s tokenizer, template and layout and the SFT run's."""
+    """What differs between ``gguf``'s tokenizer, template and layout and the SFT run's.
+
+    ``imatrix`` (when not ``None``) also checks whether the file records an
+    importance matrix (``quantize.imatrix.*`` metadata).
+    """
     expected = sft["tokenizer"]
     problems: list[str] = []
     with GGUFModel(InferenceConfig(gguf_path=gguf), vocab_only=True) as model:
@@ -186,7 +254,13 @@ def verify_gguf(
                     mismatched += 1
         if mismatched:
             problems.append(f"{mismatched} parity sample parts tokenize differently")
+        has_imatrix = any(k.startswith("quantize.imatrix") for k in model.metadata)
+        if imatrix is not None and has_imatrix != imatrix:
+            problems.append(
+                "quantized with an importance matrix" if has_imatrix else "no importance matrix"
+            )
     return {
+        "imatrix": has_imatrix,
         "ok": not problems,
         "problems": problems,
         "architecture": architecture,
@@ -218,6 +292,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         raise ExportError(f"{base_dir} has no config.json (scripts/setup_env.sh --with-base)")
     llama_cpp_dir = settings.llama_cpp_dir or paths.LLAMA_CPP_DIR
     convert, quantize = llama_tools(llama_cpp_dir)
+    imatrix_bin = imatrix_tool(llama_cpp_dir) if settings.imatrix else None
 
     run_dir = create_run_dir(config)
     if settings.control:
@@ -231,8 +306,31 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         + ["--no-mtp"],
         check=True,
     )
-    subprocess.run([str(quantize), str(bf16), str(final), settings.quant], check=True)
-    verification = verify_gguf(final, sft, template, layers=text_layers(merged))
+    imatrix: dict[str, Any] | None = None
+    quantize_args = [str(quantize)]
+    if imatrix_bin is not None:
+        needed = settings.imatrix_chunks * settings.imatrix_ctx
+        with GGUFModel(InferenceConfig(gguf_path=bf16), vocab_only=True) as vocab:
+            text, imatrix = calibration_text(sft_dir, vocab.detokenize, needed)
+        calibration = run_dir / CALIBRATION_FILE
+        calibration.write_text(text, encoding="utf-8")
+        matrix = run_dir / IMATRIX_FILE
+        subprocess.run(
+            [str(imatrix_bin), "-m", str(bf16), "-f", str(calibration), "-o", str(matrix)]
+            + ["--chunks", str(settings.imatrix_chunks), "-c", str(settings.imatrix_ctx)],
+            check=True,
+        )
+        imatrix.update(
+            chunks=settings.imatrix_chunks,
+            ctx=settings.imatrix_ctx,
+            file=IMATRIX_FILE,
+            file_sha256=_sha256(matrix),
+        )
+        quantize_args += ["--imatrix", str(matrix)]
+    subprocess.run([*quantize_args, str(bf16), str(final), settings.quant], check=True)
+    verification = verify_gguf(
+        final, sft, template, layers=text_layers(merged), imatrix=settings.imatrix
+    )
     report = {
         "control": settings.control,
         "train_dir": None if train_dir is None else str(train_dir),
@@ -242,6 +340,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         "base_model_commit": git_state(base_dir).get("commit"),
         "llama_cpp_commit": git_state(llama_cpp_dir).get("commit"),
         "quant": settings.quant,
+        "imatrix": imatrix,
         "gguf": EXPORTED_GGUF,
         "gguf_bytes": final.stat().st_size,
         "gguf_sha256": _sha256(final),

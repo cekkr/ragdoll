@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ragdoll.config import InferenceConfig
@@ -60,6 +62,30 @@ def test_stage_base_links_weights_and_never_writes_into_the_base(tmp_path):
     assert (base / "chat_template.jinja").read_text() == "BASE"
     assert json.loads((base / "tokenizer_config.json").read_text())["chat_template"] == "BASE"
     assert export.text_layers(staged) == 32
+
+
+def test_missing_imatrix_tool(tmp_path):
+    with pytest.raises(export.ExportError, match="llama-imatrix"):
+        export.imatrix_tool(tmp_path)
+
+
+def test_calibration_text_uses_train_steps_in_hash_order(tmp_path):
+    rows = [
+        {"record": f"r{i}", "step": 0, "prompt_ids": [i] * 5, "completion_ids": [9]}
+        for i in range(10)
+    ]
+    (tmp_path / "sft-train.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "sft-validation.jsonl").write_text(json.dumps({**rows[0], "record": "v"}) + "\n")
+
+    def detokenize(ids):
+        return " ".join(map(str, ids))
+
+    text, summary = export.calibration_text(tmp_path, detokenize, tokens=13)
+    assert summary["steps"] == 3 and summary["tokens"] == 18
+    again, _ = export.calibration_text(tmp_path, detokenize, tokens=13)
+    assert again == text and len(text.split("\n\n")) == 3
+    with pytest.raises(export.ExportError, match="fewer than"):
+        export.calibration_text(tmp_path, detokenize, tokens=1000)
 
 
 def test_control_export_settings():
@@ -163,9 +189,11 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
     assert ok
 
     hashes = []
+    imatrix = {"imatrix": True, "imatrix_chunks": 4, "imatrix_ctx": 128}
     for name, settings in (
         ("ft", {"train_dir": str(train_dir)}),
         ("control", {"control": True, "sft_dir": str(sft_dir)}),
+        ("control-imatrix", {"control": True, "sft_dir": str(sft_dir), **imatrix}),
     ):
         run_config = run_config_from_dict(
             {"name": name, "kind": "finetune", "export": {"base_model_dir": str(base), **settings}}
@@ -174,10 +202,15 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
         report = json.loads((out / export.EXPORT_REPORT).read_text())
         assert verified, report["verification"]
         assert report["verification"]["block_count"] == 4
+        assert report["verification"]["imatrix"] == ("imatrix" in settings)
+        if "imatrix" in settings:
+            assert report["imatrix"]["tokens"] >= 4 * 128 and (out / export.IMATRIX_FILE).is_file()
+        else:
+            assert report["imatrix"] is None
         assert not (out / export.MERGED_DIR).exists() and not (out / export.BF16_GGUF).exists()
         model_config = InferenceConfig(gguf_path=out / "model.gguf", n_ctx=512, max_tokens=4)
         with GGUFModel(model_config) as model:
             assert model.chat([{"role": "user", "content": "Hi"}]).completion_tokens > 0
         hashes.append(report["gguf_sha256"])
-    assert hashes[0] != hashes[1]
+    assert len(set(hashes)) == 3
     assert (base / "chat_template.jinja").read_text() == (real / "chat_template.jinja").read_text()

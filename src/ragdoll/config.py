@@ -493,6 +493,11 @@ class ExportConfig:
     quant: str = "Q4_K_M"
     #: Keep the merged Hugging Face model and the BF16 GGUF (large) in the run directory.
     keep_intermediate: bool = False
+    #: Quantize with an importance matrix (``llama-imatrix`` on train-split SFT steps).
+    imatrix: bool = False
+    #: Calibration chunks of ``imatrix_ctx`` tokens.
+    imatrix_chunks: int = 128
+    imatrix_ctx: int = 512
 
     def __post_init__(self) -> None:
         if self.control:
@@ -517,6 +522,8 @@ class ExportConfig:
             re.fullmatch(r"[A-Za-z0-9_]+", self.quant) is not None,
             "export.quant must be a llama-quantize type such as Q4_K_M",
         )
+        _check(1 <= self.imatrix_chunks <= 10_000, "export.imatrix_chunks must be in [1, 10000]")
+        _check(64 <= self.imatrix_ctx <= 8192, "export.imatrix_ctx must be in [64, 8192]")
 
 
 @dataclass(frozen=True)
