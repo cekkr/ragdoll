@@ -1,0 +1,434 @@
+{
+  "counts": {
+    "test": {
+      "conflicting": 7,
+      "query_trace": 193
+    },
+    "train": {
+      "conflicting": 25,
+      "query_trace": 675
+    },
+    "validation": {
+      "conflicting": 4,
+      "query_trace": 96
+    }
+  },
+  "dataset_version": "e7e3ae1ef2c8bd46",
+  "files": {
+    "test": {
+      "bytes": 1972540,
+      "path": "test.jsonl",
+      "records": 200,
+      "sha256": "35eb51b0dc88502e5127c8a4f1f7fdafbcc2d241bc7888dcf28d467a27a36d77"
+    },
+    "train": {
+      "bytes": 6766870,
+      "path": "train.jsonl",
+      "records": 700,
+      "sha256": "085ebf30131cfcedb247fb9cfe85830b1165d35f05b8c10d0150dee8ac1f356b"
+    },
+    "validation": {
+      "bytes": 918708,
+      "path": "validation.jsonl",
+      "records": 100,
+      "sha256": "4ec1b63ffaed2844bcbdc4f71e61751a1595df2c2c7b14993c9dd48526b0df42"
+    }
+  },
+  "formats": {
+    "context": 1,
+    "kg": 1,
+    "planning": 1,
+    "prompt": 1,
+    "record_schema": 2
+  },
+  "generator": {
+    "name": "ragdoll.dataset.curate",
+    "seed": 0,
+    "version": "1"
+  },
+  "licences": [
+    "Apache-2.0",
+    "CC-BY-SA-4.0"
+  ],
+  "manifest_version": 1,
+  "name": "agentic-1k",
+  "parent": {
+    "dataset_dir": "runs/dataset/20261212T001346Z-agentic-1k-selected",
+    "dataset_version": "1d4e8467ad683043"
+  },
+  "sources": [
+    {
+      "generator": "ragdoll.dataset.worlds",
+      "generator_version": "4",
+      "kind": "worlds",
+      "licence": "Apache-2.0",
+      "records": 5235,
+      "settings": {
+        "conflicts": 0.1,
+        "count": 200,
+        "distractors": 2,
+        "entities": 24,
+        "max_facts": 5,
+        "max_hops": 3,
+        "patterns": [
+          "known",
+          "chain",
+          "compare",
+          "missing",
+          "conflict",
+          "inverse",
+          "lookup",
+          "procedure"
+        ],
+        "procedures": 0.5,
+        "questions": 3
+      }
+    },
+    {
+      "counterfactual": false,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "7",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": 5000,
+      "outcomes": {
+        "converted": 5000
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_train.jsonl",
+      "records": 5000,
+      "splits": [
+        "train",
+        "validation"
+      ]
+    },
+    {
+      "counterfactual": true,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "7",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": 5000,
+      "outcomes": {
+        "converted": 4795,
+        "skipped_counterfactual_unverified": 138,
+        "skipped_no_names": 67
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_train.jsonl",
+      "records": 4795,
+      "splits": [
+        "train",
+        "validation"
+      ]
+    },
+    {
+      "counterfactual": false,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "7",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": null,
+      "outcomes": {
+        "converted": 2417
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_dev.jsonl",
+      "records": 2417,
+      "splits": [
+        "test"
+      ]
+    },
+    {
+      "counterfactual": true,
+      "format": "musique",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "7",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": null,
+      "outcomes": {
+        "converted": 2327,
+        "skipped_counterfactual_unverified": 72,
+        "skipped_no_names": 18
+      },
+      "path": "thirds/datasets/musique/musique_ans_v1.0_dev.jsonl",
+      "records": 2327,
+      "splits": [
+        "test"
+      ]
+    },
+    {
+      "counterfactual": false,
+      "format": "kqapro",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "7",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": 20000,
+      "outcomes": {
+        "converted": 5732,
+        "skipped_and_with_hops": 177,
+        "skipped_answer_mismatch": 281,
+        "skipped_function_Count": 508,
+        "skipped_function_FilterDate": 536,
+        "skipped_function_FilterNum": 867,
+        "skipped_function_FilterStr": 831,
+        "skipped_function_FilterYear": 98,
+        "skipped_function_FindAll": 5899,
+        "skipped_function_Or": 149,
+        "skipped_function_QFilterDate": 58,
+        "skipped_function_QFilterNum": 46,
+        "skipped_function_QFilterStr": 283,
+        "skipped_function_QFilterYear": 200,
+        "skipped_function_QueryAttrQualifier": 1120,
+        "skipped_function_QueryAttrUnderCondition": 113,
+        "skipped_function_QueryRelationQualifier": 1480,
+        "skipped_function_SelectAmong": 291,
+        "skipped_function_VerifyDate": 16,
+        "skipped_function_VerifyNum": 157,
+        "skipped_function_VerifyStr": 700,
+        "skipped_function_VerifyYear": 384,
+        "skipped_not_found": 8,
+        "skipped_predicate": 6,
+        "skipped_repeated_query": 2,
+        "skipped_too_many_items": 58
+      },
+      "path": "thirds/datasets/kqapro/train.json",
+      "records": 5732,
+      "splits": [
+        "train",
+        "validation"
+      ]
+    },
+    {
+      "counterfactual": false,
+      "format": "kqapro",
+      "generator": "ragdoll.dataset.importers",
+      "generator_version": "7",
+      "kind": "import",
+      "licence": "CC-BY-SA-4.0",
+      "licence_verified": true,
+      "limit": 5000,
+      "outcomes": {
+        "converted": 1462,
+        "skipped_and_with_hops": 40,
+        "skipped_answer_mismatch": 59,
+        "skipped_function_Count": 93,
+        "skipped_function_FilterDate": 139,
+        "skipped_function_FilterNum": 202,
+        "skipped_function_FilterStr": 239,
+        "skipped_function_FilterYear": 28,
+        "skipped_function_FindAll": 1516,
+        "skipped_function_Or": 40,
+        "skipped_function_QFilterDate": 18,
+        "skipped_function_QFilterNum": 6,
+        "skipped_function_QFilterStr": 63,
+        "skipped_function_QFilterYear": 36,
+        "skipped_function_QueryAttrQualifier": 263,
+        "skipped_function_QueryAttrUnderCondition": 34,
+        "skipped_function_QueryRelationQualifier": 357,
+        "skipped_function_SelectAmong": 91,
+        "skipped_function_VerifyDate": 1,
+        "skipped_function_VerifyNum": 38,
+        "skipped_function_VerifyStr": 174,
+        "skipped_function_VerifyYear": 89,
+        "skipped_predicate": 1,
+        "skipped_relation_shape": 1,
+        "skipped_repeated_query": 1,
+        "skipped_too_many_items": 9
+      },
+      "path": "thirds/datasets/kqapro/val.json",
+      "records": 1462,
+      "splits": [
+        "test"
+      ]
+    },
+    {
+      "applied": 2874,
+      "generator": "ragdoll.dataset.curate",
+      "generator_version": "1",
+      "kind": "curation",
+      "patch_files": [
+        {
+          "path": "runs/finetune/20261212T001138Z-agentic-render/repairs.jsonl",
+          "sha256": "3756df6bac52bed1672af58cd77701d22079a3be4640b676167eb9df47901300"
+        },
+        {
+          "path": "runs/finetune/20261212T001138Z-agentic-render/drops.jsonl",
+          "sha256": "fd0ce0ccea9ddd009c93c8dc82cfa26dfd64f3637961e0de0ced1afab2144cd8"
+        }
+      ],
+      "rejected": 0
+    },
+    {
+      "applied": 0,
+      "generator": "ragdoll.dataset.curate",
+      "generator_version": "1",
+      "kind": "curation",
+      "patch_files": [],
+      "rejected": 0,
+      "select": {
+        "from": 24338,
+        "seed": 11,
+        "selected": 1000,
+        "shortfalls": {},
+        "size": 1000,
+        "split_targets": {
+          "test": 200,
+          "train": 700,
+          "validation": 100
+        },
+        "strata": {
+          "test": {
+            "kqapro:attribute": 12,
+            "kqapro:compare": 8,
+            "kqapro:entity": 10,
+            "kqapro:relation": 10,
+            "musique:2hop": 22,
+            "musique:2hop:cf": 22,
+            "musique:3hop": 14,
+            "musique:3hop:cf": 14,
+            "musique:4hop": 9,
+            "musique:4hop:cf": 9,
+            "worlds:chain": 8,
+            "worlds:compare": 7,
+            "worlds:conflict": 9,
+            "worlds:conflicting": 7,
+            "worlds:inverse": 7,
+            "worlds:known": 9,
+            "worlds:lookup": 7,
+            "worlds:missing": 9,
+            "worlds:procedure": 7
+          },
+          "train": {
+            "kqapro:attribute": 42,
+            "kqapro:compare": 28,
+            "kqapro:entity": 35,
+            "kqapro:relation": 35,
+            "musique:2hop": 77,
+            "musique:2hop:cf": 77,
+            "musique:3hop": 49,
+            "musique:3hop:cf": 49,
+            "musique:4hop": 31,
+            "musique:4hop:cf": 31,
+            "worlds:chain": 28,
+            "worlds:compare": 25,
+            "worlds:conflict": 31,
+            "worlds:conflicting": 25,
+            "worlds:inverse": 25,
+            "worlds:known": 31,
+            "worlds:lookup": 25,
+            "worlds:missing": 31,
+            "worlds:procedure": 25
+          },
+          "validation": {
+            "kqapro:attribute": 6,
+            "kqapro:compare": 4,
+            "kqapro:entity": 5,
+            "kqapro:relation": 5,
+            "musique:2hop": 11,
+            "musique:2hop:cf": 11,
+            "musique:3hop": 7,
+            "musique:3hop:cf": 7,
+            "musique:4hop": 4,
+            "musique:4hop:cf": 4,
+            "worlds:chain": 4,
+            "worlds:compare": 4,
+            "worlds:conflict": 4,
+            "worlds:conflicting": 4,
+            "worlds:inverse": 4,
+            "worlds:known": 4,
+            "worlds:lookup": 4,
+            "worlds:missing": 4,
+            "worlds:procedure": 4
+          }
+        },
+        "stratum_shares": {
+          "kqapro:attribute": 0.06,
+          "kqapro:compare": 0.04,
+          "kqapro:entity": 0.05,
+          "kqapro:relation": 0.05,
+          "musique:2hop": 0.11,
+          "musique:2hop:cf": 0.11,
+          "musique:3hop": 0.07,
+          "musique:3hop:cf": 0.07,
+          "musique:4hop": 0.045,
+          "musique:4hop:cf": 0.045,
+          "worlds:chain": 0.04,
+          "worlds:compare": 0.035,
+          "worlds:conflict": 0.045,
+          "worlds:conflicting": 0.035,
+          "worlds:inverse": 0.035,
+          "worlds:known": 0.045,
+          "worlds:lookup": 0.035,
+          "worlds:missing": 0.045,
+          "worlds:procedure": 0.035
+        }
+      }
+    },
+    {
+      "applied": 640,
+      "generator": "ragdoll.dataset.curate",
+      "generator_version": "1",
+      "kind": "curation",
+      "patch_files": [
+        {
+          "path": "runs/teacher/20261212T041707Z-agentic-1k-recheck/patches.jsonl",
+          "sha256": "5d63492dde7976e1db8fa27571587094c20e391a86a13d1e474ed2d39c4cc8a1"
+        },
+        {
+          "path": "datasets/patches/agentic-1k-v3-review.jsonl",
+          "sha256": "70cb473ef0e7bd41ca927ca9ce9cb9a05dac7eedf4d9a9e3132be91d221937bc"
+        }
+      ],
+      "rejected": 0
+    }
+  ],
+  "trace_patterns": {
+    "test": {
+      "chain": 20,
+      "compare": 15,
+      "conflict": 9,
+      "decomposed": 90,
+      "inverse": 27,
+      "known": 9,
+      "lookup": 7,
+      "missing": 9,
+      "procedure": 7
+    },
+    "train": {
+      "chain": 85,
+      "compare": 53,
+      "conflict": 31,
+      "decomposed": 314,
+      "inverse": 80,
+      "known": 31,
+      "lookup": 25,
+      "missing": 31,
+      "procedure": 25
+    },
+    "validation": {
+      "chain": 10,
+      "compare": 8,
+      "conflict": 4,
+      "decomposed": 44,
+      "inverse": 14,
+      "known": 4,
+      "lookup": 4,
+      "missing": 4,
+      "procedure": 4
+    }
+  },
+  "validation": {
+    "errors": 0,
+    "issues_by_code": {},
+    "ok": true,
+    "warnings": 0
+  }
+}

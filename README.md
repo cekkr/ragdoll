@@ -10,12 +10,13 @@ The Python package lives in `src/ragdoll/`:
 - `ragdoll.finetune` — fine-tuning and evaluation
 - `ragdoll.engine` — graph queries, retrieval and the request interface
 
-A first reviewed dataset release, 1,000 query-trace records from fictional worlds
-and MuSiQue, is committed in [`datasets/agentic-1k-v2/`](datasets/agentic-1k-v2)
-(read its data card before using it). Each record carries its own licence: the
+Two reviewed dataset releases of 1,000 query-trace records each are committed:
+[`datasets/agentic-1k-v2/`](datasets/agentic-1k-v2) (fictional worlds and MuSiQue)
+and [`datasets/agentic-1k-v3/`](datasets/agentic-1k-v3) (also KQA Pro); read a
+release's data card before using it. Each record carries its own licence: the
 fictional-world records are Apache-2.0, the MuSiQue-derived ones CC BY-SA 4.0
-because they contain Wikipedia text; the repository's Apache-2.0 licence does
-not cover them.
+because they contain Wikipedia text, the KQA Pro-derived ones CC BY-SA 4.0;
+the repository's Apache-2.0 licence does not cover them.
 
 The knowledge graph backend is [cheetah](https://github.com/Geckos-Ink/cheetah),
 a git submodule in `thirds/cheetah/` (an in-process store is available too).
