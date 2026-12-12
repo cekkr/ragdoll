@@ -1,0 +1,19 @@
+# Baseline on the agentic-1k-v3 test split (200 records): with_context scores the answer given
+# the gold context (all 200), planned scores the model's own planning on the 193 query_trace
+# records (63 world traces, 90 MuSiQue dev traces, 40 KQA Pro val traces). Same settings as
+# configs/agentic-1k-planning-eval.toml (the agentic-1k-v2 baseline); the reference GGUF.
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-v3-planning-eval.toml
+name = "agentic-1k-v3-planning-eval"
+kind = "eval"
+seed = 11
+
+[eval]
+dataset_dir = "../datasets/agentic-1k-v3"
+split = "test"
+modes = ["with_context", "planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5
