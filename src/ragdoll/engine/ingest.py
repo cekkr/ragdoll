@@ -11,8 +11,21 @@ renders each chunk on one line.
 
 Ids are stable for unchanged inputs: ``doc-<file stem>`` for the source and
 ``doc-<file stem>.c<NNN>`` for its chunks, so citations survive a re-ingest.
-Entity and fact extraction from documents needs a teacher LLM and is Planned
-(see ROADMAP.md, phase 1); ingestion today adds retrievable text only.
+
+Procedures are extracted by rule (:func:`extract_procedures`): a section whose
+heading starts with ``Procedure:`` becomes a :class:`~ragdoll.knowledge.Procedure`
+``doc-<stem>.p<NN>`` named by the rest of the heading, instead of chunks. Its
+numbered list (``1.`` or ``1)``, numbered from 1 without gaps; indented lines
+continue an item) gives the steps ``doc-<stem>.p<NN>.s<NN>``; a paragraph
+``Before you start: a; b.`` gives the preconditions; other paragraphs of the
+section stay text and are chunked. A step continues with the next one unless
+it ends with control sentences in the form :func:`ragdoll.dataset.synthetic.procedure_answer`
+writes: ``If <condition>, go to step N.`` (several, or ``Then: if …, go to step
+N; if …, go to step M.``; ``Otherwise, go to step N.`` is the condition
+``otherwise``), ``Then go to step N.`` (a jump), ``The procedure ends here.``.
+The last step ends the procedure. A malformed section is an error naming the
+file and the heading. Entity and fact extraction needs a teacher LLM and is
+Planned (see ROADMAP.md, phase 1).
 
 The CLI builds the engine's graph (``[engine] kg_path`` plus ``documents``),
 writes it with a report into ``runs/engine/<UTC>-<name>/`` (``kg.json``,
@@ -29,7 +42,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ragdoll.config import ConfigError, EngineConfig, add_override_argument, load_run_config
-from ragdoll.knowledge import Chunk, KnowledgeGraph, KnowledgeGraphError, Source, load_kg
+from ragdoll.knowledge import (
+    Chunk,
+    KnowledgeGraph,
+    KnowledgeGraphError,
+    Procedure,
+    Source,
+    Step,
+    Transition,
+    load_kg,
+)
 
 #: File suffixes ingested from a directory.
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".txt")
@@ -40,6 +62,14 @@ REPORT_FILE = "ingest.json"
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_PROCEDURE_RE = re.compile(r"^procedure:\s*(?P<name>\S.*)$", re.IGNORECASE)
+_ITEM_RE = re.compile(r"^\s{0,3}(?P<n>\d+)[.)]\s+(?P<text>.*)$")
+_PRECONDITIONS_RE = re.compile(r"^before you start:\s*(?P<list>.+)$", re.IGNORECASE)
+_GOTO_RE = re.compile(
+    r"^(?:if\s+(?P<when>.+?),|(?P<otherwise>otherwise),?)?\s*go to step (?P<n>\d+)$",
+    re.IGNORECASE,
+)
+_END_SENTENCE = "the procedure ends here."
 
 
 class IngestError(ValueError):
@@ -153,6 +183,136 @@ def chunk_text(text: str, max_words: int, *, title: str | None = None) -> list[s
     return chunks
 
 
+def _control(sentence: str) -> list[tuple[str | None, int]] | None:
+    """``[(condition, step number)]`` of a control sentence, ``[]`` for an end, else ``None``."""
+    text = " ".join(sentence.split())
+    if text.lower() == _END_SENTENCE:
+        return []
+    body = re.sub(r"^then:?\s*", "", text, flags=re.IGNORECASE).rstrip(".")
+    found = []
+    for part in body.split(";"):
+        match = _GOTO_RE.match(part.strip())
+        if match is None:
+            return None
+        when = "otherwise" if match["otherwise"] else match["when"]
+        found.append((when, int(match["n"])))
+    return found
+
+
+def _step(number: int, text: str, count: int, where: str) -> tuple[str, list | None]:
+    """Step text without its trailing control sentences, and its transitions.
+
+    Transitions are ``None`` (continue with the next step), ``[]`` (end) or
+    ``[(condition, number), ...]``.
+    """
+    sentences = _SENTENCE_RE.split(" ".join(text.split()))
+    controls: list[tuple[str | None, int]] = []
+    ends = False
+    while len(sentences) > 1 and (found := _control(sentences[-1])) is not None:
+        sentences.pop()
+        if found:
+            controls[:0] = found
+        else:
+            ends = True
+    if ends and controls:
+        raise IngestError(f"{where}: step {number} both ends and goes on")
+    for _when, target in controls:
+        if not 1 <= target <= count or target == number:
+            raise IngestError(f"{where}: step {number} goes to step {target}, which is not valid")
+    conditional = [c for c in controls if c[0] is not None]
+    if conditional and len(conditional) != len(controls):
+        raise IngestError(f"{where}: step {number} mixes conditional and plain jumps")
+    if ends:
+        return " ".join(sentences), []
+    return " ".join(sentences), controls or None
+
+
+def _section(
+    lines: Sequence[str],
+) -> tuple[list[tuple[int, list[str]]], list[str], list[str]]:
+    """Numbered items, preconditions and other paragraphs of a procedure section."""
+    items: list[tuple[int, list[str]]] = []
+    paragraphs_: list[list[str]] = [[]]
+    in_item = False
+    for line in lines:
+        item = _ITEM_RE.match(line)
+        if item:
+            items.append((int(item["n"]), [item["text"]]))
+            in_item = True
+            paragraphs_.append([])
+        elif not line.strip():
+            in_item = False
+            paragraphs_.append([])
+        elif items and (in_item or line.startswith((" ", "\t"))):
+            items[-1][1].append(line.strip())
+            in_item = True
+        else:
+            paragraphs_[-1].append(line)
+    preconditions: list[str] = []
+    prose: list[str] = []
+    for paragraph in paragraphs_:
+        joined = " ".join(" ".join(paragraph).split())
+        if not joined:
+            continue
+        pre = _PRECONDITIONS_RE.match(joined)
+        if pre:
+            preconditions.extend(p.strip().rstrip(".") for p in pre["list"].split(";") if p.strip())
+        else:
+            prose.append(joined)
+    return items, preconditions, prose
+
+
+def extract_procedures(text: str, source_id: str, where: str) -> tuple[list[Procedure], str]:
+    """Procedures of the ``Procedure:`` sections of ``text``, and the text left to chunk."""
+    lines = text.splitlines()
+    kept: list[str] = []
+    procedures: list[Procedure] = []
+    i = 0
+    while i < len(lines):
+        heading = _HEADING_RE.match(lines[i])
+        match = _PROCEDURE_RE.match(heading.group(1)) if heading else None
+        if match is None:
+            kept.append(lines[i])
+            i += 1
+            continue
+        name = " ".join(match["name"].split())
+        section_where = f"{where}: procedure {name!r}"
+        j = i + 1
+        while j < len(lines) and not _HEADING_RE.match(lines[j]):
+            j += 1
+        items, preconditions, prose = _section(lines[i + 1 : j])
+        if not items:
+            raise IngestError(f"{section_where}: no numbered steps")
+        numbers = [n for n, _ in items]
+        if numbers != list(range(1, len(items) + 1)):
+            raise IngestError(f"{section_where}: steps must be numbered 1 to {len(items)}")
+        proc_id = f"{source_id}.p{len(procedures) + 1:02d}"
+        step_ids = [f"{proc_id}.s{n:02d}" for n in numbers]
+        steps = []
+        for n, parts in items:
+            step_text, controls = _step(n, " ".join(parts), len(items), section_where)
+            if not step_text:
+                raise IngestError(f"{section_where}: step {n} has no text")
+            if controls is None:
+                transitions = (Transition(step_ids[n]),) if n < len(items) else ()
+            else:
+                transitions = tuple(Transition(step_ids[t - 1], w) for w, t in controls)
+            steps.append(Step(id=step_ids[n - 1], text=step_text, next=transitions))
+        procedures.append(
+            Procedure(
+                id=proc_id,
+                name=name,
+                steps=tuple(steps),
+                sources=(source_id,),
+                preconditions=tuple(preconditions),
+            )
+        )
+        if prose:
+            kept.extend([f"## {name}", "", *(f"{p}\n" for p in prose)])
+        i = j
+    return procedures, "\n".join(kept)
+
+
 def documents_to_kg(
     files: Sequence[Path],
     *,
@@ -168,6 +328,7 @@ def documents_to_kg(
     """
     sources: list[Source] = []
     chunks: list[Chunk] = []
+    procedures: list[Procedure] = []
     used: set[str] = set()
     for path in files:
         try:
@@ -185,15 +346,23 @@ def documents_to_kg(
             uri = path.name
         title = document_title(path, text)
         sources.append(Source(id=source_id, title=title, licence=licence, uri=uri))
-        pieces = chunk_text(text, chunk_words, title=title)
-        if not pieces:
+        found, rest = extract_procedures(text, source_id, str(path))
+        procedures.extend(found)
+        pieces = chunk_text(rest, chunk_words, title=title)
+        if not pieces and not found:
             raise IngestError(f"{path}: the document has no text")
         chunks.extend(
             Chunk(id=f"{source_id}.c{i:03d}", source=source_id, text=piece)
             for i, piece in enumerate(pieces, 1)
         )
     try:
-        return KnowledgeGraph(id=kg_id, version="1", sources=tuple(sources), chunks=tuple(chunks))
+        return KnowledgeGraph(
+            id=kg_id,
+            version="1",
+            sources=tuple(sources),
+            procedures=tuple(procedures),
+            chunks=tuple(chunks),
+        )
     except KnowledgeGraphError as exc:
         raise IngestError(f"ingested documents form an invalid graph: {exc}") from exc
 

@@ -107,3 +107,87 @@ def test_ingest_cli(tmp_path, monkeypatch, capsys):
 def test_engine_config_requires_input():
     with pytest.raises(ValueError):
         run_config_from_dict({"name": "e", "kind": "engine"})
+
+
+PROCEDURE_DOC = """# Filter house notes (fictional)
+
+The filter house has two sand filters.
+
+## Procedure: Backwash sand filter F2
+
+Before you start: Filter F1 is in service; the backwash tank is full.
+
+1. Close the outlet valve of filter F2.
+2. Read the differential pressure gauge.
+   If the pressure is above 40 kPa, go to step 3.
+   Otherwise, go to step 5.
+3. Open the backwash valve for ten minutes.
+4. Close the backwash valve. Then go to step 2.
+5. Reopen the outlet valve of filter F2.
+
+Backwash water goes to the settling lagoon.
+
+## Procedure: Isolate the filter house
+
+1. Stop both feed pumps. If the lagoon is full, go to step 3. Otherwise, go to step 2.
+2. Open the bypass. The procedure ends here.
+3) Call the duty engineer.
+
+## Daily checks
+
+Look at the gauges every morning.
+"""
+
+
+def test_procedures_are_extracted_from_markdown(tmp_path):
+    from ragdoll.context import ContextBundle, serialize_context
+
+    doc = tmp_path / "filter-house.md"
+    doc.write_text(PROCEDURE_DOC)
+    kg = ingest.documents_to_kg([doc], licence="Apache-2.0", chunk_words=60)
+    backwash, isolate = kg.procedures
+    assert backwash.id == "doc-filter-house.p01" and backwash.name == "Backwash sand filter F2"
+    assert backwash.sources == ("doc-filter-house",)
+    assert backwash.preconditions == ("Filter F1 is in service", "the backwash tank is full")
+    steps = {s.id.rsplit(".", 1)[1]: s for s in backwash.steps}
+    assert steps["s02"].text == "Read the differential pressure gauge."
+    assert [(t.to[-3:], t.when) for t in steps["s02"].next] == [
+        ("s03", "the pressure is above 40 kPa"),
+        ("s05", "otherwise"),
+    ]
+    assert steps["s04"].text == "Close the backwash valve."
+    assert [(t.to[-3:], t.when) for t in steps["s04"].next] == [("s02", None)]
+    assert [t.to[-3:] for t in steps["s01"].next] == ["s02"] and steps["s05"].next == ()
+    assert isolate.steps[1].next == ()  # "The procedure ends here."
+    assert [t.when for t in isolate.steps[0].next] == ["the lagoon is full", "otherwise"]
+    rendered = serialize_context(ContextBundle.from_graph(kg, [backwash.id]))
+    assert "If the pressure is above 40 kPa: go to [doc-filter-house.p01.s03]" in rendered
+    # Procedure sections leave the chunks; their other paragraphs stay.
+    text = " ".join(c.text for c in kg.chunks)
+    assert "settling lagoon" in text and "every morning" in text
+    assert "outlet valve" not in text and "feed pumps" not in text
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ("Some words only.", "no numbered steps"),
+        ("1. First.\n3. Third.", "numbered 1 to 2"),
+        ("1. First. Then go to step 7.\n2. Second.", "not valid"),
+        ("1. First. If hot, go to step 2. Then go to step 2.\n2. Second.", "mixes"),
+        ("1. First. Go to step 2. The procedure ends here.\n2. Second.", "both ends"),
+        ("1. First. The procedure ends here.\n2. Never reached.", "unreachable"),
+    ],
+)
+def test_malformed_procedures_are_errors(tmp_path, section, message):
+    doc = tmp_path / "bad.md"
+    doc.write_text(f"# Bad\n\n## Procedure: Do it\n\n{section}\n")
+    with pytest.raises(ingest.IngestError, match=message):
+        ingest.documents_to_kg([doc], licence="Apache-2.0", chunk_words=60)
+
+
+def test_a_document_of_procedures_only(tmp_path):
+    doc = tmp_path / "only.md"
+    doc.write_text("## Procedure: Vent the line\n\n1. Open the vent.\n2. Close the vent.\n")
+    kg = ingest.documents_to_kg([doc], licence="Apache-2.0", chunk_words=60)
+    assert len(kg.procedures) == 1 and kg.chunks == ()
