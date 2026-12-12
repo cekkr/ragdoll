@@ -194,7 +194,7 @@ DATASET = {"kg_path": "kg.json", "allowed_licences": ["MIT"]}
             {"name": "a", "kind": "dataset"},
             'kind "dataset" requires a [dataset] or [curate] section',
         ),
-        ({"name": "a", "kind": "eval"}, 'kind "eval" requires an [eval] section'),
+        ({"name": "a", "kind": "eval"}, 'kind "eval" requires exactly one of [eval] and [judge]'),
         (
             {"name": "a", "kind": "dataset", "dataset": {"kg_path": "x"}},
             "allowed_licences: required",

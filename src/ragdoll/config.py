@@ -554,6 +554,32 @@ class EvalConfig:
 
 
 @dataclass(frozen=True)
+class JudgeConfig:
+    """Grading the answers of an evaluation run with a judge model (ragdoll.finetune.judge)."""
+
+    #: Evaluation run directory; exclusive with eval_run.
+    eval_dir: Path | None = None
+    #: Name of an evaluation run; its latest run directory is used.
+    eval_run: str | None = None
+    #: Modes to judge (default: every mode the run has).
+    modes: tuple[str, ...] = ()
+    #: Judge only the first N predictions of each mode.
+    limit: int | None = None
+    #: Disagreements with the key-containment score listed for human review.
+    review_sample: int = 20
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.eval_dir is None) != (self.eval_run is None),
+            "judge: set exactly one of eval_dir and eval_run",
+        )
+        unknown = sorted(set(self.modes) - set(EVAL_MODES))
+        _check(not unknown, f"judge.modes: unknown {unknown}; known: {EVAL_MODES}")
+        _check(self.limit is None or self.limit > 0, "judge.limit must be > 0")
+        _check(0 <= self.review_sample <= 1000, "judge.review_sample must be in [0, 1000]")
+
+
+@dataclass(frozen=True)
 class EngineConfig:
     """Knowledge sources and graph store of the engine (ragdoll.engine)."""
 
@@ -731,6 +757,7 @@ class RunConfig:
     dataset: DatasetConfig | None = None
     curate: CurateConfig | None = None
     eval: EvalConfig | None = None
+    judge: JudgeConfig | None = None
     engine: EngineConfig | None = None
     render: RenderConfig | None = None
     teacher: TeacherConfig | None = None
@@ -768,8 +795,10 @@ class RunConfig:
         )
 
         _check(
-            self.kind != "eval" or self.eval is not None, 'kind "eval" requires an [eval] section'
+            self.kind != "eval" or (self.eval is None) != (self.judge is None),
+            'kind "eval" requires exactly one of [eval] and [judge]',
         )
+        _check(self.judge is None or self.kind == "eval", '[judge] needs kind = "eval"')
         _check(
             self.kind != "teacher" or self.teacher is not None,
             'kind "teacher" requires a [teacher] section',

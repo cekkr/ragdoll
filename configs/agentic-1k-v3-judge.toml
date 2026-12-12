@@ -1,0 +1,20 @@
+# Grade the answers of the latest agentic-1k-v3 baseline evaluation with a judge
+# model (python -m ragdoll.finetune.judge). The judge is the [inference] GGUF,
+# by default the reference model: a stopgap judge that grades its own answers,
+# reported next to the key-based metrics, never instead of them. Point
+# eval_run at another evaluation (e.g. --set judge.eval_run=agentic-1k-finetuned-eval)
+# to judge a fine-tuned model's answers with the same judge.
+schema_version = 1
+name = "agentic-1k-v3-judge"
+kind = "eval"
+seed = 0
+
+[inference]
+n_ctx = 8192
+max_tokens = 200
+temperature = 0.0
+enable_thinking = false
+
+[judge]
+eval_run = "agentic-1k-v3-planning-eval"
+modes = ["with_context", "planned"]
