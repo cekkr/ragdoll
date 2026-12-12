@@ -42,11 +42,12 @@ import argparse
 import copy
 import dataclasses
 import ipaddress
+import os
 import re
 import tomllib
 import types
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -632,6 +633,29 @@ class PlanningConfig:
         _check(1 <= self.max_entities <= 128, "planning.max_entities must be in [1, 128]")
 
 
+#: Environment variable names accepted by ``[serve] token_env``.
+ENV_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
+#: Shortest bearer token :func:`serve_token` accepts.
+MIN_TOKEN_CHARS = 16
+
+
+def serve_token(serve: ServeConfig, environ: Mapping[str, str] | None = None) -> str | None:
+    """The API token named by ``[serve] token_env`` (``None`` without one).
+
+    Raises :class:`ConfigError` when the variable is unset or shorter than
+    :data:`MIN_TOKEN_CHARS`: a server meant to be protected never starts open.
+    """
+    if serve.token_env is None:
+        return None
+    token = (os.environ if environ is None else environ).get(serve.token_env, "")
+    _check(
+        len(token) >= MIN_TOKEN_CHARS,
+        f"serve.token_env: ${serve.token_env} must hold a token of at least "
+        f"{MIN_TOKEN_CHARS} characters",
+    )
+    return token
+
+
 def is_loopback(host: str) -> bool:
     """Whether ``host`` names this machine only (``localhost`` or a loopback address)."""
     if host == "localhost":
@@ -649,19 +673,32 @@ class ServeConfig:
     host: str = "127.0.0.1"
     #: TCP port; 0 picks a free one.
     port: int = 8765
-    #: Allow a non-loopback ``host``. The API has no authentication.
+    #: Allow a non-loopback ``host`` (needs ``token_env``).
     allow_remote: bool = False
     #: Largest request body accepted, in bytes.
     max_body_bytes: int = 65536
+    #: Environment variable holding the bearer token every request must carry
+    #: (``Authorization: Bearer <token>``); ``None``: no authentication (loopback only).
+    token_env: str | None = None
 
     def __post_init__(self) -> None:
         _check(bool(self.host), "serve.host must not be empty")
         _check(0 <= self.port < 65536, "serve.port must be in [0, 65535]")
         _check(
-            self.allow_remote or is_loopback(self.host),
-            f"serve.host {self.host!r} is not a loopback address; the API has no "
-            "authentication, set serve.allow_remote = true to expose it anyway",
+            self.token_env is None or ENV_NAME_RE.fullmatch(self.token_env) is not None,
+            "serve.token_env must be an environment variable name (A-Z, 0-9, _)",
         )
+        if not is_loopback(self.host):
+            _check(
+                self.allow_remote,
+                f"serve.host {self.host!r} is not a loopback address; set "
+                "serve.allow_remote = true (and serve.token_env) to expose the API",
+            )
+            _check(
+                self.token_env is not None,
+                f"serve.host {self.host!r} is not a loopback address; the API needs "
+                "authentication there: set serve.token_env",
+            )
         _check(
             1024 <= self.max_body_bytes <= 1 << 20,
             "serve.max_body_bytes must be in [1024, 1048576]",

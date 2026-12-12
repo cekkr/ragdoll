@@ -4,10 +4,17 @@
 
 Loads the engine once (``kind = "engine"`` config,
 :func:`ragdoll.engine.service.open_service`) and serves JSON over HTTP on
-``[serve] host:port`` (default ``127.0.0.1:8765``) until interrupted. The API
-has no authentication: a non-loopback host is refused unless ``[serve]
-allow_remote = true``. Requests are answered one at a time (the model is not
-thread-safe); each is logged to ``runs/engine/<UTC>-<name>/requests.jsonl``.
+``[serve] host:port`` (default ``127.0.0.1:8765``) until interrupted. Requests
+are answered one at a time (the model is not thread-safe); each is logged to
+``runs/engine/<UTC>-<name>/requests.jsonl``.
+
+Authentication: with ``[serve] token_env = "NAME"`` every request must carry
+``Authorization: Bearer <token>``, the token being the value of the environment
+variable ``NAME`` (at least 16 characters; the server refuses to start without
+it). Without ``token_env`` the API is open and only a loopback host is accepted;
+a non-loopback host needs both ``allow_remote = true`` and ``token_env``. The
+server speaks plain HTTP: beyond one machine, put it behind a TLS proxy, or the
+token crosses the network in clear text.
 
 Endpoints (request and response bodies are JSON, UTF-8):
 
@@ -26,8 +33,9 @@ Endpoints (request and response bodies are JSON, UTF-8):
     budget: ``{"results": [{"query", "ids", "scores"?, "edges"?, "truncated"?}]}``.
 
 Errors are ``{"error": "<message>"}`` with status 400 (malformed request or
-query), 404 (unknown path), 405 (wrong method), 411 (no Content-Length), 413 (body larger than
-``[serve] max_body_bytes``) or 500 (engine failure, also logged).
+query), 401 (missing or wrong token), 404 (unknown path), 405 (wrong method), 411 (no
+Content-Length), 413 (body larger than ``[serve] max_body_bytes``) or 500 (engine failure,
+also logged).
 
 Exit status: 0 stopped (Ctrl-C, SIGINT or SIGTERM), 2 config, graph, store, model or bind error.
 """
@@ -35,6 +43,7 @@ Exit status: 0 stopped (Ctrl-C, SIGINT or SIGTERM), 2 config, graph, store, mode
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import signal
 import sys
@@ -82,16 +91,29 @@ class EngineHandler(BaseHTTPRequestHandler):
             if path not in routes:
                 raise ApiError(HTTPStatus.NOT_FOUND, f"no endpoint {path}")
             allowed, handler = routes[path]
+            self._authenticate()
             if method != allowed:
                 raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, f"{path} accepts {allowed} only")
             status, body = HTTPStatus.OK, handler()
         except ApiError as exc:
             status, body = exc.status, {"error": str(exc)}
+            if status == HTTPStatus.UNAUTHORIZED:
+                self.close_connection = True  # the body was not read
         except Exception as exc:  # noqa: BLE001 - an engine failure must not kill the server
             traceback.print_exc(file=sys.stderr)
             status = HTTPStatus.INTERNAL_SERVER_ERROR
             body = {"error": f"{type(exc).__name__}: {exc}"}
         self._send(status, body)
+
+    def _authenticate(self) -> None:
+        token = self.server.token
+        if token is None:
+            return
+        scheme, _, given = self.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            given.strip().encode(), token.encode()
+        ):
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "missing or wrong bearer token")
 
     def _health(self) -> dict[str, Any]:
         return self.server.service.health()
@@ -150,6 +172,8 @@ class EngineHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
+        if status == HTTPStatus.UNAUTHORIZED:
+            self.send_header("WWW-Authenticate", 'Bearer realm="ragdoll"')
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -172,8 +196,10 @@ class EngineHTTPServer(ThreadingHTTPServer):
         *,
         max_body_bytes: int = 65536,
         access_log: bool = True,
+        token: str | None = None,
     ) -> None:
         self.service = service
+        self.token = token
         self.max_body_bytes = max_body_bytes
         self.access_log = access_log
         super().__init__(address, EngineHandler)
@@ -192,7 +218,7 @@ def _interrupt(signum: int, frame: Any) -> None:
 def main(argv: list[str] | None = None) -> int:
     from dataclasses import replace
 
-    from ragdoll.config import ConfigError, add_override_argument, load_run_config
+    from ragdoll.config import ConfigError, add_override_argument, load_run_config, serve_token
     from ragdoll.engine.service import SERVICE_ERRORS, open_service
     from ragdoll.runs import create_run_dir
 
@@ -217,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
                 settings = replace(settings, **overrides)
             except ConfigError as exc:
                 raise ConfigError(f"command line: {exc}") from exc
+        token = serve_token(settings)
         print("loading the model and the graph...", file=sys.stderr)
         run_dir = create_run_dir(config)
         with open_service(config, run_dir=run_dir, verbose=args.verbose) as service:
@@ -225,13 +252,18 @@ def main(argv: list[str] | None = None) -> int:
                     (settings.host, settings.port),
                     service,
                     max_body_bytes=settings.max_body_bytes,
+                    token=token,
                 )
             except OSError as exc:
                 raise ConfigError(
                     f"cannot listen on {settings.host}:{settings.port}: {exc}"
                 ) from exc
             with server:
-                print(f"serving on {server.url} (requests: {service.log_path})", file=sys.stderr)
+                auth = f"token from ${settings.token_env}" if token else "no authentication"
+                print(
+                    f"serving on {server.url} ({auth}; requests: {service.log_path})",
+                    file=sys.stderr,
+                )
                 stop_signals = (signal.SIGINT, signal.SIGTERM)
                 for signum in stop_signals:  # also when started in the background
                     signal.signal(signum, _interrupt)

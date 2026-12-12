@@ -272,9 +272,37 @@ def test_planning_and_serve_sections():
     assert RunConfig(name="e", kind="smoke").planning.max_rounds == 0
     assert RunConfig(name="e", kind="smoke").serve.host == "127.0.0.1"
     remote = run_config_from_dict(
-        {"name": "e", "kind": "smoke", "serve": {"host": "0.0.0.0", "allow_remote": True}}
+        {
+            "name": "e",
+            "kind": "smoke",
+            "serve": {"host": "0.0.0.0", "allow_remote": True, "token_env": "RAGDOLL_API_TOKEN"},
+        }
     )
     assert remote.serve.allow_remote
+
+
+@pytest.mark.parametrize(
+    ("serve", "message"),
+    [
+        ({"host": "0.0.0.0"}, "allow_remote"),
+        ({"host": "0.0.0.0", "allow_remote": True}, "needs authentication"),
+        ({"token_env": "lower-case"}, "environment variable name"),
+    ],
+)
+def test_serve_needs_a_token_beyond_loopback(serve, message):
+    with pytest.raises(ConfigError, match=message):
+        run_config_from_dict({"name": "e", "kind": "smoke", "serve": serve})
+
+
+def test_serve_token():
+    from ragdoll.config import ServeConfig, serve_token
+
+    assert serve_token(ServeConfig()) is None
+    settings = ServeConfig(token_env="RAGDOLL_TEST_TOKEN")
+    assert serve_token(settings, {"RAGDOLL_TEST_TOKEN": "x" * 16}) == "x" * 16
+    for environ in ({}, {"RAGDOLL_TEST_TOKEN": "short"}):
+        with pytest.raises(ConfigError, match="RAGDOLL_TEST_TOKEN"):
+            serve_token(settings, environ)
 
 
 @pytest.mark.parametrize(

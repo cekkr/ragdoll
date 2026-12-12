@@ -130,3 +130,61 @@ def test_cli_rejects_remote_override(tmp_path, capsys, monkeypatch):
     assert serve.main([str(config), "--host", "0.0.0.0"]) == 2
     assert "command line: serve.host" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
+
+
+TOKEN = "s3cret-token-for-tests"
+
+
+@pytest.fixture
+def guarded(toy_engine_config, citing_chat):
+    with open_service(toy_engine_config, chat=citing_chat) as service:
+        httpd = serve.EngineHTTPServer(("127.0.0.1", 0), service, access_log=False, token=TOKEN)
+        thread = threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield httpd
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join()
+
+
+def authed(server, method, path, body=None, authorization=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(server.url + path, data=data, method=method)
+    request.add_header("Content-Type", "application/json")
+    if authorization is not None:
+        request.add_header("Authorization", authorization)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read()), response.headers
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read()), exc.headers
+
+
+def test_token_is_required(guarded):
+    question = {"question": "What is the opening pressure of Zorvex-7 relief valve?"}
+    for authorization in (None, "Bearer wrong-token", f"Basic {TOKEN}", "Bearer"):
+        for method, path, body in (("GET", "/health", None), ("POST", "/v1/answer", question)):
+            status, reply, headers = authed(guarded, method, path, body, authorization)
+            assert status == 401, (authorization, path)
+            assert reply == {"error": "missing or wrong bearer token"}
+            assert headers["WWW-Authenticate"].startswith("Bearer")
+    status, reply, _ = authed(guarded, "POST", "/v1/answer", question, f"Bearer {TOKEN}")
+    assert status == 200 and reply["citations"] == ["f-zorvex7-open"]
+    assert authed(guarded, "GET", "/health", None, f"bearer {TOKEN}")[0] == 200
+    # Refused requests never reach the engine.
+    assert guarded.service.requests == 1
+
+
+def test_cli_refuses_to_start_without_its_token(tmp_path, monkeypatch, capsys):
+    from ragdoll import paths
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path))
+    monkeypatch.delenv("RAGDOLL_TEST_TOKEN", raising=False)
+    config = paths.REPO_ROOT / "configs" / "toy-engine.toml"
+    code = serve.main([str(config), "--set", "serve.token_env=RAGDOLL_TEST_TOKEN"])
+    assert code == 2
+    assert "$RAGDOLL_TEST_TOKEN must hold a token" in capsys.readouterr().err
+    assert serve.main([str(config), "--host", "0.0.0.0", "--set", "serve.allow_remote=true"]) == 2
+    assert "needs authentication" in capsys.readouterr().err
