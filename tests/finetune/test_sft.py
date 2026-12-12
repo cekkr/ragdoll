@@ -90,6 +90,37 @@ def test_steps_are_prompt_plus_completion_ending_with_eos(monkeypatch, tmp_path)
     assert all(kinds[-1] == "answer" for kinds in by_record.values())
     sample = report["parity_samples"][0]
     assert CharTokenizer().tokenize(sample["prompt"]) == sample["prompt_ids"]
+    # The messages travel with the sample, so train can re-render them.
+    rendered = CharTokenizer().render_prompt(sample["messages"], enable_thinking=False)
+    assert rendered == sample["prompt"]
+
+
+def test_template_differences_against_the_base_template():
+    from ragdoll.finetune.train import template_differences
+
+    class BaseTemplate:
+        """Stand-in for a Hugging Face tokenizer: renders like CharTokenizer, or not."""
+
+        def __init__(self, same):
+            self.same = same
+
+        def apply_chat_template(self, messages, *, tokenize, add_generation_prompt, **kwargs):
+            assert tokenize is False and add_generation_prompt is True
+            assert kwargs == {"enable_thinking": False}
+            prompt = CharTokenizer().render_prompt(messages, enable_thinking=False)
+            return prompt if self.same else prompt + " "
+
+    messages = [{"role": "user", "content": "q"}]
+    prompt = CharTokenizer().render_prompt(messages, enable_thinking=False)
+    samples = [
+        {"record": "r", "step": 0, "messages": messages, "prompt": prompt},
+        {"record": "old", "step": 0, "prompt": prompt},  # written before messages were kept
+    ]
+    assert template_differences(BaseTemplate(True), samples) == {"compared": 1, "differ": []}
+    assert template_differences(BaseTemplate(False), samples) == {
+        "compared": 1,
+        "differ": ["r step 0"],
+    }
 
 
 def test_long_steps_and_failed_replays_are_left_out(monkeypatch, tmp_path):

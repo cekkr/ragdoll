@@ -15,8 +15,8 @@ tokenized by llama.cpp:
 
 Training on these ids (``ragdoll.finetune.train``) means training sees exactly
 the token sequence inference feeds and generates; the Hugging Face tokenizer of
-the base model is only checked against them (``parity_samples`` in ``sft.json``),
-never used to make training data. The chat template is saved as
+the base model is only checked against them (``parity_samples`` in ``sft.json``:
+messages, rendered prompt and completion, ids), never used to make training data. The chat template is saved as
 ``chat_template.jinja`` so the exported model carries the same template
 (``ragdoll.finetune.export``).
 
@@ -157,6 +157,7 @@ def export_steps(
                     {
                         "record": record.id,
                         "step": number,
+                        "messages": step["messages"],
                         "prompt": ids.prompt,
                         "completion": ids.completion,
                         "prompt_ids": ids.prompt_ids,

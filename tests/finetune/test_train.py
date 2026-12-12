@@ -186,6 +186,7 @@ def test_train_reduces_loss_saves_adapter_and_merges(setup, tmp_path):
     history = [h["validation_loss"] for h in report["validation_history"]]
     assert history[-1] < history[0]
     assert report["parity"]["mismatches"] == [] and report["lora"]["modules"] > 0
+    assert report["parity"]["template"] == {"compared": 0, "differ": []}  # no messages kept
     assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()
 
     merged = merge(base, run_dir / train.ADAPTER_DIR, "TEMPLATE", tmp_path / "merged")

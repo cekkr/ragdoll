@@ -187,6 +187,9 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
         )
     )
     assert ok
+    # The base checkpoint's own template renders every sample like the GGUF's.
+    template = json.loads((train_dir / train.TRAIN_REPORT).read_text())["parity"]["template"]
+    assert template["compared"] > 0 and template["differ"] == []
 
     hashes = []
     imatrix = {"imatrix": True, "imatrix_chunks": 4, "imatrix_ctx": 128}

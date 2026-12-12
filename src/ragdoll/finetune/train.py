@@ -130,6 +130,29 @@ def parity_problems(tokenizer: Any, samples: Sequence[dict[str, Any]]) -> list[s
     return problems
 
 
+def template_differences(tokenizer: Any, samples: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Samples whose prompt the base model's own chat template renders differently.
+
+    Training never uses that template (the ids come from the GGUF's, and the
+    export writes the GGUF's into the merged model), so a difference is
+    recorded, not refused: it says the GGUF repack and the base checkpoint
+    disagree, which matters to anyone who prompts the merged model with
+    ``apply_chat_template``. Samples written before ``sft.json`` kept their
+    messages are not compared.
+    """
+    compared, differ = 0, []
+    for sample in samples:
+        if "messages" not in sample:
+            continue
+        compared += 1
+        rendered = tokenizer.apply_chat_template(
+            sample["messages"], tokenize=False, add_generation_prompt=True, enable_thinking=False
+        )
+        if rendered != sample["prompt"]:
+            differ.append(f"{sample['record']} step {sample['step']}")
+    return {"compared": compared, "differ": differ}
+
+
 def pick_device(name: str) -> str:
     import torch
 
@@ -332,6 +355,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         "parity": {
             "samples": len(report.get("parity_samples", [])),
             "mismatches": mismatches,
+            "template": template_differences(tokenizer, report.get("parity_samples", [])),
         },
         "examples": {split: len(examples) for split, examples in splits.items()},
     }
