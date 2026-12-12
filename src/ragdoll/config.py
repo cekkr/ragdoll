@@ -891,6 +891,16 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def updated(section: Any, changes: dict[str, Any], where: str) -> Any:
+    """A copy of a flat config section (e.g. :class:`RetrievalConfig`) with ``changes``.
+
+    The values are checked like the TOML file's (types, ranges); errors name ``where``.
+    """
+    data = {f.name: getattr(section, f.name) for f in dataclasses.fields(section)}
+    data = {k: v for k, v in {**data, **changes}.items() if v is not None}
+    return _build(type(section), data, where, Path.cwd())
+
+
 def _check(condition: bool, message: str) -> None:
     if not condition:
         raise ConfigError(message)

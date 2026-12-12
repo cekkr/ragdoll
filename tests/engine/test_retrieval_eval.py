@@ -75,3 +75,52 @@ def test_graph_mismatch_and_cli_errors(dataset_dir, tmp_path, capsys):
     bad.write_text('name = "r"\nkind = "eval"\n[eval]\ndataset_run = "toy-dataset"\n')
     assert retrieval_eval.main([str(bad)]) == 2
     assert "[engine]" in capsys.readouterr().err
+
+
+def test_parse_grid_and_combinations():
+    from ragdoll.config import ConfigError, RetrievalConfig
+
+    grid = retrieval_eval.parse_grid(["retrieval.top_k=3,8,3", "retrieval.hop_decay=0.5,1"])
+    assert grid == {"top_k": (3, 8), "hop_decay": (0.5, 1)}
+    settings = retrieval_eval.combinations(RetrievalConfig(hops=2), grid)
+    assert [(s.top_k, s.hop_decay, s.hops) for s in settings] == [
+        (3, 0.5, 2),
+        (3, 1.0, 2),
+        (8, 0.5, 2),
+        (8, 1.0, 2),
+    ]
+    for bad in ("top_k=3", "eval.limit=3", "retrieval.nope=1", "retrieval.top_k=3,"):
+        with pytest.raises(ConfigError):
+            retrieval_eval.parse_grid([bad])
+    for bad in (
+        {"top_k": (0,)},
+        {"hops": ("two",)},
+        {"top_k": tuple(range(1, 65)), "hops": (0, 1, 2, 3, 3)},
+    ):
+        with pytest.raises(ConfigError):
+            retrieval_eval.combinations(RetrievalConfig(), {k: tuple(v) for k, v in bad.items()})
+
+
+def test_sweep(dataset_dir, tmp_path, capsys):
+    args = [str(TOY_RETRIEVAL), "--grid", "retrieval.top_k=1,3,8", "--grid", "retrieval.hops=0,1"]
+    # Settings are never tuned on the test split.
+    assert retrieval_eval.main(args) == 2
+    assert "never on test" in capsys.readouterr().err
+    assert retrieval_eval.main([*args, "--set", "eval.split=train"]) == 0
+    (run_dir,) = (tmp_path / "eval").iterdir()
+    sweep = json.loads((run_dir / retrieval_eval.SWEEP_FILE).read_text())
+    assert sweep["dataset"]["split"] == "train" and sweep["grid"] == {
+        "top_k": [1, 3, 8],
+        "hops": [0, 1],
+    }
+    results = sweep["results"]
+    assert len(results) == 6
+    keys = [retrieval_eval._rank(r) for r in results]
+    assert keys == sorted(keys)  # best first
+    by_setting = {(r["retrieval"]["top_k"], r["retrieval"]["hops"]): r["metrics"] for r in results}
+    # One item cannot hold both facts of a two-hop question.
+    assert by_setting[(1, 1)]["multi_hop"]["found_all"] == 0.0
+    assert by_setting[(8, 1)]["all"]["recall"] >= by_setting[(1, 1)]["all"]["recall"]
+    assert results[0]["metrics"]["all"]["recall"] == max(
+        m["all"]["recall"] for m in by_setting.values()
+    )

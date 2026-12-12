@@ -89,7 +89,7 @@ Status: exit criteria met on the toy data (2026-12-09): `examples/toy-docs/` is 
 - [?] Embedding model for dense similarity (none chosen; cheetah has no vector index, so it would be ragdoll-side or a cheetah feature).
 - [x] Automate the cheetah server build (`go build`, Go ≥ 1.24) and editable install of `thirds/cheetah/binders/python` in `scripts/setup_env.sh`; gated integration tests (`pytest --run-cheetah`) start a local server.
 - [ ] Feed general cheetah fixes/features found during ragdoll work back to cheetah `main` (policy in `AGENTS.md`). Done: pip-installable Python binder (SPDX licence). Candidates: configurable per-node term-index caps (today ~12 id/label + 20 property + 20 reference tokens, which limits long chunks); an IDF-aware, additive lexical score in `GRAPH_RECALL` (ragdoll re-scores seeds client-side today); `GRAPH_RECALL` filtering by label.
-- [ ] Retrieval quality on a real domain: tune `[retrieval]` (anchors, hops, decay, top_k) on a validation split; add a per-question query budget report.
+- [ ] Retrieval quality on a real domain: tune `[retrieval]` (anchors, hops, decay, top_k) on a validation split; add a per-question query budget report. The tool exists: `retrieval_eval --grid` sweeps the settings on validation or train (test refused) and ranks them (2026-12-12; toy validation: 24 settings, `top_k = 5` reaches recall 1.0 at ~255 tokens against ~325–415 for 8 — 8 records, a plumbing check). Waiting for a real domain.
 
 ## Phase 4 — Request interface and serving
 
