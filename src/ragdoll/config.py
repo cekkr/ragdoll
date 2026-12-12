@@ -447,7 +447,7 @@ class TrainConfig:
     device: str = "auto"
     #: Validation loss every N optimizer steps (0 = only at the end).
     eval_every: int = 50
-    #: Load the base in 4 bits (bitsandbytes; QLoRA). Unverified on ROCm.
+    #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
     def __post_init__(self) -> None:

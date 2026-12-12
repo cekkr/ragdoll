@@ -72,7 +72,7 @@ Exit criteria: a fine-tuned model that beats the recorded baselines on the held-
 - [ ] **Faster linear attention on ROCm:** measure `flash-linear-attention` (Triton) against the reference PyTorch kernels in `train --check`.
 - [ ] Optional later: preference tuning (e.g. DPO) on grounding and refusal behaviour.
 - [x] Training hardware/approach: a ROCm/CUDA GPU machine, BF16 LoRA (decision 2026-12-10).
-- [ ] First ROCm run on the 16 GB RX 7600 XT (2026-12-12): use NF4 QLoRA on `agentic-1k-v3`, then export and evaluate against the quantization-matched control and reference GGUF. Record optimizer preflight, training and comparison results as they finish.
+- [ ] First ROCm run on the 16 GB RX 7600 XT (2026-12-12): use NF4 QLoRA on `agentic-1k-v3`, then export and evaluate against the quantization-matched control and reference GGUF. The full-size optimizer preflight (`20261212T205053Z-agentic-1k-rocm-check`) and verified control export passed. Record the training and comparison results as they finish.
 - [x] Training library: transformers + PEFT with a small own loop (decision 2026-12-10).
 - [x] Vision tower: kept untouched in the merged checkpoint; the GGUF export is text-only (decision 2026-12-10).
 

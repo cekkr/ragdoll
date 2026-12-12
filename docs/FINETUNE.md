@@ -29,11 +29,7 @@ Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cann
 - GGUF verification against the reference file.
 - The whole chain on a tiny Qwen3.5 built with the real tokenizer and template files: sft → 2 training steps → fine-tuned and control exports through llama.cpp `62e9a6c` (`--with-llama-cpp` build) → Q4_K_M → verification → loading and generating with the engine's `GGUFModel`. This is the `model` test `test_train_and_export_tiny_model_with_real_tokenizer`.
 
-**Not yet verified:**
-
-- a full training run and a full-size export;
-- ROCm itself;
-- any result of the trained model.
+On 2026-12-12, a 16 GB RX 7600 XT (`gfx1102`, ROCm 10.1, PyTorch 2.14.0, bitsandbytes 0.51.0) passed the full-size NF4 preflight. Run `20261212T205053Z-agentic-1k-rocm-check` matched all 24 tokenizer samples and covered 200 LoRA modules. Two optimizer steps on 6,315 tokens took 281.2 seconds with 11.8 GiB peak GPU allocation. The projected training time was 56 hours. The quantization-matched control export also passed GGUF verification, and the HIP build of llama-cpp-python 0.3.38 detected the GPU and started the control evaluation. The full training run and candidate export and evaluation are pending.
 
 ## Hardware
 

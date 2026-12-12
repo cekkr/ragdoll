@@ -17,8 +17,8 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
 - LoRA adapters go on every ``nn.Linear`` whose module name fully matches
   ``[train] lora_targets`` (default: attention, linear-attention and MLP
   projections of the language model; never the vision tower or ``lm_head``).
-  Adapter weights are float32, the base stays BF16 (or 4-bit with
-  ``load_in_4bit``, unverified on ROCm).
+  Adapter weights are float32. The base uses BF16, or NF4 with BF16 compute
+  when ``load_in_4bit`` is enabled.
 - AdamW, linear warmup then cosine decay, gradient clipping, gradient
   checkpointing; examples are shuffled per epoch with the run seed.
 - Before training the base model's Hugging Face tokenizer is checked against
