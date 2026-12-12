@@ -29,11 +29,12 @@ def imported():
 def test_supported_programs_convert_and_the_rest_are_counted(imported):
     records, stats = imported
     assert stats["outcomes"] == {
-        "converted": 13,
+        "converted": 21,
         "skipped_ambiguous": 1,  # "Velmora" names a city and a river, nothing filters
         "skipped_answer_mismatch": 1,  # KQA's answer is not the knowledge base's value
-        "skipped_function_Count": 1,
+        "skipped_count_filtered": 1,  # "cities" drops the river Velmora from the count
         "skipped_no_relation": 1,  # nothing links Dunmere to the Harbour Party
+        "skipped_verify_unit": 1,  # "41 foot" against a value in metres
     }
     assert stats["licence"] == "CC-BY-SA-4.0" and stats["licence_verified"]
     assert {r.trace.pattern for r in records} == {"chain", "inverse", "compare"}
@@ -163,3 +164,59 @@ def test_and_picks_one_entity_of_a_name_by_a_relation(imported):
     found = by_question["How is the Velmora twinned with Dunmere related to Dunmere?"]
     assert [r.queries for r in found.trace.rounds] == [(find_velmora,), ()]
     assert found.citations == (twin,)
+
+
+def test_count_questions_list_every_counted_fact(imported):
+    records, _ = imported
+    by_question = {r.question: r for r in records}
+    count = by_question["How many things have the Republic of Ostara as their country?"]
+    assert count.trace.pattern == "inverse" and count.answer_keys == ("4",)
+    (first, last) = count.trace.rounds
+    assert first.queries == ({"op": "about", "entity": "e-q2", "relation": "object"},)
+    assert set(first.expect) == set(count.citations) and len(count.citations) == 4
+    assert count.answer.endswith("have Republic of Ostara as their country: 4 in all.")
+    assert last.queries == ()
+
+    # A FilterConcept that removes nothing, and a count after a hop.
+    twinned = by_question["How many cities is Dunmere twinned with?"]
+    assert twinned.citations == ("f-q1-twinned-administrative-body-q3",)
+    hop = by_question["How many heads of state does the country of Saltholm have?"]
+    assert [len(r.queries) for r in hop.trace.rounds] == [1, 1, 0]
+    assert hop.answer.endswith("is Ilsa Brann [f-q2-head-of-state-q5]: 1 in all.")
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Is Ilsa Brann's family name Brann?", "Yes: the family name of Ilsa Brann is Brann"),
+        (
+            "Is the area of the country of Dunmere more than 90000 square kilometre?",
+            "No: the country of Dunmere is Republic of Ostara",
+        ),
+        ("Was the Harbour Party founded before 1950?", "Yes: the inception of Harbour Party"),
+        (
+            "Was the head of state of the Republic of Ostara born on 1958-11-29?",
+            "No: the head of state",
+        ),
+        ("Was the city of Velmora founded after 1800?", "Yes: the inception of Velmora"),
+    ],
+)
+def test_verify_questions_answer_yes_or_no(imported, question, answer):
+    records, _ = imported
+    record = {r.question: r for r in records}[question]
+    assert record.answer.startswith(answer)
+    assert record.answer_keys == (answer.split(":")[0].lower(),)
+    assert record.trace.pattern == "chain"
+
+
+def test_verify_answers_say_how_the_value_compares(imported):
+    records, _ = imported
+    by_question = {r.question: r for r in records}
+    area = by_question["Is the area of the country of Dunmere more than 90000 square kilometre?"]
+    assert area.answer.endswith(
+        "81200 square kilometre [f-q2-area], not more than 90000 square kilometre."
+    )
+    born = by_question["Was the head of state of the Republic of Ostara born on 1958-11-29?"]
+    assert born.answer.endswith("1958-11-30 [f-q5-date-of-birth], not 1958-11-29.")
+    founded = by_question["Was the Harbour Party founded before 1950?"]
+    assert founded.answer.endswith("1947 [f-q6-inception], before 1950.")

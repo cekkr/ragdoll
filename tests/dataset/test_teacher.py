@@ -357,3 +357,14 @@ def test_answer_key_in_a_citation_id_does_not_count():
     problems = teacher.check_answer(record, "Ostara goes with Saltholm [f-q2-capital-q4].")
     assert "answer keys missing: ['capital']" in problems
     assert "answer not in the first or last sentence" in problems
+
+
+def test_yes_no_answers_keep_their_verdict_first():
+    kqapro = paths.REPO_ROOT / "tests" / "data" / "kqapro-sample" / "train.json"
+    records = import_records(ImportConfig(format="kqapro", path=kqapro))[0]
+    record = next(r for r in records if r.question.startswith("Was the Harbour Party founded"))
+    assert record.answer_keys == ("yes",)
+    good = "Yes, the Harbour Party was founded in 1947 [f-q6-inception], before 1950."
+    assert teacher.check_answer(record, good) == []
+    late = "The Harbour Party was founded in 1947 [f-q6-inception], so yes, before 1950."
+    assert "does not start with 'yes'" in teacher.check_answer(record, late)

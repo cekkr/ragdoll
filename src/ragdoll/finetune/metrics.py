@@ -3,7 +3,9 @@
 Pure functions, no model needed. Metrics (``None`` where not applicable):
 
     answer_correct     every answer key appears in the answer (case- and
-                       whitespace-insensitive) and the answer is not a refusal
+                       whitespace-insensitive) and the answer is not a refusal;
+                       a ``yes`` or ``no`` key (KQA Pro verify questions) must be
+                       the answer's first word instead (``key_found``)
     refused            the answer declines (phrases in REFUSAL_PATTERNS)
     refusal_correct    with context only: refused exactly when the record is
                        unanswerable
@@ -102,6 +104,19 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+#: Answer keys matched as the answer's first word, not anywhere ("no" is in "not").
+VERDICT_KEYS = frozenset({"yes", "no"})
+
+
+def key_found(key: str, norm: str) -> bool:
+    """Whether answer key ``key`` is in ``norm`` (a :func:`normalize`-d answer)."""
+    key = normalize(key)
+    if key in VERDICT_KEYS:
+        first = re.match(r"\W*(\w+)", norm)
+        return first is not None and first.group(1) == key
+    return key in norm
+
+
 def is_refusal(text: str) -> bool:
     norm = normalize(text).replace("’", "'")
     return any(p.search(norm) for p in REFUSAL_PATTERNS)
@@ -140,7 +155,7 @@ def score_answer(
     norm = normalize(answer)
     answer_correct = None
     if record.answerable and record.answer_keys:
-        answer_correct = not refused and all(normalize(k) in norm for k in record.answer_keys)
+        answer_correct = not refused and all(key_found(k, norm) for k in record.answer_keys)
 
     if bundle is None:
         return Score(

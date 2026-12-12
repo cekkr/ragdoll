@@ -59,8 +59,9 @@ TEACHER_PROMPT_VERSION = "2"
 #: Version of the acceptance checks (``check_question``, ``check_answer``). 4: a name may
 #: not grow into another ("river of Corardun" → "Corardun River"), and an inverse question
 #: may not ask for the relation of the given name ("has X as their employer" → "X's employer"),
-#: and answer keys must be in the text, not only in a citation id.
-TEACHER_CHECKS_VERSION = "4"
+#: and answer keys must be in the text, not only in a citation id. 5: the answer to a yes/no
+#: question (KQA Pro verify) must start with its verdict, as evaluation reads it there.
+TEACHER_CHECKS_VERSION = "5"
 PATCHES_FILE = "patches.jsonl"
 RESULTS_FILE = "results.jsonl"
 REPORT_FILE = "teacher.json"
@@ -468,6 +469,10 @@ def check_answer(record: Record, text: str) -> list[str]:
     ends = normalize(f"{sentences[0]} {sentences[-1]}")
     if record.answer_keys and not any(normalize(k) in ends for k in record.answer_keys):
         problems.append("answer not in the first or last sentence")
+    verdicts = [normalize(k) for k in record.answer_keys if normalize(k) in ("yes", "no")]
+    first = _WORD_RE.findall(lowered)[:1]
+    if verdicts and first != verdicts[:1]:
+        problems.append(f"does not start with {verdicts[0]!r}")
     return problems
 
 

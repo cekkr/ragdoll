@@ -13,6 +13,7 @@ from ragdoll.finetune.metrics import (
     Score,
     aggregate,
     is_refusal,
+    key_found,
     lcs_length,
     score_answer,
 )
@@ -97,6 +98,21 @@ def test_procedure_steps(records):
 )
 def test_is_refusal(text, refused):
     assert is_refusal(text) is refused
+
+
+@pytest.mark.parametrize(
+    ("key", "answer", "found"),
+    [
+        ("no", "No: the area of X is 81200 [f-1], not more than 90000.", True),
+        ("no", "Yes, it is not 3500 seconds [f-1].", False),  # "no" inside "not"
+        ("yes", "**Yes** - the value is 1947.", True),
+        ("yes", "It is yes.", False),
+        ("1947", "It was founded in 1947.", True),
+        ("Saltholm", "saltholm  has more", True),
+    ],
+)
+def test_key_found(key, answer, found):
+    assert key_found(key, " ".join(answer.lower().split())) is found
 
 
 def test_lcs_length():

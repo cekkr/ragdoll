@@ -25,6 +25,19 @@ Programs this importer converts (everything else is skipped and counted as
   already found it); the answer names its predicate, pattern ``chain``
   (``inverse`` with a backward hop). KQA's answer is always the relation from
   A to B.
+* ``Count`` of a ``Relate`` (after any of the above hops): the hops, then one
+  ``about`` round that returns every fact of the counted relation; the answer
+  lists them and states the number. Only when ``FilterConcept`` removed
+  nothing (the context shows relations, not classes; else
+  ``skipped_count_filtered``), the count is 1 to :data:`MAX_ITEMS`
+  (``skipped_count_zero``, ``skipped_too_many_items``) and matches KQA's;
+* ``VerifyStr``, ``VerifyNum``, ``VerifyYear``, ``VerifyDate`` after
+  ``QueryAttr`` (is the value equal to, different from, more or less than,
+  before or after the one asked?): the trace of the ``QueryAttr`` question;
+  the answer starts with Yes or No, states the value and how it compares.
+  The verdict is computed from the knowledge base and must equal KQA's
+  (``skipped_answer_mismatch``); numbers compare only in the same unit
+  (``skipped_verify_unit``).
 
 ``And`` of a ``Relate`` branch and a ``Find`` branch keeps the entities of
 that name the relation reaches ("the Velmora twinned with Dunmere"): the
@@ -82,6 +95,10 @@ MAX_ITEMS = 5
 DISTRACTORS = 2
 #: Most ``Relate`` hops converted.
 MAX_HOPS = 4
+#: Yes/no questions on a queried attribute value.
+VERIFY_FUNCTIONS = ("VerifyStr", "VerifyNum", "VerifyYear", "VerifyDate")
+#: A number with an optional unit, as ``VerifyNum`` gives it ("3500 second").
+NUMBER_RE = re.compile(r"(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)(?:\s+(.+))?")
 
 
 class _Skip(Exception):
@@ -236,6 +253,8 @@ class _Branch:
     start: str | None = None
     #: Hops as [from entity, predicate, direction, to entity (set on resolve)].
     hops: list[list[Any]] = field(default_factory=list)
+    #: Everything the last ``Relate`` reached, before filters (``Count`` checks it).
+    reached: list[str] = field(default_factory=list)
 
     @property
     def end(self) -> str:
@@ -294,6 +313,10 @@ class _Example:
             return self._compare(*final[1:])
         if final[0] == "relation":
             return self._relation_question(*final[1:])
+        if final[0] == "count":
+            return self._count(*final[1:])
+        if final[0] == "verify":
+            return self._verify(*final[1:])
         return self._chain(*final[1:])
 
     def _run(self, function: str, inputs: list[str], deps: list[Any]) -> Any:
@@ -325,6 +348,7 @@ class _Example:
                 raise _Skip("too_many_hops")
             branch.hops.append([node, predicate, direction, None])
             branch.candidates = list(dict.fromkeys(found))
+            branch.reached = list(branch.candidates)
             return branch
         if function == "And":
             first, second = _copy(deps[0]), _copy(deps[1])
@@ -354,6 +378,14 @@ class _Example:
             first.resolve()
             second.resolve()
             return ("relation", first, second)
+        if function == "Count":
+            return ("count", _copy(deps[0]))
+        if function in VERIFY_FUNCTIONS:
+            queried = deps[0]
+            if not (isinstance(queried, tuple) and queried[0] == "chain" and queried[2]):
+                raise _Skip("verify_shape")
+            op = inputs[1] if len(inputs) > 1 else "="
+            return ("verify", queried[1], queried[2], function, inputs[0], op)
         raise _Skip(f"function_{function}")
 
     # -- traces -------------------------------------------------------------------
@@ -422,6 +454,124 @@ class _Example:
             named=[second_branch.start],
         )
 
+    def _count(self, branch: _Branch) -> Record:
+        """The hops to the counted entity, then one ``about`` returning every counted fact."""
+        if not branch.hops or branch.hops[-1][3] is not None:
+            raise _Skip("count_shape")
+        if set(branch.candidates) != set(branch.reached):
+            raise _Skip("count_filtered")
+        if not branch.candidates:
+            raise _Skip("count_zero")
+        if len(branch.candidates) > MAX_ITEMS:
+            raise _Skip("too_many_items")
+        if self.answer != str(len(branch.candidates)):
+            raise _Skip("answer_mismatch")
+        node, predicate, direction, _ = branch.hops[-1]
+        before = _Branch([node], branch.start, [list(h) for h in branch.hops[:-1]])
+        walk = self._walk(before)
+        if direction == "forward":
+            counted = [self._relation(node, predicate, t) for t in branch.candidates]
+            query = About(entity=self._eid(node))
+        else:
+            counted = [self._relation(t, predicate, node) for t in branch.candidates]
+            query = About(entity=self._eid(node), relation="object")
+        counted.sort()
+        listed = _listing([f"{self._name_of(self._far(f, direction))} {cite(f)}" for f in counted])
+        n = len(counted)
+        p = self.facts[counted[0]].predicate
+        if direction == "forward":
+            clause = f"the {p} of {self.kb.name(node)} is {listed}: {n} in all"
+        else:
+            verb, their = ("has", "its") if n == 1 else ("have", "their")
+            clause = f"{listed} {verb} {self.kb.name(node)} as {their} {p}: {n} in all"
+        rounds = [[q] for q, _ in walk.queries] + [[query]]
+        return self._finish(
+            "inverse" if walk.backward or direction == "backward" else "chain",
+            walk.path[0],
+            [*walk.path, *branch.candidates],
+            [*walk.needed, *counted],
+            [*walk.queries, *((query, f) for f in counted)],
+            rounds,
+            _sentence(", and ".join([*walk.clauses, clause])),
+        )
+
+    def _far(self, fact_id: str, direction: str) -> str | None:
+        fact = self.facts[fact_id]
+        return fact.object if direction == "forward" else fact.subject
+
+    def _verify(self, branch: _Branch, key: str, function: str, asked: str, op: str) -> Record:
+        """The ``QueryAttr`` trace; the answer says whether the value fits the question."""
+        holds = self._holds(branch.end, key, function, asked, op)
+        verdict = "yes" if holds else "no"
+        if self.answer.casefold() != verdict:
+            raise _Skip("answer_mismatch")
+        walk = self._walk(branch)
+        fact = self._value(branch.end, key)
+        walk.queries.append((About(entity=self._eid(branch.end)), fact))
+        walk.needed.append(fact)
+        word = (
+            {">": "after", "<": "before"}
+            if function in ("VerifyYear", "VerifyDate")
+            else {
+                ">": "more than",
+                "<": "less than",
+            }
+        )
+        relation = "" if op in ("=", "!=") else f"{word[op]} "
+        # What the value is with respect to the one asked; nothing when it is that value.
+        if op == "!=":
+            tail = f", not {asked}" if holds else ""
+        elif op == "=":
+            tail = "" if holds else f", not {asked}"
+        else:
+            tail = f", {relation}{asked}" if holds else f", not {relation}{asked}"
+        clauses = [*walk.clauses, self._clause(fact) + tail]
+        answer = f"{verdict.capitalize()}: " + ", and ".join(clauses) + "."
+        return self._finish(
+            "inverse" if walk.backward else "chain",
+            walk.path[0],
+            walk.path,
+            walk.needed,
+            walk.queries,
+            [[q] for q, _ in walk.queries],
+            answer,
+        )
+
+    def _holds(self, node: str, key: str, function: str, asked: str, op: str) -> bool:
+        """KoPL's verification of ``node``'s ``key`` value against ``asked``."""
+        attrs = [a for a in self.kb.attributes.get(node, ()) if a.key == key]
+        if len(attrs) != 1:
+            raise _Skip("multivalued" if attrs else "no_value")
+        attr = attrs[0]
+        if op not in ("=", "!=", "<", ">"):
+            raise _Skip("verify_op")
+        if function == "VerifyStr":
+            if op not in ("=", "!="):
+                raise _Skip("verify_op")
+            have, want = attr.text.casefold(), asked.strip().casefold()
+        elif function == "VerifyNum":
+            match = NUMBER_RE.fullmatch(asked.strip())
+            if attr.number is None or match is None or attr.unit == "year":
+                raise _Skip("verify_value")
+            if (match.group(2) or "1") != attr.unit:
+                raise _Skip("verify_unit")
+            have, want = attr.number, float(match.group(1))
+        elif function == "VerifyYear":
+            year = _year(attr)
+            if year is None or not re.fullmatch(r"-?\d+", asked.strip()):
+                raise _Skip("verify_value")
+            have, want = year, int(asked)
+        else:
+            date, wanted = _date(attr.text), _date(asked)
+            if attr.number is not None or date is None or wanted is None:
+                raise _Skip("verify_value")
+            have, want = date, wanted
+        if op == "=":
+            return have == want
+        if op == "!=":
+            return have != want
+        return have > want if op == ">" else have < want  # type: ignore[operator]
+
     def _compare(self, first_branch: _Branch, second_branch: _Branch, key: str, op: str) -> Record:
         """The hops to each entity (one round each), then ``about`` both in one round."""
         first, second = first_branch.end, second_branch.end
@@ -470,15 +620,19 @@ class _Example:
         if self.answer.casefold() not in answer.casefold():
             raise _Skip("answer_mismatch")
         on_path = {self._eid(p) for p in path}
-        for query, _fact in queries:
+        for query in dict.fromkeys(q for q, _ in queries):
             self._fill(query, needed, on_path)
         starts = dict.fromkeys((start, *named))
         first = list(dict.fromkeys(self._anchor(self._eid(n), needed, on_path) for n in starts))
         first += self._distractors(path)
         self.rng.shuffle(first)
         graph = self._graph()
-        expect = {id(q): f for q, f in queries}
-        if len({(q.entity, q.relation) for q, _ in queries}) != len(queries):
+        expect: dict[int, list[str]] = {}
+        distinct: dict[int, About] = {}
+        for query, fact_id in queries:
+            expect.setdefault(id(query), []).append(fact_id)
+            distinct[id(query)] = query
+        if len({(q.entity, q.relation) for q in distinct.values()}) != len(distinct):
             raise _Skip("repeated_query")  # the planner refuses a query it already ran
         known = set(first)
         rounds: list[TraceRound] = []
@@ -489,7 +643,7 @@ class _Example:
                 if truncated or len(ids) > MAX_ITEMS:
                     raise _Skip("too_many_items")
                 found += ids
-            wanted = tuple(expect[id(q)] for q in group)
+            wanted = tuple(f for q in group for f in expect[id(q)])
             if any(w not in found for w in wanted) or not set(found) - known:
                 raise _Skip("round_check")
             known.update(found)
@@ -740,7 +894,29 @@ class _Walk:
 def _copy(branch: Any) -> _Branch:
     if not isinstance(branch, _Branch):
         raise _Skip("program_shape")
-    return _Branch(list(branch.candidates), branch.start, [list(h) for h in branch.hops])
+    return _Branch(
+        list(branch.candidates),
+        branch.start,
+        [list(h) for h in branch.hops],
+        list(branch.reached),
+    )
+
+
+def _listing(items: Sequence[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _year(attr: _Attribute) -> int | None:
+    if attr.unit == "year" and attr.number is not None:
+        return int(attr.number)
+    date = _date(attr.text) if attr.number is None else None
+    return date[0] if date else None
+
+
+def _date(text: str) -> tuple[int, int, int] | None:
+    """``1958-11-30`` or the knowledge base's ``1958/11/30`` as (year, month, day)."""
+    match = re.fullmatch(r"(-?\d{1,4})[-/](\d{1,2})[-/](\d{1,2})", text.strip())
+    return (int(match[1]), int(match[2]), int(match[3])) if match else None
 
 
 def _query_json(query: About) -> dict[str, str]:

@@ -8,12 +8,13 @@ the subset takes ``train_share`` / ``validation_share`` / ``test_share`` of
 patterns and the gold ``conflicting`` records, 45% MuSiQue traces over hop
 counts (2/3/4 hops at about 50/30/20, deliberately more long chains than the
 source, whose replay drops remove mostly 3- and 4-hop traces), half plain and
-half counterfactual, and 20% KQA Pro traces by question (attribute 6%, entity
-5%, relation 5%, comparison 4%: relation and comparison questions are 74% of
-the converted KQA Pro records, so their shares are capped). A stratum with
-too few records leaves its quota to the others of its split. Shares before
-KQA Pro (the ``agentic-1k-v2`` selection): worlds 40%, MuSiQue 60%; every
-selection summary records the shares it used.
+half counterfactual, and 20% KQA Pro traces by question (attribute 5%, entity
+4%, relation 4%, comparison 3%, verify 3%, count 1%: relation and comparison
+questions are two thirds of the converted KQA Pro records, so their shares are
+capped). A stratum with too few records leaves its quota to the others of its
+split. Earlier shares, recorded in each selection summary: ``agentic-1k-v2``
+worlds 40%, MuSiQue 60%; ``agentic-1k-v3`` KQA Pro attribute 6%, entity 5%,
+relation 5%, comparison 4% (no verify or count questions yet).
 
 Records are taken in the order of ``sha256(seed:id)``, so the subset is stable
 and spread over worlds and examples. One MuSiQue example appears at most once
@@ -51,10 +52,12 @@ STRATUM_SHARES: dict[str, float] = {
     "musique:3hop:cf": 0.07,
     "musique:4hop": 0.045,
     "musique:4hop:cf": 0.045,
-    "kqapro:attribute": 0.06,
-    "kqapro:entity": 0.05,
-    "kqapro:relation": 0.05,
-    "kqapro:compare": 0.04,
+    "kqapro:attribute": 0.05,
+    "kqapro:entity": 0.04,
+    "kqapro:relation": 0.04,
+    "kqapro:compare": 0.03,
+    "kqapro:verify": 0.03,
+    "kqapro:count": 0.01,
 }
 
 #: KQA Pro question kind by the program's last KoPL function.
@@ -63,6 +66,11 @@ KQAPRO_KINDS = {
     "What": "entity",
     "QueryRelation": "relation",
     "SelectBetween": "compare",
+    "Count": "count",
+    "VerifyStr": "verify",
+    "VerifyNum": "verify",
+    "VerifyYear": "verify",
+    "VerifyDate": "verify",
 }
 
 

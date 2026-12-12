@@ -609,5 +609,334 @@
     "inputs": []
    }
   ]
+ },
+ {
+  "question": "How many things have the Republic of Ostara as their country?",
+  "answer": "4",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "country",
+     "backward"
+    ]
+   },
+   {
+    "function": "Count",
+    "dependencies": [
+     1
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "How many cities is Dunmere twinned with?",
+  "answer": "1",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "twinned administrative body",
+     "backward"
+    ]
+   },
+   {
+    "function": "FilterConcept",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "city"
+    ]
+   },
+   {
+    "function": "Count",
+    "dependencies": [
+     2
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "How many heads of state does the country of Saltholm have?",
+  "answer": "1",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Saltholm"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "country",
+     "forward"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "head of state",
+     "forward"
+    ]
+   },
+   {
+    "function": "Count",
+    "dependencies": [
+     2
+    ],
+    "inputs": []
+   }
+  ]
+ },
+ {
+  "question": "Is Ilsa Brann's family name Brann?",
+  "answer": "yes",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Ilsa Brann"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "family name"
+    ]
+   },
+   {
+    "function": "VerifyStr",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "Brann"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Is the area of the country of Dunmere more than 90000 square kilometre?",
+  "answer": "no",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Dunmere"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "country",
+     "forward"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "area"
+    ]
+   },
+   {
+    "function": "VerifyNum",
+    "dependencies": [
+     2
+    ],
+    "inputs": [
+     "90000 square kilometre",
+     ">"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Was the Harbour Party founded before 1950?",
+  "answer": "yes",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Harbour Party"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "inception"
+    ]
+   },
+   {
+    "function": "VerifyYear",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "1950",
+     "<"
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Was the head of state of the Republic of Ostara born on 1958-11-29?",
+  "answer": "no",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Republic of Ostara"
+    ]
+   },
+   {
+    "function": "Relate",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "head of state",
+     "forward"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "date of birth"
+    ]
+   },
+   {
+    "function": "VerifyDate",
+    "dependencies": [
+     2
+    ],
+    "inputs": [
+     "1958-11-29",
+     "="
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Is the elevation above sea level of Saltholm 41 foot?",
+  "answer": "no",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Saltholm"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "elevation above sea level"
+    ]
+   },
+   {
+    "function": "VerifyNum",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "41 foot",
+     "="
+    ]
+   }
+  ]
+ },
+ {
+  "question": "Was the city of Velmora founded after 1800?",
+  "answer": "yes",
+  "program": [
+   {
+    "function": "Find",
+    "dependencies": [],
+    "inputs": [
+     "Velmora"
+    ]
+   },
+   {
+    "function": "FilterConcept",
+    "dependencies": [
+     0
+    ],
+    "inputs": [
+     "city"
+    ]
+   },
+   {
+    "function": "QueryAttr",
+    "dependencies": [
+     1
+    ],
+    "inputs": [
+     "inception"
+    ]
+   },
+   {
+    "function": "VerifyYear",
+    "dependencies": [
+     2
+    ],
+    "inputs": [
+     "1800",
+     ">"
+    ]
+   }
+  ]
  }
 ]

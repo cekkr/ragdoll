@@ -3,6 +3,8 @@ from __future__ import annotations
 import dataclasses
 from collections import Counter
 
+import pytest
+
 from ragdoll import paths
 from ragdoll.config import ImportConfig, SelectConfig, WorldsConfig
 from ragdoll.dataset.importers import import_records
@@ -61,10 +63,20 @@ def test_kqapro_strata_by_question_kind():
     kqapro = paths.REPO_ROOT / "tests" / "data" / "kqapro-sample" / "train.json"
     records, _ = import_records(ImportConfig(format="kqapro", path=kqapro))
     kinds = Counter(stratum(r) for r in records)
-    assert set(kinds) == {"kqapro:attribute", "kqapro:entity", "kqapro:relation", "kqapro:compare"}
+    assert set(kinds) == {
+        "kqapro:attribute",
+        "kqapro:entity",
+        "kqapro:relation",
+        "kqapro:compare",
+        "kqapro:verify",
+        "kqapro:count",
+    }
     assert all(k in STRATUM_SHARES for k in kinds)
     # Relation and comparison questions are capped below the other KQA Pro kinds.
     assert STRATUM_SHARES["kqapro:relation"] + STRATUM_SHARES["kqapro:compare"] <= 0.1
+    assert sum(v for k, v in STRATUM_SHARES.items() if k.startswith("kqapro:")) == pytest.approx(
+        0.2
+    )
     every = [dataclasses.replace(r, split="train") for r in records]
     settings = SelectConfig(
         size=len(every), seed=1, train_share=1.0, validation_share=0.0, test_share=0.0
