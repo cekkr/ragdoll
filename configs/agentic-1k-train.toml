@@ -2,7 +2,8 @@
 # of the latest agentic-1k-sft run. Meant for a ROCm/CUDA GPU with >= 32 GB (see docs/FINETUNE.md).
 # Check first:  .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml --check
 # Train:        .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml
-# 2,795 train steps / 16 per optimizer step = 175 optimizer steps per epoch, 2 epochs = 350.
+# 2,715 train steps (agentic-1k-v3) / 16 per optimizer step = 170 optimizer steps per epoch,
+# 2 epochs = 340.
 name = "agentic-1k-train"
 kind = "finetune"
 seed = 11

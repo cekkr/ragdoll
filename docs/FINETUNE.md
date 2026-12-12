@@ -1,9 +1,9 @@
 # Fine-tuning on the committed release (ROCm / CUDA runbook)
 
-This is how to train the reference model on [`datasets/agentic-1k-v2`](../datasets/agentic-1k-v2) on a machine with an AMD (ROCm) or NVIDIA (CUDA) GPU, turn the result into a GGUF the engine loads, and measure it against the unmodified model on the release's held-out test split. Every step is a ragdoll CLI with a tracked config. Every output lands in a run directory with its provenance.
+This is how to train the reference model on [`datasets/agentic-1k-v3`](../datasets/agentic-1k-v3) on a machine with an AMD (ROCm) or NVIDIA (CUDA) GPU, turn the result into a GGUF the engine loads, and measure it against the unmodified model on the release's held-out test split. Every step is a ragdoll CLI with a tracked config. Every output lands in a run directory with its provenance.
 
 ```text
-datasets/agentic-1k-v2 ──sft──▶ token ids ──train──▶ LoRA adapter ──export──▶ model.gguf ──evaluate──▶ metrics ──compare──▶ table
+datasets/agentic-1k-v3 ──sft──▶ token ids ──train──▶ LoRA adapter ──export──▶ model.gguf ──evaluate──▶ metrics ──compare──▶ table
 (train+validation)       (llama.cpp tokenizer)     (BF16 base, GPU)       (merge, convert, Q4_K_M)   (test split)    (vs reference)
 ```
 
@@ -16,12 +16,12 @@ datasets/agentic-1k-v2 ──sft──▶ token ids ──train──▶ LoRA ad
   - `train` stops if the base model's Hugging Face tokenizer differs from the llama.cpp ids on the parity samples.
   - `export` writes the training chat template into the merged model, so the GGUF keeps it.
   - `export` then verifies the final GGUF: architecture, end-of-turn id and template are the SFT run's, and every parity sample tokenizes to the training ids.
-- **Same evaluation, same settings.** [`configs/agentic-1k-finetuned-eval.toml`](../configs/agentic-1k-finetuned-eval.toml) differs from the baseline config [`configs/agentic-1k-planning-eval.toml`](../configs/agentic-1k-planning-eval.toml) only in the model. `compare` refuses runs on different dataset versions or splits.
+- **Same evaluation, same settings.** [`configs/agentic-1k-finetuned-eval.toml`](../configs/agentic-1k-finetuned-eval.toml) differs from the baseline config [`configs/agentic-1k-v3-planning-eval.toml`](../configs/agentic-1k-v3-planning-eval.toml) only in the model. `compare` refuses runs on different dataset versions or splits.
 - **Quantization-matched control.** The reference GGUF was quantized by a third party with an importance matrix; ragdoll's exports are not, so they lose a little more to quantization. The unmodified base therefore goes through exactly the same export (`[export] control = true`). The fine-tuned model is compared with that control first, which isolates the effect of training; the comparison with the reference GGUF is reported next to it.
 
 Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cannot hold the BF16 base: everything below was verified except a full-size training run.
 
-- The SFT export of the release: 2,795 train and 401 validation steps, none left out.
+- The SFT export of the release: 2,795 train and 401 validation steps of `agentic-1k-v2`, none left out; on 2026-12-12 the same for `agentic-1k-v3` (2,715 and 390, none left out, base tokenizer parity on all 24 samples).
 - 407 real prompts from 100 records render byte-identically with the GGUF template and with the base model's `chat_template.jinja` (Hugging Face `apply_chat_template`, thinking off). The two templates differ only in tool-call rendering and in how the `enable_thinking` test is written; ragdoll uses neither difference.
 - Base tokenizer parity on all 24 samples.
 - The LoRA target regex on the real checkpoint's module names. Built on the meta device without weights, it matches 200 modules (40.1M parameters at `r = 16`).
@@ -82,14 +82,14 @@ This runs in about a minute and loads only the GGUF's vocabulary, no weights. It
 - `sft.json`: counts, length statistics, left-out steps, tokenizer identity and parity samples;
 - `chat_template.jinja`.
 
-Exit 1 means some steps were left out, because a trace no longer replays or a step is longer than `max_tokens`. Read `left_out` in `sft.json` before training on it. Expected counts for `agentic-1k-v2` (the same as for v1):
+Exit 1 means some steps were left out, because a trace no longer replays or a step is longer than `max_tokens`. Read `left_out` in `sft.json` before training on it. Expected counts for `agentic-1k-v3` (dataset `e7e3ae1ef2c8bd46`):
 
 | Split | Steps | Plan | Answer | Tokens | Completion tokens |
 |---|---|---|---|---|---|
-| train | 2,795 | 2,095 | 700 | 2.57M | 89k |
-| validation | 401 | 301 | 100 | 0.35M | 12.5k |
+| train | 2,715 | 2,015 | 700 | 2.27M | 88k |
+| validation | 390 | 290 | 100 | 0.31M | 12.5k |
 
-The longest step is 3,400 tokens; the median is 755 and p95 2,105.
+The longest step is 3,161 tokens; the median is 614 and p95 2,002. (`agentic-1k-v2`, the release these configs read until 2026-12-12: train 2,795 steps / 2.57M tokens, validation 401 / 0.35M, longest 3,400.)
 
 ## 3. Check, then train
 
@@ -102,7 +102,7 @@ The longest step is 3,400 tokens; the median is 755 and p95 2,105.
 
 The training run:
 
-- With the defaults in `configs/agentic-1k-train.toml`, it does 350 optimizer steps (2 epochs × 175, 16 examples per step), at learning rate 1e-4 with cosine decay and LoRA `r = 16`, `alpha = 32` on every attention, linear-attention and MLP projection of the language model.
+- With the defaults in `configs/agentic-1k-train.toml`, it does 340 optimizer steps (2 epochs × 170, 16 examples per step), at learning rate 1e-4 with cosine decay and LoRA `r = 16`, `alpha = 32` on every attention, linear-attention and MLP projection of the language model.
 - It writes to `runs/finetune/<UTC>-agentic-1k-train/`:
   - `train_log.jsonl`, one line per optimizer step, with validation loss every 50 steps;
   - `adapter/`, the adapter with the lowest validation loss;
@@ -139,21 +139,22 @@ The base checkpoint's multi-token-prediction head (`mtp.*`, 15 tensors) is not l
 .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-finetuned-eval.toml  # [inference] gguf_run = "agentic-1k-export"
 .venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-control-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
 # next to it: the third-party reference GGUF (recorded on the development Mac, see AGENTS.md)
-.venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-planning-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
+.venv/bin/python -m ragdoll.finetune.compare runs/eval/<UTC>-agentic-1k-v3-planning-eval runs/eval/<UTC>-agentic-1k-finetuned-eval
 ```
 
-The first comparison measures training alone; the second also includes the quantization difference. If the control scores clearly below the reference GGUF, quantization costs more than expected: an importance matrix for both exports is the next step (`llama-imatrix`, ROADMAP). Each evaluation scores 388 rows on the test split:
+The first comparison measures training alone; the second also includes the quantization difference. If the control scores clearly below the reference GGUF, quantization costs more than expected: an importance matrix for both exports is the next step (`llama-imatrix`, ROADMAP). Each evaluation scores 393 rows on the test split:
 
 - **`with_context`:** 200 records. Is the answer right and cited, given the gold context?
-- **`planned`:** 188 traces. The model plans its own graph queries for up to 5 rounds on the record's trace graph, then answers.
+- **`planned`:** 193 traces (63 world, 90 MuSiQue dev, 40 KQA Pro val). The model plans its own graph queries for up to 5 rounds on the record's trace graph, then answers.
 
-`compare` prints every metric per mode and group: all, task type, trace pattern (`known`, `chain`, `compare`, `missing`, `conflict`, `decomposed`). The reference baseline (2026-12-11, numbers in `AGENTS.md`: planned answer_correct 0.45 overall, 0.24 on `decomposed`) has weak points that the data trains, so look at these first:
+`compare` prints every metric per mode and group: all, task type, trace pattern (`known`, `chain`, `compare`, `missing`, `conflict`, `inverse`, `lookup`, `procedure`, `decomposed`). The reference baseline (2026-12-12, run `20261212T112051Z-agentic-1k-v3-planning-eval`, numbers in `AGENTS.md`: planned answer_correct 0.53 overall, 0.23 on `decomposed`, 0.56 on `inverse`) has weak points that the data trains, so look at these first:
 
 - `first_action_correct` on `known`: answer at once when the context already has the answer;
 - `query_errors` on `missing`: no repeated queries;
 - `answer_correct` on `conflict`: report both values;
 - `refusal_correct`;
-- `answer_correct` on `decomposed`: the MuSiQue dev multi-hop questions, the only non-template part of the test split.
+- `answer_correct` on `inverse`: KQA Pro and world questions that need an `about` with `relation: object`, where the unmodified model stops early and refuses;
+- `answer_correct` on `decomposed`: the MuSiQue dev multi-hop questions, which with the KQA Pro val questions are the non-template part of the test split.
 
 Small groups move by whole records, so read `n`. Then record the run ids, the commits in both `run.json` files and the table in `AGENTS.md` (*Evaluation harness*). An improvement is claimed only from this comparison, never from training loss.
 
@@ -170,6 +171,6 @@ Put this in any engine config, such as a copy of `configs/toy-engine.toml`, and 
 
 ## Known limits of this first training run
 
-- 700 training records (2,795 steps) is a small set. It teaches the planning format and behaviour, not world knowledge, which by design stays in the graph. Expect gains on the behaviours above, not on general QA.
-- About 5% of the accepted teacher answer rewrites in the training split are estimated to contain wrong inferences (see the data card). They are in train and validation only.
-- World questions and plans are template-generated. Planning on real, free-form questions is measured only by the `decomposed` MuSiQue dev traces.
+- 700 training records (2,715 steps) is a small set. It teaches the planning format and behaviour, not world knowledge, which by design stays in the graph. Expect gains on the behaviours above, not on general QA.
+- About 10% of the unread teacher answer rewrites of MuSiQue records (roughly 200 in the release) are estimated to contain wrong inferences (7 of the 60 read were wrong; see the data card). The KQA Pro rewrites were all read. They are in train and validation only.
+- World questions and plans are template-generated. Planning on real, free-form questions is measured by the `decomposed` MuSiQue dev traces and the KQA Pro val questions (whose plans are converted from KQA Pro's programs).

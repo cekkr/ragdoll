@@ -1,5 +1,5 @@
 # The control export on the release test split, with exactly the settings of
-# configs/agentic-1k-planning-eval.toml and configs/agentic-1k-finetuned-eval.toml.
+# configs/agentic-1k-v3-planning-eval.toml and configs/agentic-1k-finetuned-eval.toml.
 #   .venv/bin/python -m ragdoll.finetune.compare runs/eval/<control> runs/eval/<finetuned>
 # Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-1k-control-eval.toml
 name = "agentic-1k-control-eval"
@@ -10,7 +10,7 @@ seed = 11
 gguf_run = "agentic-1k-control-export"
 
 [eval]
-dataset_dir = "../datasets/agentic-1k-v2"
+dataset_dir = "../datasets/agentic-1k-v3"
 split = "test"
 modes = ["with_context", "planned"]
 
