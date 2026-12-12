@@ -38,7 +38,7 @@ Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cann
 ## Hardware
 
 - **GPU memory.** The BF16 base is about 18.8 GB of weights. LoRA adds 40M float32 parameters (about 0.5 GB with AdamW states). Activations are kept small by gradient checkpointing and one sequence per forward pass. The longest example is 3,400 tokens, the median 755. Plan for at least 24 GB (tight) and preferably 32–48 GB (e.g. Radeon PRO W7800/W7900, Instinct MI-series, RX 7900 XTX at 24 GB with care). `--check` measures the real peak.
-- **Less memory.** `load_in_4bit = true` (QLoRA with bitsandbytes) roughly halves the weights. bitsandbytes support on ROCm varies by version and is unverified here.
+- **Less memory.** Use the `qlora` extra and `load_in_4bit = true` on GPUs such as the 16 GB RX 7600 XT. Training loads supported layers from the full-precision checkpoint in NF4 with BF16 compute. Export still merges the resulting adapter into the original BF16 checkpoint. Driver, PyTorch and bitsandbytes compatibility varies by GPU and ROCm release.
 - **CPU RAM.** The export merges on the CPU in BF16, so it needs at least 32 GB of RAM and about 60 GB of free disk for the merged model, the BF16 GGUF and the quantized GGUF.
 - **Linear-attention kernels.** Qwen3.5 interleaves 24 gated-delta-net (linear-attention) layers with 8 full-attention layers. Without the `flash-linear-attention` and `causal-conv1d` packages, transformers runs those layers with reference PyTorch code. That code is correct but much slower, and it prints a warning on load.
   - `flash-linear-attention` is Triton-based and may work on ROCm's Triton.
@@ -50,25 +50,28 @@ Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cann
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
 
 ```bash
-git clone --recurse-submodules <ragdoll url> ragdoll && cd ragdoll
-# PyTorch ROCm wheels: pick the index matching your ROCm from https://pytorch.org/get-started/locally/
-scripts/setup_env.sh --extras dev,ml,gguf --torch-index https://download.pytorch.org/whl/rocm6.4 \
+git clone <ragdoll url> ragdoll && cd ragdoll
+# Example for AMD ROCm 10.1 and the RX 7600 XT (gfx1102).
+scripts/setup_env.sh --extras dev,ml,qlora \
+    --torch-index https://stable.repo.amd.com/rocm/whl-next/ \
+    --torch-spec 'torch[device-gfx1102]==2.14.0+rocm10.1.0' \
     --with-base --with-llama-cpp --skip-cheetah
-.venv/bin/python -c "import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+.venv/bin/python -c 'import torch; assert torch.version.hip and torch.cuda.is_available(); print(torch.__version__, torch.version.hip, torch.cuda.get_device_name(0)); x = torch.ones((64, 64), device="cuda", dtype=torch.bfloat16); print((x @ x)[0, 0].item())'
 ```
 
 - `--with-base` clones `Qwen/Qwen3.5-9B` (about 19.3 GB) into `thirds/Qwen3.5-9B`.
 - `--with-llama-cpp` clones llama.cpp into `thirds/llama.cpp`, builds `llama-quantize` and `llama-imatrix` and installs its `gguf-py`.
-- On ROCm, torch reports the GPU through the `cuda` API, and `torch.version.hip` is set.
-- On CUDA, use the matching CUDA wheel index instead, or leave out `--torch-index`.
+- On ROCm, torch reports the GPU through the `cuda` API, and `torch.version.hip` is set. Use the wheel version and architecture for your hardware from the [AMD PyTorch installation guide](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html). Check the [bitsandbytes wheel and build requirements](https://huggingface.co/docs/bitsandbytes/en/installation?backend=AMD+ROCm) for QLoRA.
+- On CUDA, use the matching CUDA wheel index instead, or leave out `--torch-index` and `--torch-spec`. For BF16 LoRA, omit the `qlora` extra.
 
-The `gguf` extra builds llama-cpp-python for the evaluation. By default it builds for the CPU, which evaluates the 188 planned traces slowly. To evaluate on the GPU, rebuild it with HIP:
+The `gguf` extra builds llama-cpp-python for SFT tokenization and evaluation. To evaluate with a system ROCm development SDK, build it with HIP:
 
 ```bash
-CMAKE_ARGS="-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1100" .venv/bin/pip install --force-reinstall --no-cache-dir 'llama-cpp-python>=0.3.38,<0.4'
+CMAKE_ARGS="-DGGML_HIP=ON -DCMAKE_HIP_ARCHITECTURES=gfx1102" \
+    .venv/bin/python -m pip install --no-cache-dir -e '.[gguf]'
 ```
 
-`gfx1100` is the RX 7900 / W7900; use your GPU's target from `rocminfo`. On CUDA use `-DGGML_CUDA=ON`. The model GGUF comes with the default setup (`scripts/setup_env.sh` without `--skip-model`).
+Use your GPU's target from `rocminfo`. On CUDA use `-DGGML_CUDA=ON`. If the Python binding is already installed, rebuild it from source with `pip install --force-reinstall --no-cache-dir --no-deps --no-binary llama-cpp-python 'llama-cpp-python>=0.3.38,<0.4'` and the same `CMAKE_ARGS`. The model GGUF comes with the default setup (`scripts/setup_env.sh` without `--skip-model`).
 
 ## 2. Export the training data
 
@@ -99,6 +102,16 @@ The longest step is 3,161 tokens; the median is 614 and p95 2,002. (`agentic-1k-
 ```
 
 `--check` writes `check.json` without training. It loads the base, verifies tokenizer parity, lists the LoRA modules, and runs two optimizer steps on the longest examples. It reports their losses, peak GPU memory, seconds and an estimate of the full run's hours. If it fails on memory, use a GPU with more memory or try `load_in_4bit`. Do not shorten the data.
+
+On a 16 GB ROCm GPU, use the same release and enable QLoRA for both commands. The first command checks the two longest examples with one example per optimizer step to get a memory and throughput measurement sooner. The second keeps the config's accumulation of 16 for training.
+
+```bash
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml --check \
+    --set name=agentic-1k-rocm-check --set train.load_in_4bit=true \
+    --set train.device=cuda --set train.grad_accumulation=1
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml \
+    --set train.load_in_4bit=true --set train.device=cuda
+```
 
 The training run:
 

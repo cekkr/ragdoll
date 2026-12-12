@@ -32,6 +32,7 @@ CHEETAH_SERVER="${CHEETAH_DIR}/cheetah-server"
 LLAMA_CPP_DIR="${REPO_ROOT}/thirds/llama.cpp"
 LLAMA_CPP_URL="https://github.com/ggml-org/llama.cpp"
 TORCH_INDEX=""
+TORCH_SPEC=""
 DO_LLAMA_CPP=0
 EXTRAS="dev"
 PYTHON_BIN=""
@@ -54,6 +55,8 @@ Environment:
   --skip-venv       Do not create the virtualenv or install packages
   --torch-index URL Install torch from this wheel index first (e.g. ROCm:
                     https://download.pytorch.org/whl/rocm6.4); use with --extras dev,ml
+  --torch-spec SPEC Package requirement at --torch-index (default: torch), e.g.
+                    'torch[device-gfx1102]==2.14.0+rocm10.1.0'
 
 Quantized model (default, from ${GGUF_REPO}):
   --quant NAME      GGUF quantization to download (default: ${GGUF_QUANT};
@@ -103,6 +106,7 @@ while [[ $# -gt 0 ]]; do
     --extras) EXTRAS="${2?--extras needs a value}"; shift 2 ;;
     --skip-venv) DO_VENV=0; shift ;;
     --torch-index) TORCH_INDEX="${2:?--torch-index needs a value}"; shift 2 ;;
+    --torch-spec) TORCH_SPEC="${2:?--torch-spec needs a value}"; shift 2 ;;
     --with-llama-cpp) DO_LLAMA_CPP=1; shift ;;
     --quant) GGUF_QUANT="${2:?--quant needs a value}"; shift 2 ;;
     --gguf-dest) GGUF_DIR="$(abspath "${2:?--gguf-dest needs a value}")"; shift 2 ;;
@@ -118,6 +122,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ -z "$TORCH_SPEC" || -n "$TORCH_INDEX" ]] || die "--torch-spec requires --torch-index"
 GGUF_FILE="${MODEL_ID#*/}-${GGUF_QUANT}.gguf"
 
 # --- Python environment -------------------------------------------------------
@@ -163,8 +168,8 @@ setup_venv() {
   local target="${REPO_ROOT}"
   [[ -n "$EXTRAS" ]] && target="${REPO_ROOT}[${EXTRAS}]"
   if [[ -n "$TORCH_INDEX" ]]; then
-    log "Installing torch from ${TORCH_INDEX}"
-    "$vpy" -m pip install --index-url "$TORCH_INDEX" torch
+    log "Installing ${TORCH_SPEC:-torch} from ${TORCH_INDEX}"
+    "$vpy" -m pip install --index-url "$TORCH_INDEX" "${TORCH_SPEC:-torch}"
   fi
   log "Installing ragdoll (editable) with extras: ${EXTRAS:-none}"
   "$vpy" -m pip install -e "$target"

@@ -18,9 +18,10 @@ dev = ["pytest", "ruff"]
 # 0.3.38 is the oldest version verified with the qwen35 architecture (see AGENTS.md);
 # greedy outputs can change between llama.cpp builds, so run records note the version.
 gguf = ["llama-cpp-python>=0.3.38,<0.4"]
-# Fine-tuning on the BF16 base model. Unpinned until the first training script
-# lands; the installed transformers MUST support model_type "qwen3_5".
+# Fine-tuning on the BF16 base model. The installed transformers must support qwen3_5.
 ml = ["torch>=2.6", "transformers>=5.27", "accelerate", "safetensors", "peft>=0.22"]
+# Optional NF4 loading for fine-tuning on GPUs that cannot hold the full BF16 weights.
+qlora = ["bitsandbytes>=0.51"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

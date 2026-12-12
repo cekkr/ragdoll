@@ -399,6 +399,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             for i in range(0, len(longest), accumulation)
         ]
         seconds = time.time() - timed
+        ok = all(math.isfinite(loss) for loss in losses)
         tokens = sum(e.tokens for e in longest)
         per_token = seconds / tokens
         epoch_tokens = sum(e.tokens for e in train)
@@ -406,7 +407,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             run_dir / CHECK_REPORT,
             {
                 **common,
-                "ok": all(math.isfinite(x) for x in losses),
+                "ok": ok,
                 "check_losses": losses,
                 "check_tokens": tokens,
                 "check_seconds": round(seconds, 1),
@@ -417,7 +418,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 ),
             },
         )
-        return run_dir, True
+        return run_dir, ok
 
     log = (run_dir / TRAIN_LOG).open("w", encoding="utf-8")
     best: float | None = None
@@ -491,7 +492,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     report = run_dir / (CHECK_REPORT if args.check else TRAIN_REPORT)
     if not ok:
-        print(f"tokenizer parity failed: see {report}", file=sys.stderr)
+        failure = "training preflight failed" if args.check else "tokenizer parity failed"
+        print(f"{failure}: see {report}", file=sys.stderr)
         return 1
     print(f"{'check' if args.check else 'training'} written to {run_dir}")
     return 0

@@ -35,7 +35,17 @@ _SUBMODULE_LINE = re.compile(r"[ +\-U]?(?P<sha>[0-9a-f]{40}(?:[0-9a-f]{24})?) (?
 
 #: Distributions whose installed versions are recorded (``None`` if absent).
 #: Outputs can change with any of them, e.g. a new llama.cpp build.
-TRACKED_PACKAGES = ("llama-cpp-python", "torch", "transformers", "accelerate", "safetensors")
+TRACKED_PACKAGES = (
+    "llama-cpp-python",
+    "torch",
+    "transformers",
+    "accelerate",
+    "safetensors",
+    "peft",
+    "bitsandbytes",
+    "triton",
+    "flash-linear-attention",
+)
 
 
 def create_run_dir(

@@ -214,3 +214,14 @@ def test_check_mode_and_parity_failure(setup, tmp_path):
     run_dir, ok = train.run(config(tmp_path, bad, base, name="bad", max_steps=1))
     report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
     assert not ok and report["parity"]["mismatches"] == ["r0 step 0 prompt"]
+
+
+def test_check_refuses_nonfinite_losses(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    monkeypatch.setattr(train, "optimizer_step", lambda *args: float("inf"))
+
+    run_dir, ok = train.run(config(tmp_path, sft_dir, base), check=True)
+
+    assert not ok
+    assert not json.loads((run_dir / train.CHECK_REPORT).read_text())["ok"]
