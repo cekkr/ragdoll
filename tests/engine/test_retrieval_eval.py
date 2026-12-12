@@ -124,3 +124,34 @@ def test_sweep(dataset_dir, tmp_path, capsys):
     assert results[0]["metrics"]["all"]["recall"] == max(
         m["all"]["recall"] for m in by_setting.values()
     )
+
+
+def test_budget_report(dataset_dir):
+    run_dir = retrieval_eval.run(retrieval_eval.load_run_config(TOY_RETRIEVAL))
+    metrics = json.loads((run_dir / retrieval_eval.METRICS_FILE).read_text())
+    budget = metrics["budget"]
+    lines = [
+        json.loads(x) for x in (run_dir / retrieval_eval.RESULTS_FILE).read_text().splitlines()
+    ]
+    nodes = [line["score"]["nodes"] for line in lines]
+    assert budget["n"] == len(lines) and budget["nodes"]["max"] == max(nodes) > 0
+    assert budget["queries"]["limit"] == 64 and budget["nodes"]["limit"] == 2048
+    assert budget["queries"]["over_half"] == 0
+
+
+def test_budget_report_numbers():
+    from ragdoll.engine.query import QueryBudget
+
+    rows = [("t", {"queries": q, "nodes": n}) for q, n in ((2, 10), (4, 30), (8, 90))]
+    report = retrieval_eval.budget_report(rows, QueryBudget(max_queries=10, max_nodes=100))
+    assert report["queries"] == {
+        "limit": 10,
+        "mean": 4.67,
+        "p95": 8,
+        "max": 8,
+        "max_share": 0.8,
+        "over_half": 1,
+    }
+    assert report["nodes"]["over_half"] == 1 and report["nodes"]["p95"] == 90
+    assert retrieval_eval.percentile([5, 1, 3, 2], 0.5) == 2
+    assert retrieval_eval.budget_report([])["queries"] == {"limit": 64}

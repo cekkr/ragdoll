@@ -21,6 +21,13 @@ Per record::
     mrr            1 / rank of the first gold item in the full ranking (0 if absent)
     context_items  items in the context; context_tokens  its token count
     queries        store queries the retrieval made
+    nodes          nodes those queries returned or read (the request budget's count)
+
+``retrieval_metrics.json`` also holds ``budget``: how much of the per-request
+:class:`~ragdoll.engine.query.QueryBudget` the questions used (mean, 95th
+percentile and maximum of queries and nodes, the share of the budget the
+maximum takes, and how many questions used more than half of it). A question
+near the budget would fail once the graph grows (:func:`budget_report`).
 
 Writes ``retrieval.jsonl`` (one line per record, with the ranking and query
 trace) and ``retrieval_metrics.json`` (means per task type and overall) into
@@ -43,6 +50,7 @@ import argparse
 import dataclasses
 import itertools
 import json
+import math
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -61,6 +69,7 @@ from ragdoll.config import (
 )
 from ragdoll.dataset_files import DatasetError, check_graph, load_dataset, resolve_dataset
 from ragdoll.engine.ingest import IngestError, build_engine_kg
+from ragdoll.engine.query import QueryBudget
 from ragdoll.engine.retrieval import Retrieval, Retriever
 from ragdoll.engine.session import open_store
 from ragdoll.engine.store import GraphStore, GraphStoreError, kg_info
@@ -83,10 +92,13 @@ METRICS = (
     "context_items",
     "context_tokens",
     "queries",
+    "nodes",
 )
 
 
-def score_retrieval(record: Record, retrieval: Retrieval, top_k: int) -> dict[str, Any]:
+def score_retrieval(
+    record: Record, retrieval: Retrieval, top_k: int, nodes: int = 0
+) -> dict[str, Any]:
     gold = list(record.citations)
     selected = set(retrieval.items)
     ranking = [r.id for r in retrieval.ranked]
@@ -100,7 +112,36 @@ def score_retrieval(record: Record, retrieval: Retrieval, top_k: int) -> dict[st
         "context_items": len(retrieval.items),
         "context_tokens": retrieval.context_tokens,
         "queries": len(retrieval.trace),
+        "nodes": nodes,
     }
+
+
+def percentile(values: Sequence[float], share: float) -> float:
+    """Nearest-rank percentile (``share`` in (0, 1]) of a non-empty sequence."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(share * len(ordered)) - 1)]
+
+
+def budget_report(
+    rows: Sequence[tuple[str, dict[str, Any]]], budget: QueryBudget | None = None
+) -> dict[str, Any]:
+    """How much of the per-request query budget the questions used."""
+    budget = budget or QueryBudget()
+    report: dict[str, Any] = {"n": len(rows)}
+    for metric, limit in (("queries", budget.max_queries), ("nodes", budget.max_nodes)):
+        values = [float(scores[metric]) for _, scores in rows]
+        if not values:
+            report[metric] = {"limit": limit}
+            continue
+        report[metric] = {
+            "limit": limit,
+            "mean": round(sum(values) / len(values), 2),
+            "p95": percentile(values, 0.95),
+            "max": max(values),
+            "max_share": round(max(values) / limit, 4),
+            "over_half": sum(v > limit / 2 for v in values),
+        }
+    return report
 
 
 def aggregate(rows: Sequence[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
@@ -181,8 +222,9 @@ def _score_all(
     for record in records:
         if not record.answerable:
             continue
-        retrieval = retriever.retrieve(record.question)
-        scores = score_retrieval(record, retrieval, settings.top_k)
+        budget = QueryBudget()
+        retrieval = retriever.retrieve(record.question, budget=budget)
+        scores = score_retrieval(record, retrieval, settings.top_k, budget.nodes)
         rows.append((record.task_type, scores))
         details.append((record, retrieval, scores))
     return rows, details
@@ -270,6 +312,7 @@ def run(config: RunConfig) -> Path:
             }
             out.write(json.dumps(line, ensure_ascii=False, sort_keys=True) + "\n")
     metrics = aggregate(rows)
+    budget = budget_report(rows)
     write_json(
         run_dir / METRICS_FILE,
         {
@@ -284,9 +327,20 @@ def run(config: RunConfig) -> Path:
             "store": config.engine.store,
             "graph": kg_info(kg).to_dict(),
             "metrics": metrics,
+            "budget": budget,
         },
     )
     print(format_table(metrics))
+    print(
+        "budget: queries max {q[max]:g}/{q[limit]} (p95 {q[p95]:g}), nodes max {n[max]:g}/{n[limit]}"
+        " (p95 {n[p95]:g}); {over} question(s) over half".format(
+            q=budget["queries"],
+            n=budget["nodes"],
+            over=max(budget["queries"]["over_half"], budget["nodes"]["over_half"]),
+        )
+        if rows
+        else "budget: no questions"
+    )
     print(f"skipped {skipped} unanswerable records; metrics: {run_dir / METRICS_FILE}")
     return run_dir
 
