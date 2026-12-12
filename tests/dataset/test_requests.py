@@ -25,7 +25,7 @@ def scripted_chat(messages):
         text, finish = "The relief valve of Pump P2 is", "length"
     else:
         text, finish = "See [f-p2-location].", "stop"
-    return Completion(text, None, text, prompt, len(prompt) // 4, 5, finish)
+    return Completion(text, None, text, prompt, len(prompt) // 4, 5, finish, -0.02, -0.5)
 
 
 @pytest.fixture
@@ -61,6 +61,8 @@ def test_worklist_lists_what_went_wrong(log):
     }
     assert "Where is Pump P2?" not in by_question
     refused = by_question["What is the rated flow of Pump P2?"]
+    # The answer's token log-probabilities travel with the entry, for the reviewer.
+    assert (refused["mean_logprob"], refused["min_logprob"]) == (-0.02, -0.5)
     assert refused["reasons"] == ["refused"] and refused["asked"] == 2
     assert refused["context_items"] and refused["log"].endswith(REQUESTS_FILE)
     assert by_question["What is the maximum inlet pressure of Pump P2?"]["reasons"] == [

@@ -23,6 +23,11 @@ Reasons:
 ``truncated``          generation stopped at ``max_tokens``
 ``planning_errors``    a planning round recorded invalid plans or repeated queries
 
+Entries also carry the answer's token log-probabilities (``mean_logprob``,
+``min_logprob``) for the reviewer. They are not a reason: measured with
+``python -m ragdoll.finetune.confidence`` on the ``agentic-1k-v3`` baseline, they
+do not tell wrong answers from right ones among answers that are not refusals.
+
 It changes nothing and reads only the log: a person or an agent reviews each
 entry, writes the correct record as an ``add`` patch (``ragdoll.dataset.curate``,
 rules in ``docs/DATASETS.md``) into a training or validation split, never
@@ -173,6 +178,8 @@ def worklist(
                 "planning_rounds": len(retrieval.get("rounds") or ()),
                 "planning_errors": planning_errors(entry),
                 "finish_reason": entry.get("finish_reason"),
+                "mean_logprob": entry.get("mean_logprob"),
+                "min_logprob": entry.get("min_logprob"),
             }
     summary = {
         "requests": total,
