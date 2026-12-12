@@ -83,6 +83,8 @@ class ServedAnswer:
             "prompt_tokens": result.completion.prompt_tokens,
             "completion_tokens": result.completion.completion_tokens,
             "finish_reason": result.completion.finish_reason,
+            "mean_logprob": result.completion.mean_logprob,
+            "min_logprob": result.completion.min_logprob,
             "timings": dict(result.timings),
         }
         if trace:

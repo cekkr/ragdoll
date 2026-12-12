@@ -26,6 +26,7 @@ def test_answer_payload_and_request_log(tmp_path, toy_engine_config, citing_chat
     assert source["cited_by"] == [cited]
     assert source["licence"]
     assert set(payload["timings"]) == {"retrieve_s", "generate_s", "total_s"}
+    assert (payload["mean_logprob"], payload["min_logprob"]) == (-0.1, -0.5)
     assert "retrieval" not in payload
     assert served.payload(trace=True)["retrieval"]["trace"][0]["query"]["op"] == "search"
     assert health["status"] == "ok"

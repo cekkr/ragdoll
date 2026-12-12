@@ -169,6 +169,8 @@ def evaluate_records(
                     "prompt_sha256": hashlib.sha256(completion.prompt.encode()).hexdigest(),
                     "prompt_tokens": completion.prompt_tokens,
                     "completion_tokens": completion.completion_tokens,
+                    "mean_logprob": completion.mean_logprob,
+                    "min_logprob": completion.min_logprob,
                     "seconds": round(seconds, 3),
                     "score": score.to_dict(),
                 }

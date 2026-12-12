@@ -99,6 +99,6 @@ def citing_chat():
         prompt = messages[-1]["content"]
         found = re.search(r"^\[([^\]]+)\]", prompt, re.MULTILINE)
         text = f"See [{found.group(1)}]." if found else "The context does not contain the answer."
-        return Completion(text, None, text, prompt, len(prompt) // 4, 5, "stop")
+        return Completion(text, None, text, prompt, len(prompt) // 4, 5, "stop", -0.1, -0.5)
 
     return chat

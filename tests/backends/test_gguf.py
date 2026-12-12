@@ -93,4 +93,27 @@ def test_reference_grounded_answer_is_deterministic(reference_model):
     assert "42" in first.text
     assert first.reasoning is None
     assert first.raw_text == second.raw_text  # greedy decoding
+    # Recording log-probabilities does not change what greedy decoding picks.
+    assert first.min_logprob is not None and first.mean_logprob is not None
+    assert first.min_logprob <= first.mean_logprob <= 0
+    assert (first.mean_logprob, first.min_logprob) == (second.mean_logprob, second.min_logprob)
     assert first.prompt_tokens == reference_model.count_tokens(first.prompt)
+
+
+def test_token_logprobs_records_each_sampled_token():
+    np = pytest.importorskip("numpy")
+    recorder = gguf.TokenLogprobs(prompt_tokens=2)
+    first = np.log(np.array([0.5, 0.25, 0.25], dtype=np.float32))
+    second = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+    # Called before the first token is sampled: nothing to score yet.
+    assert recorder([7, 8], first) is first
+    # Token 1 was sampled from ``first``; scores are returned unchanged.
+    assert recorder([7, 8, 1], second) is second
+    logprobs = recorder.finish(2)  # the last token, sampled from ``second``
+    assert logprobs == pytest.approx([np.log(0.25), np.log(1 / 3)], abs=1e-6)
+    assert recorder.finish(2) == logprobs  # finishing twice adds nothing
+
+
+def test_token_logprob_summary():
+    assert gguf.token_logprob_summary([]) == (None, None)
+    assert gguf.token_logprob_summary([-0.1, -0.3, -0.00004]) == (-0.1333, -0.3)

@@ -55,6 +55,56 @@ class Completion:
     completion_tokens: int
     #: ``"stop"`` (end of turn or stop string) or ``"length"`` (hit max_tokens).
     finish_reason: str
+    #: Mean and lowest natural-log probability the model gave the tokens it
+    #: generated (reasoning included, plus the end-of-turn token when it stopped
+    #: there): a confidence signal (:func:`token_logprob_summary`). ``None`` when
+    #: the backend does not report them (stand-in models).
+    mean_logprob: float | None = None
+    min_logprob: float | None = None
+
+
+class TokenLogprobs:
+    """llama.cpp logits processor that records the log-probability of each sampled token.
+
+    llama-cpp-python calls it once per generated token with the token ids so far
+    and the logits it is about to sample from; it returns the logits unchanged,
+    so decoding is not affected. Each call scores the token sampled after the
+    previous call; :meth:`finish` scores the last one (it is sampled after the
+    last call). Needs numpy, which llama-cpp-python depends on.
+    """
+
+    def __init__(self, prompt_tokens: int):
+        import numpy
+
+        self._np = numpy
+        self._prompt_tokens = prompt_tokens
+        self._previous: Any = None
+        self.logprobs: list[float] = []
+
+    def _logprob(self, scores: Any, token: int) -> float:
+        np = self._np
+        top = float(scores.max())
+        return float(scores[token]) - top - float(np.log(np.exp(scores - top).sum()))
+
+    def __call__(self, input_ids: Any, scores: Any) -> Any:
+        if self._previous is not None and len(input_ids) > self._prompt_tokens:
+            self.logprobs.append(self._logprob(self._previous, int(input_ids[-1])))
+        self._previous = self._np.array(scores, dtype=self._np.float32, copy=True)
+        return scores
+
+    def finish(self, token: int | None) -> list[float]:
+        """All log-probabilities, with ``token`` (the last one sampled, if known)."""
+        if token is not None and self._previous is not None:
+            self.logprobs.append(self._logprob(self._previous, token))
+            self._previous = None
+        return self.logprobs
+
+
+def token_logprob_summary(logprobs: Sequence[float]) -> tuple[float | None, float | None]:
+    """``(mean, min)`` of token log-probabilities, rounded to 4 places (``None`` if empty)."""
+    if not logprobs:
+        return None, None
+    return round(sum(logprobs) / len(logprobs), 4), round(min(logprobs), 4)
 
 
 def split_reasoning(raw: str, *, thinking: bool) -> tuple[str | None, str]:
@@ -190,7 +240,8 @@ class GGUFModel:
 
         Unset arguments fall back to the :class:`InferenceConfig` values. With
         temperature 0 decoding is greedy, hence deterministic for a given model
-        file, prompt and llama.cpp build.
+        file, prompt and llama.cpp build. The completion carries the mean and
+        lowest token log-probability (:class:`TokenLogprobs`).
         """
         if enable_thinking is None:
             enable_thinking = self.config.enable_thinking
@@ -200,8 +251,10 @@ class GGUFModel:
             raise ValueError(
                 f"prompt has {len(tokens)} tokens, context window is {self.context_length}"
             )
+        recorder = TokenLogprobs(len(tokens))
         result = self._llm.create_completion(
             prompt=tokens,
+            logits_processor=[recorder],
             max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
             temperature=temperature if temperature is not None else self.config.temperature,
             repeat_penalty=1.0,
@@ -211,6 +264,11 @@ class GGUFModel:
         choice = result["choices"][0]
         raw = choice["text"]
         reasoning, answer = split_reasoning(raw, thinking=enable_thinking)
+        # Stopped at the end of turn: that token was sampled after the last call.
+        stopped = (choice["finish_reason"] or "stop") == "stop"
+        mean, lowest = token_logprob_summary(
+            recorder.finish(self.eos_id if stopped and self.eos_id >= 0 else None)
+        )
         return Completion(
             text=answer,
             reasoning=reasoning,
@@ -219,6 +277,8 @@ class GGUFModel:
             prompt_tokens=result["usage"]["prompt_tokens"],
             completion_tokens=result["usage"]["completion_tokens"],
             finish_reason=choice["finish_reason"] or "stop",
+            mean_logprob=mean,
+            min_logprob=lowest,
         )
 
     def close(self) -> None:

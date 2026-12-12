@@ -101,6 +101,8 @@ class EngineAnswer:
             "prompt_tokens": self.completion.prompt_tokens,
             "completion_tokens": self.completion.completion_tokens,
             "finish_reason": self.completion.finish_reason,
+            "mean_logprob": self.completion.mean_logprob,
+            "min_logprob": self.completion.min_logprob,
             "timings": dict(self.timings),
             "retrieval": self.retrieval.to_dict(),
         }
