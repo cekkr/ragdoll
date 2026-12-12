@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -371,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("config", type=Path)
     add_override_argument(parser)
     args = parser.parse_args(argv)
+    os.environ.setdefault("USE_HUB_KERNELS", "0")
     try:
         run_dir, ok = run(load_run_config(args.config, args.overrides))
     except (

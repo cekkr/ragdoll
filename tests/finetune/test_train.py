@@ -6,6 +6,7 @@ Skipped unless torch, transformers (with qwen3_5) and peft are installed (the ``
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -225,3 +226,17 @@ def test_check_refuses_nonfinite_losses(setup, tmp_path, monkeypatch):
 
     assert not ok
     assert not json.loads((run_dir / train.CHECK_REPORT).read_text())["ok"]
+
+
+@pytest.mark.parametrize(("configured", "expected"), [(None, "0"), ("1", "1")])
+def test_cli_defaults_to_local_kernels(monkeypatch, tmp_path, configured, expected):
+    monkeypatch.setenv("USE_HUB_KERNELS", expected)
+    if configured is None:
+        monkeypatch.delenv("USE_HUB_KERNELS")
+
+    def run(config, *, check):
+        assert os.environ["USE_HUB_KERNELS"] == expected
+        return tmp_path, True
+
+    monkeypatch.setattr(train, "run", run)
+    assert train.main([str(paths.REPO_ROOT / "configs/agentic-1k-train.toml")]) == 0

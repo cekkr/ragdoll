@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import re
 import sys
@@ -350,6 +351,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         "base_model_commit": git_state(base_dir).get("commit"),
         "settings": config_to_dict(config)["train"],
         "seed": config.seed,
+        "hub_kernels": os.getenv("USE_HUB_KERNELS"),
         "device": device_info(device),
         "packages": package_versions(),
         "parity": {
@@ -485,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
         "--check", action="store_true", help="load, verify and time two steps; train nothing"
     )
     args = parser.parse_args(argv)
+    # Transformers can look up optional kernels even when the checkpoint is local.
+    os.environ.setdefault("USE_HUB_KERNELS", "0")
     try:
         run_dir, ok = run(load_run_config(args.config, args.overrides), check=args.check)
     except (ConfigError, TrainError, OSError, ValueError, ImportError) as exc:

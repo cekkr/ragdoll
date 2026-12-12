@@ -29,7 +29,12 @@ Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cann
 - GGUF verification against the reference file.
 - The whole chain on a tiny Qwen3.5 built with the real tokenizer and template files: sft → 2 training steps → fine-tuned and control exports through llama.cpp `62e9a6c` (`--with-llama-cpp` build) → Q4_K_M → verification → loading and generating with the engine's `GGUFModel`. This is the `model` test `test_train_and_export_tiny_model_with_real_tokenizer`.
 
-On 2026-12-12, a 16 GB RX 7600 XT (`gfx1102`, ROCm 10.1, PyTorch 2.14.0, bitsandbytes 0.51.0) passed the full-size NF4 preflight. Run `20261212T205053Z-agentic-1k-rocm-check` matched all 24 tokenizer samples and covered 200 LoRA modules. Two optimizer steps on 6,315 tokens took 281.2 seconds with 11.8 GiB peak GPU allocation. The projected training time was 56 hours. The quantization-matched control export also passed GGUF verification, and the HIP build of llama-cpp-python 0.3.38 detected the GPU and started the control evaluation. The full training run and candidate export and evaluation are pending.
+On 2026-12-12, a 16 GB RX 7600 XT (`gfx1102`, ROCm 10.1, PyTorch 2.14.0, bitsandbytes 0.51.0) passed the full-size NF4 preflight. It matched all 24 tokenizer samples and covered 200 LoRA modules. Two optimizer steps on 6,315 tokens took 281.2 seconds in `20261212T205053Z-agentic-1k-rocm-check` and 46.0 seconds in the offline retry `20261212T214146Z-agentic-1k-rocm-check`. Peak GPU allocation was 11.8 GiB in both runs. The offline preflight projected 9.18 hours, and `20261212T214251Z-agentic-1k-train` logged its first optimizer step. The quantization-matched control export passed GGUF verification, and the HIP build of llama-cpp-python 0.3.38 scored both baselines on the `agentic-1k-v3` test split. Candidate export and evaluation follow training.
+
+| ROCm baseline run | Answer correctness with gold context | Answer correctness with model planning |
+| --- | ---: | ---: |
+| `20261212T205742Z-agentic-1k-control-eval` | 59.69% | 44.02% |
+| `20261212T211534Z-agentic-1k-rocm-reference-eval` | 61.78% | 47.83% |
 
 ## Hardware
 
@@ -68,6 +73,8 @@ CMAKE_ARGS="-DGGML_HIP=ON -DCMAKE_HIP_ARCHITECTURES=gfx1102" \
 ```
 
 Use your GPU's target from `rocminfo`. On CUDA use `-DGGML_CUDA=ON`. If the Python binding is already installed, rebuild it from source with `pip install --force-reinstall --no-cache-dir --no-deps --no-binary llama-cpp-python 'llama-cpp-python>=0.3.38,<0.4'` and the same `CMAKE_ARGS`. The model GGUF comes with the default setup (`scripts/setup_env.sh` without `--skip-model`).
+
+The training and export CLIs default to `USE_HUB_KERNELS=0`, which prevents Transformers from looking up optional kernels on Hugging Face when the checkpoint is local. The first ROCm training attempt hit the Hub API rate limit during these lookups. Set `USE_HUB_KERNELS=1` to opt in to remote kernels.
 
 ## 2. Export the training data
 
