@@ -17,10 +17,16 @@ Operations:
 * ``about``     — items whose ``subject`` (or ``object``) is ``entity``,
   optionally only facts with ``predicate``;
 * ``neighbors`` — typed edges around ``node`` (``relation``, ``direction``);
-* ``get``       — the records of up to :data:`MAX_IDS` ids.
+* ``get``       — the records of up to :data:`MAX_IDS` ids;
+* ``path``      — the facts of a shortest chain of facts linking entity ``start``
+  to entity ``end`` (each fact joins its subject and its object, followed either
+  way), at most ``max_hops`` facts long (:func:`shortest_path`).
+
+``path`` is for direct callers (``/v1/query``, retrieval code); the planner does
+not offer it to the model (``ragdoll.planning.PLAN_OPS``).
 
 :func:`reference_ids` gives the result ids of the graph-structural operations
-(``about``, ``neighbors``, ``get``) on a :class:`~ragdoll.knowledge.KnowledgeGraph`
+(``about``, ``neighbors``, ``get``, ``path``) on a :class:`~ragdoll.knowledge.KnowledgeGraph`
 exactly as every store returns them (the store contract fixes edge order), so
 dataset code can check what a planned query will find without a store.
 ``search`` ranking is backend-specific and has no reference here.
@@ -30,7 +36,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -54,6 +60,10 @@ MAX_LIMIT = 64
 MAX_IDS = 64
 #: Longest ``search`` text, in characters.
 MAX_TEXT = 1000
+#: Most facts in a ``path``.
+MAX_PATH_HOPS = 4
+#: Most entities one ``path`` query visits before it gives up (``truncated``).
+MAX_PATH_ENTITIES = 256
 
 
 class QueryError(ValueError):
@@ -154,9 +164,72 @@ class Get:
             _check_id(node_id, "ids entry")
 
 
-Query = Search | About | Neighbors | Get
+@dataclass(frozen=True)
+class FindPath:
+    """The facts of a shortest fact chain from entity ``start`` to entity ``end``."""
 
-QUERY_TYPES: dict[str, type] = {cls.op: cls for cls in (Search, About, Neighbors, Get)}
+    op: ClassVar[str] = "path"
+    start: str
+    end: str
+    max_hops: int = 3
+
+    def __post_init__(self) -> None:
+        _check_id(self.start, "start")
+        _check_id(self.end, "end")
+        _check(self.start != self.end, "start and end must differ")
+        _check(
+            isinstance(self.max_hops, int)
+            and not isinstance(self.max_hops, bool)
+            and 1 <= self.max_hops <= MAX_PATH_HOPS,
+            f"max_hops must be an integer in [1, {MAX_PATH_HOPS}], got {self.max_hops!r}",
+        )
+
+
+Query = Search | About | Neighbors | Get | FindPath
+
+QUERY_TYPES: dict[str, type] = {cls.op: cls for cls in (Search, About, Neighbors, Get, FindPath)}
+
+#: ``step(entity)`` → the ``(fact id, other entity)`` links of an entity, and
+#: whether a limit cut them (see :func:`shortest_path`).
+StepFn = Callable[[str], tuple[Sequence[tuple[str, str]], bool]]
+
+
+def shortest_path(query: FindPath, step: StepFn) -> tuple[tuple[str, ...], bool]:
+    """Fact ids of the first shortest chain from ``query.start`` to ``query.end``.
+
+    Breadth first; each entity's links are followed in the order ``step``
+    gives (fact id, then the other entity), and the first way an entity is
+    reached is kept, so the result is the same on every store. Returns ``()``
+    when no chain of at most ``max_hops`` facts exists. ``truncated`` is true
+    when a link list was cut or :data:`MAX_PATH_ENTITIES` were visited: a
+    shorter or any chain may then have been missed.
+    """
+    parent: dict[str, tuple[str, str] | None] = {query.start: None}
+    frontier = [query.start]
+    truncated = False
+    for _hop in range(query.max_hops):
+        following = []
+        for entity in frontier:
+            links, cut = step(entity)
+            truncated = truncated or cut
+            for fact, other in links:
+                if other in parent:
+                    continue
+                if len(parent) >= MAX_PATH_ENTITIES:
+                    return (), True
+                parent[other] = (entity, fact)
+                if other == query.end:
+                    facts = []
+                    node = other
+                    while (link := parent[node]) is not None:
+                        node, fact_id = link
+                        facts.append(fact_id)
+                    return tuple(reversed(facts)), truncated
+                following.append(other)
+        if not following:
+            break
+        frontier = following
+    return (), truncated
 
 
 def parse_query(data: Mapping[str, Any]) -> Query:
@@ -194,7 +267,7 @@ def query_key(query: Query) -> str:
 
 
 def reference_ids(kg: KnowledgeGraph, query: Query) -> tuple[tuple[str, ...], bool]:
-    """Result ids and ``truncated`` of an ``about``/``neighbors``/``get`` query on ``kg``.
+    """Result ids and ``truncated`` of an ``about``/``neighbors``/``get``/``path`` query on ``kg``.
 
     Matches :class:`ragdoll.engine.query.QueryRunner` on any store holding
     ``kg`` (edges are ordered by far endpoint id, then relation). Raises
@@ -219,7 +292,28 @@ def reference_ids(kg: KnowledgeGraph, query: Query) -> tuple[tuple[str, ...], bo
             found = sorted((e for e in edges if e[1] == query.node), key=lambda e: (e[0], e[2]))
             far = [e[0] for e in found if query.relation is None or e[2] == query.relation]
         return tuple(far[: query.limit]), len(far) > query.limit
+    if isinstance(query, FindPath):
+        return shortest_path(query, lambda entity: kg_links(kg, entity))
     raise QueryError(f"no reference result for {query.op!r} queries")
+
+
+def kg_links(kg: KnowledgeGraph, entity: str) -> tuple[list[tuple[str, str]], bool]:
+    """``(fact, other entity)`` links of ``entity`` as a store returns them for ``path``.
+
+    Facts with ``entity`` as subject, then as object (each list the first
+    :data:`MAX_LIMIT` edges by fact id, as an ``about`` query reads them);
+    value facts link nothing. Sorted by fact id, then the other entity.
+    """
+    links: list[tuple[str, str]] = []
+    cut = False
+    for relation, other in (("subject", "object"), ("object", "subject")):
+        facts = [source for source, _ in _in_edges(kg, entity, relation)]
+        cut = cut or len(facts) > MAX_LIMIT
+        for fact_id in facts[:MAX_LIMIT]:
+            far = getattr(kg.node(fact_id), other, None)
+            if far is not None:
+                links.append((fact_id, far))
+    return sorted(links), cut
 
 
 def kg_edge_tuples(kg: KnowledgeGraph) -> list[tuple[str, str, str]]:

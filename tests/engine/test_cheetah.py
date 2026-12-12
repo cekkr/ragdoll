@@ -72,6 +72,26 @@ def canonical(graph):
 
 
 @pytest.mark.cheetah
+def test_same_paths(stores):
+    from ragdoll.engine.query import FindPath, QueryRunner
+
+    kg, memory, ch = stores
+    on_memory, on_cheetah = QueryRunner(memory), QueryRunner(ch)
+    entities = [e.id for e in kg.entities]
+    found = 0
+    for start in entities:
+        for end in entities:
+            if start != end:
+                query = FindPath(start=start, end=end, max_hops=4)
+                expected = on_memory.run(query)
+                assert on_cheetah.run(query) == expected
+                found += bool(expected.ids)
+        on_memory.budget.queries = on_cheetah.budget.queries = 0
+        on_memory.budget.nodes = on_cheetah.budget.nodes = 0
+    assert found > 20
+
+
+@pytest.mark.cheetah
 def test_search_agrees_on_the_best_hit(stores):
     _, memory, ch = stores
     for question, best in [

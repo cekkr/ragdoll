@@ -29,8 +29,9 @@ Endpoints (request and response bodies are JSON, UTF-8):
     "completion_tokens", "finish_reason", "timings"}``; with ``"trace": true``
     also ``reasoning`` and ``retrieval`` (queries, ranking, planning rounds).
 ``POST /v1/query`` with ``{"queries": [{"op": "search", "text": "..."}, ...]}``
-    Runs up to 16 graph queries (``ragdoll.engine.query`` JSON form) under one
-    budget: ``{"results": [{"query", "ids", "scores"?, "edges"?, "truncated"?}]}``.
+    Runs up to 16 graph queries (``ragdoll.engine.query`` JSON form: ``search``,
+    ``about``, ``neighbors``, ``get``, ``path``) under one budget:
+    ``{"results": [{"query", "ids", "scores"?, "edges"?, "truncated"?}]}``.
 
 Errors are ``{"error": "<message>"}`` with status 400 (malformed request or
 query), 401 (missing or wrong token), 404 (unknown path), 405 (wrong method), 411 (no

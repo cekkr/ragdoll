@@ -27,6 +27,7 @@ from ragdoll.graph_query import (
     MAX_TEXT,
     QUERY_TYPES,
     About,
+    FindPath,
     Get,
     Neighbors,
     Query,
@@ -34,6 +35,7 @@ from ragdoll.graph_query import (
     Search,
     parse_query,
     query_to_dict,
+    shortest_path,
 )
 
 __all__ = [
@@ -44,6 +46,7 @@ __all__ = [
     "QUERY_TYPES",
     "About",
     "BudgetExceeded",
+    "FindPath",
     "Get",
     "Neighbors",
     "Query",
@@ -125,6 +128,9 @@ class QueryRunner:
             result = self._about(query)
         elif isinstance(query, Neighbors):
             result = self._neighbors(query)
+        elif isinstance(query, FindPath):
+            ids, cut = shortest_path(query, self._links)
+            result = QueryResult(query, ids, truncated=cut)
         elif isinstance(query, Get):
             found = self.store.nodes(query.ids)
             result = QueryResult(query, tuple(i for i in query.ids if i in found), records=found)
@@ -158,6 +164,21 @@ class QueryRunner:
             ids = [i for i in ids if i in records and records[i].data.get("predicate") == wanted]
         cut = len(ids) > query.limit or len(edges) > MAX_LIMIT
         return QueryResult(query, tuple(ids[: query.limit]), truncated=cut)
+
+    def _links(self, entity: str) -> tuple[list[tuple[str, str]], bool]:
+        """``(fact, other entity)`` links for ``path`` (``graph_query.kg_links`` on a store)."""
+        links: list[tuple[str, str]] = []
+        cut = False
+        for relation, other in (("subject", "object"), ("object", "subject")):
+            edges = self.store.edges(entity, direction="in", relation=relation, limit=MAX_LIMIT + 1)
+            cut = cut or len(edges) > MAX_LIMIT
+            ids = [e.source for e in edges[:MAX_LIMIT]]
+            self.budget.charge(nodes=len(ids))
+            records = self.store.nodes(ids)
+            links.extend(
+                (i, far) for i in ids if i in records and (far := records[i].data.get(other))
+            )
+        return sorted(links), cut
 
     def _neighbors(self, query: Neighbors) -> QueryResult:
         edges = self.store.edges(
