@@ -109,7 +109,7 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 ## Phase 5 — Continuous improvement
 
-- [ ] Capture failed or low-confidence requests as candidate dataset records (with review).
+- [ ] Capture failed or low-confidence requests as candidate dataset records (with review). Done: `python -m ragdoll.dataset.requests` lists requests from chat/HTTP request logs that failed, refused, cited wrongly or nothing, were cut off or had planning errors (2026-12-12). Missing: drafting the `add` patch (it needs the engine graph's subgraph for the context) and a confidence signal.
 - [x] Regression gate: a new model or dataset version must not drop below the previous release on the test split. `python -m ragdoll.finetune.compare BASELINE CANDIDATE --gate` exits 1 when a gated metric of a mode's `all` group drops by more than `--tolerance` (0.02) or a mode is missing (2026-12-12). Not yet wired into CI (no model there).
 - [ ] Evaluate swapping the reference model (other sizes/families) using the same harness.
 

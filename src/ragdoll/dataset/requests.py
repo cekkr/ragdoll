@@ -1,0 +1,197 @@
+"""Review worklist from engine request logs: real questions that went wrong.
+
+    python -m ragdoll.dataset.requests LOG [LOG ...] [--out FILE]
+        [--reason NAME ...] [--limit N]
+
+``LOG`` is a ``requests.jsonl`` written by the chat CLI or the HTTP API
+(``ragdoll.engine.service``), or the run directory holding it. Every request
+that shows one of :data:`REASONS` becomes one JSON line of the worklist (to
+``--out`` or standard output), with what a reviewer needs to turn it into a
+dataset record: the question, the answer, the context items and citations, the
+planning errors. Repeated questions (same text up to case and spaces) are
+listed once, with how often they were asked.
+
+Reasons:
+
+``error``              the request failed (the log holds the exception)
+``refused``            the answer says the context does not contain the answer, or
+                       that the model does not know: a retrieval or planning miss,
+                       or a question the graph cannot answer
+``invalid_citations``  the answer cites ids that were not in its context
+``no_citations``       an answer (not a refusal) that cites nothing
+``truncated``          generation stopped at ``max_tokens``
+``planning_errors``    a planning round recorded invalid plans or repeated queries
+
+It changes nothing and reads only the log: a person or an agent reviews each
+entry, writes the correct record as an ``add`` patch (``ragdoll.dataset.curate``,
+rules in ``docs/DATASETS.md``) into a training or validation split, never
+test, and curates a new dataset version. Request logs can hold personal data
+typed by users: the worklist copies questions and answers, so treat it like
+the logs (never committed, checked before sharing).
+
+Exit status: 0 written, 2 unreadable log.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT
+
+#: File name the engine service writes (``ragdoll.engine.service.REQUESTS_FILE``).
+REQUESTS_FILE = "requests.jsonl"
+REASONS = (
+    "error",
+    "refused",
+    "invalid_citations",
+    "no_citations",
+    "truncated",
+    "planning_errors",
+)
+_REFUSALS = tuple(s.lower().rstrip(".") for s in (NOT_IN_CONTEXT, DO_NOT_KNOW))
+
+
+class RequestLogError(ValueError):
+    """A request log cannot be read."""
+
+
+def log_path(path: Path) -> Path:
+    """``path`` itself, or the request log inside a run directory."""
+    return path / REQUESTS_FILE if path.is_dir() else path
+
+
+def read_log(path: Path) -> Iterator[dict[str, Any]]:
+    """The entries of one request log (errors name the file and line)."""
+    path = log_path(path)
+    try:
+        with path.open(encoding="utf-8") as lines:
+            for number, line in enumerate(lines, 1):
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError as exc:
+                    raise RequestLogError(f"{path}:{number}: invalid JSON: {exc}") from exc
+                if not isinstance(entry, dict) or "question" not in entry:
+                    raise RequestLogError(f"{path}:{number}: not a request entry")
+                yield entry
+    except OSError as exc:
+        raise RequestLogError(f"{path}: cannot read: {exc}") from exc
+
+
+def is_refusal(answer: str) -> bool:
+    text = " ".join(answer.lower().split())
+    return any(refusal in text for refusal in _REFUSALS)
+
+
+def reasons(entry: dict[str, Any]) -> list[str]:
+    """Which of :data:`REASONS` apply to one log entry."""
+    if "error" in entry:
+        return ["error"]
+    found = []
+    answer = str(entry.get("answer") or "")
+    refused = is_refusal(answer)
+    if refused:
+        found.append("refused")
+    if entry.get("invalid_citations"):
+        found.append("invalid_citations")
+    if not refused and not entry.get("citations"):
+        found.append("no_citations")
+    if entry.get("finish_reason") == "length":
+        found.append("truncated")
+    if planning_errors(entry):
+        found.append("planning_errors")
+    return found
+
+
+def planning_errors(entry: dict[str, Any]) -> list[str]:
+    rounds = (entry.get("retrieval") or {}).get("rounds") or []
+    return [str(e) for r in rounds if isinstance(r, dict) for e in r.get("errors") or ()]
+
+
+def _key(question: str) -> str:
+    return re.sub(r"\s+", " ", question).strip().casefold()
+
+
+def worklist(
+    logs: Iterable[Path], wanted: Sequence[str] = REASONS
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Worklist entries of ``logs`` (first occurrence of each question) and a summary."""
+    entries: dict[str, dict[str, Any]] = {}
+    counts: Counter[str] = Counter()
+    total = 0
+    for path in logs:
+        for entry in read_log(path):
+            total += 1
+            found = [r for r in reasons(entry) if r in wanted]
+            if not found:
+                continue
+            counts.update(found)
+            key = _key(str(entry["question"]))
+            if key in entries:
+                item = entries[key]
+                item["asked"] += 1
+                item["reasons"] = sorted(set(item["reasons"]) | set(found), key=REASONS.index)
+                continue
+            retrieval = entry.get("retrieval") or {}
+            entries[key] = {
+                "log": str(log_path(path)),
+                "request_id": entry.get("request_id"),
+                "time_utc": entry.get("time_utc"),
+                "question": entry["question"],
+                "reasons": found,
+                "asked": 1,
+                "answer": entry.get("answer"),
+                "error": entry.get("error"),
+                "citations": entry.get("citations", []),
+                "invalid_citations": entry.get("invalid_citations", []),
+                "context_items": retrieval.get("items", []),
+                "planning_rounds": len(retrieval.get("rounds") or ()),
+                "planning_errors": planning_errors(entry),
+                "finish_reason": entry.get("finish_reason"),
+            }
+    summary = {
+        "requests": total,
+        "listed": len(entries),
+        "by_reason": {r: counts[r] for r in REASONS if counts[r]},
+    }
+    return list(entries.values()), summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m ragdoll.dataset.requests",
+        description="List engine requests that went wrong, as candidates for dataset records.",
+    )
+    parser.add_argument("logs", nargs="+", type=Path, help="requests.jsonl files or run dirs")
+    parser.add_argument("--out", type=Path, help="write the worklist here (default: stdout)")
+    parser.add_argument(
+        "--reason", action="append", choices=REASONS, help="only these reasons (repeatable)"
+    )
+    parser.add_argument("--limit", type=int, help="at most this many entries")
+    args = parser.parse_args(argv)
+    try:
+        items, summary = worklist(args.logs, tuple(args.reason or REASONS))
+    except RequestLogError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.limit is not None:
+        items = items[: max(args.limit, 0)]
+    text = "".join(json.dumps(i, ensure_ascii=False, sort_keys=True) + "\n" for i in items)
+    if args.out:
+        args.out.write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    print(json.dumps(summary), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
