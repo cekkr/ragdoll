@@ -48,7 +48,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ragdoll.config import ConfigError, CurateConfig, RunConfig, load_run_config
+from ragdoll.config import (
+    ConfigError,
+    CurateConfig,
+    RunConfig,
+    add_override_argument,
+    load_run_config,
+)
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
 from ragdoll.dataset.select import select_records
 from ragdoll.dataset.validate import validate_records
@@ -343,9 +349,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Apply patch files to a dataset, writing a new dataset version.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     args = parser.parse_args(argv)
     try:
-        run_dir, ok = curate(load_run_config(args.config))
+        run_dir, ok = curate(load_run_config(args.config, args.overrides))
     except (ConfigError, DatasetError, PatchError, RecordError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

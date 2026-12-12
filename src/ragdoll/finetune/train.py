@@ -49,7 +49,14 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import paths
-from ragdoll.config import ConfigError, RunConfig, TrainConfig, config_to_dict, load_run_config
+from ragdoll.config import (
+    ConfigError,
+    RunConfig,
+    TrainConfig,
+    add_override_argument,
+    config_to_dict,
+    load_run_config,
+)
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
 from ragdoll.runs import create_run_dir, git_state, latest_run, package_versions, write_json
 
@@ -448,12 +455,13 @@ def main(argv: list[str] | None = None) -> int:
         description="LoRA fine-tuning of the base model on token-exact SFT data.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     parser.add_argument(
         "--check", action="store_true", help="load, verify and time two steps; train nothing"
     )
     args = parser.parse_args(argv)
     try:
-        run_dir, ok = run(load_run_config(args.config), check=args.check)
+        run_dir, ok = run(load_run_config(args.config, args.overrides), check=args.check)
     except (ConfigError, TrainError, OSError, ValueError, ImportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

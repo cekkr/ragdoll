@@ -8,11 +8,14 @@ import pytest
 from ragdoll import paths
 from ragdoll.config import (
     CONFIG_SCHEMA_VERSION,
+    UNSET,
     ConfigError,
     InferenceConfig,
     RunConfig,
+    apply_overrides,
     config_to_dict,
     load_run_config,
+    parse_override,
     run_config_from_dict,
 )
 
@@ -428,3 +431,65 @@ def test_gguf_run_resolves_latest_export(tmp_path, monkeypatch):
     run = tmp_path / "finetune" / "20260101T000000Z-exp"
     run.mkdir(parents=True)
     assert config.resolved_gguf_path() == run / "model.gguf"
+
+
+@pytest.mark.parametrize(
+    ("text", "keys", "value"),
+    [
+        ("eval.limit=5", ["eval", "limit"], 5),
+        ("inference.temperature = 0.5", ["inference", "temperature"], 0.5),
+        ("inference.enable_thinking=true", ["inference", "enable_thinking"], True),
+        ('eval.modes=["planned"]', ["eval", "modes"], ["planned"]),
+        ('name="quoted"', ["name"], "quoted"),
+        ("name=bare-text", ["name"], "bare-text"),  # not TOML: a plain string
+        ("eval.dataset_run=", ["eval", "dataset_run"], UNSET),
+    ],
+)
+def test_parse_override(text, keys, value):
+    assert parse_override(text) == (keys, value)
+
+
+@pytest.mark.parametrize("text", ["eval", "=3", "eval..limit=3", "eval.li-mit=3"])
+def test_parse_override_rejects_bad_keys(text):
+    with pytest.raises(ConfigError, match="expected KEY=VALUE"):
+        parse_override(text)
+
+
+def test_overrides_are_validated_like_the_file(tmp_path):
+    path = write(
+        tmp_path,
+        'name = "e"\nkind = "eval"\n[eval]\ndataset_run = "toy-dataset"\n',
+    )
+    config = load_run_config(
+        path, ["eval.limit=3", "planning.max_rounds=2", "name=e2", "serve.port=0"]
+    )
+    assert (config.name, config.eval.limit, config.planning.max_rounds) == ("e2", 3, 2)
+    assert config.serve.port == 0
+    with pytest.raises(ConfigError, match=r"with --set eval\.limt=3.*unknown key\(s\): limt"):
+        load_run_config(path, ["eval.limt=3"])
+    with pytest.raises(ConfigError, match=r"max_rounds must be in"):
+        load_run_config(path, ["planning.max_rounds=99"])
+    with pytest.raises(ConfigError, match="expected int"):
+        load_run_config(path, ["eval.limit=many"])
+    with pytest.raises(ConfigError, match="name is not a table"):
+        load_run_config(path, ["name.x=1"])
+    # Exclusive keys: remove one with an empty value before setting the other.
+    with pytest.raises(ConfigError, match="exactly one of dataset_dir and dataset_run"):
+        load_run_config(path, ["eval.dataset_dir=somewhere"])
+    swapped = load_run_config(path, ["eval.dataset_run=", "eval.dataset_dir=somewhere"])
+    assert swapped.eval.dataset_run is None
+
+
+def test_override_paths_resolve_against_the_working_directory(tmp_path, monkeypatch):
+    sub = tmp_path / "configs"
+    sub.mkdir()
+    path = sub / "run.toml"
+    path.write_text('name = "e"\nkind = "eval"\n[eval]\ndataset_dir = "data"\n')
+    assert load_run_config(path).eval.dataset_dir == (sub / "data").resolve()
+    monkeypatch.chdir(tmp_path)
+    config = load_run_config(path, ["eval.dataset_dir=data"])
+    assert config.eval.dataset_dir == (tmp_path / "data").resolve()
+    data = apply_overrides({}, ['dataset.allowed_licences=["MIT"]', 'engine.documents=["a"]'])
+    assert data["dataset"]["allowed_licences"] == ["MIT"]  # strings, not paths
+    assert data["engine"]["documents"] == [str((tmp_path / "a").resolve())]
+    assert apply_overrides(data, []) is data

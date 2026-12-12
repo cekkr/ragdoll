@@ -37,7 +37,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ragdoll.config import ConfigError, RunConfig, load_run_config
+from ragdoll.config import ConfigError, RunConfig, add_override_argument, load_run_config
 from ragdoll.dataset_files import DatasetError, check_graph, load_dataset, resolve_dataset
 from ragdoll.engine.ingest import IngestError, build_engine_kg
 from ragdoll.engine.retrieval import Retrieval, Retriever
@@ -168,9 +168,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Measure retrieval on a dataset split (no model).",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     args = parser.parse_args(argv)
     try:
-        run(load_run_config(args.config))
+        run(load_run_config(args.config, args.overrides))
     except (ConfigError, DatasetError, RecordError, IngestError, GraphStoreError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

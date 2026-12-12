@@ -103,3 +103,13 @@ def test_import_splits_restrict_assignment(tmp_path, monkeypatch):
     assert len(read_records(split_path(run_dir, "test"))) == 3
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["sources"][0]["splits"] == ["test"]
+
+
+def test_cli_overrides(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path))
+    args = [str(TOY_CONFIG), "--set", "name=toy-seed-7", "--set", "seed=7"]
+    assert build.main(args) == 0
+    (run_dir,) = tmp_path.glob("dataset/*-toy-seed-7")
+    record = json.loads((run_dir / "run.json").read_text())
+    assert record["config"]["seed"] == 7 and record["config"]["name"] == "toy-seed-7"
+    assert build.main([str(TOY_CONFIG), "--set", "dataset.distractors=-1"]) == 2

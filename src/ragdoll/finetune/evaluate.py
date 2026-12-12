@@ -37,7 +37,14 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel, ModelLoadError
-from ragdoll.config import ConfigError, PlanningConfig, RetrievalConfig, RunConfig, load_run_config
+from ragdoll.config import (
+    ConfigError,
+    PlanningConfig,
+    RetrievalConfig,
+    RunConfig,
+    add_override_argument,
+    load_run_config,
+)
 from ragdoll.context import ContextBundle, build_messages
 from ragdoll.dataset_files import DatasetError, check_graph, load_dataset, resolve_dataset
 from ragdoll.engine.answer import Engine
@@ -267,10 +274,11 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m ragdoll.finetune.evaluate", description="Evaluate a model on a dataset."
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     parser.add_argument("--verbose", action="store_true", help="show llama.cpp logs")
     args = parser.parse_args(argv)
     try:
-        run(load_run_config(args.config), verbose=args.verbose)
+        run(load_run_config(args.config, args.overrides), verbose=args.verbose)
     except (
         ConfigError,
         DatasetError,

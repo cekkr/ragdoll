@@ -24,16 +24,29 @@ dataset, or patch an existing one), ``[eval]`` (required for ``kind = "eval"``),
 evaluation mode), ``[render]`` (``kind = "finetune"``: render training
 conversations, ragdoll.finetune.traces). TOML arrays become tuples; arrays of tables
 (``[[dataset.imports]]``) become tuples of sections.
+
+Every CLI also takes ``--set KEY=VALUE`` (repeatable, :func:`add_override_argument`):
+``KEY`` is a dotted path (``eval.limit``, ``planning.max_rounds``, ``name``) and
+``VALUE`` a TOML value (``3``, ``true``, ``["test"]``, ``"text"``; anything that is
+not valid TOML is taken as a plain string; an empty VALUE removes the key, so its
+default applies: ``--set eval.dataset_run= --set eval.dataset_dir=datasets/x``).
+Overrides are applied to the parsed
+file before validation, so they are checked like the file; relative paths given
+on the command line resolve against the current directory. ``run.json`` records
+the resulting config.
 """
 
 from __future__ import annotations
 
+import argparse
+import copy
 import dataclasses
 import ipaddress
 import re
 import tomllib
 import types
 import typing
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -739,8 +752,11 @@ class RunConfig:
         )
 
 
-def load_run_config(path: str | Path) -> RunConfig:
-    """Read and validate a run configuration from a TOML file."""
+def load_run_config(path: str | Path, overrides: Sequence[str] = ()) -> RunConfig:
+    """Read and validate a run configuration from a TOML file.
+
+    ``overrides`` are ``KEY=VALUE`` strings (``--set``), applied before validation.
+    """
     path = Path(path).expanduser().resolve()
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -749,9 +765,107 @@ def load_run_config(path: str | Path) -> RunConfig:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: invalid TOML: {exc}") from exc
     try:
+        data = apply_overrides(data, overrides)
         return run_config_from_dict(data, base_dir=path.parent)
     except ConfigError as exc:
-        raise ConfigError(f"{path}: {exc}") from exc
+        suffix = " (with --set " + ", ".join(overrides) + ")" if overrides else ""
+        raise ConfigError(f"{path}{suffix}: {exc}") from exc
+
+
+#: The value of an override that removes its key (``--set KEY=``).
+UNSET = object()
+
+_KEY_PART_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def parse_override(text: str) -> tuple[list[str], Any]:
+    """``"eval.limit=5"`` → ``(["eval", "limit"], 5)``; a value that is not TOML is a string.
+
+    An empty value gives :data:`UNSET` (remove the key).
+    """
+    key, sep, raw = text.partition("=")
+    keys = [part.strip() for part in key.split(".")]
+    if not sep or not all(_KEY_PART_RE.fullmatch(part) for part in keys):
+        raise ConfigError(
+            f"--set {text!r}: expected KEY=VALUE with a dotted KEY such as eval.limit"
+        )
+    raw = raw.strip()
+    if not raw:
+        return keys, UNSET
+    try:
+        value = tomllib.loads(f"value = {raw}")["value"]
+    except tomllib.TOMLDecodeError:
+        value = raw
+    return keys, value
+
+
+def apply_overrides(
+    data: dict[str, Any], overrides: Sequence[str], *, cwd: Path | None = None
+) -> dict[str, Any]:
+    """A copy of parsed TOML ``data`` with ``overrides`` applied (see :func:`parse_override`).
+
+    Relative paths in override values become absolute against ``cwd`` (default: the
+    current directory), not against the config file's directory.
+    """
+    if not overrides:
+        return data
+    data = copy.deepcopy(data)
+    base = (cwd or Path.cwd()).resolve()
+    for text in overrides:
+        keys, value = parse_override(text)
+        node = data
+        for part in keys[:-1]:
+            node = node.setdefault(part, {})
+            if not isinstance(node, dict):
+                raise ConfigError(f"--set {text!r}: {part} is not a table")
+        if value is UNSET:
+            node.pop(keys[-1], None)
+        else:
+            node[keys[-1]] = _absolute_paths(_field_type(keys), value, base)
+    return data
+
+
+def add_override_argument(parser: argparse.ArgumentParser) -> None:
+    """Add the shared ``--set KEY=VALUE`` option (``args.overrides``) to a CLI."""
+    parser.add_argument(
+        "--set",
+        dest="overrides",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a config value, e.g. --set eval.limit=5 (repeatable; VALUE is TOML)",
+    )
+
+
+def _field_type(keys: Sequence[str]) -> Any:
+    """The declared type of the ``RunConfig`` field at ``keys`` (None if there is none)."""
+    tp: Any = RunConfig
+    for part in keys:
+        tp = _optional_inner(tp)
+        if not dataclasses.is_dataclass(tp):
+            return None
+        tp = typing.get_type_hints(tp).get(part)
+        if tp is None:
+            return None
+    return tp
+
+
+def _optional_inner(tp: Any) -> Any:
+    if isinstance(tp, types.UnionType) or typing.get_origin(tp) is typing.Union:
+        args = [arg for arg in typing.get_args(tp) if arg is not type(None)]
+        return args[0] if len(args) == 1 else tp
+    return tp
+
+
+def _absolute_paths(tp: Any, value: Any, base: Path) -> Any:
+    tp = _optional_inner(tp)
+    if tp is Path and isinstance(value, str) and value:
+        path = Path(value).expanduser()
+        return str(path if path.is_absolute() else (base / path).resolve())
+    if typing.get_origin(tp) is tuple and isinstance(value, list):
+        (item_type, _ellipsis) = typing.get_args(tp)
+        return [_absolute_paths(item_type, v, base) for v in value]
+    return value
 
 
 def run_config_from_dict(data: dict[str, Any], *, base_dir: Path | None = None) -> RunConfig:

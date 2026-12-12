@@ -163,7 +163,7 @@ def format_answer(result: EngineAnswer) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from ragdoll.config import ConfigError, load_run_config
+    from ragdoll.config import ConfigError, add_override_argument, load_run_config
     from ragdoll.engine.service import SERVICE_ERRORS, open_service
 
     parser = argparse.ArgumentParser(
@@ -171,12 +171,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Answer a question from the knowledge graph with the local model.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     parser.add_argument("question")
     parser.add_argument("--json", action="store_true", help="print the full result as JSON")
     parser.add_argument("--verbose", action="store_true", help="show llama.cpp logs")
     args = parser.parse_args(argv)
     try:
-        config = load_run_config(args.config)
+        config = load_run_config(args.config, args.overrides)
         if config.engine is None:
             raise ConfigError("answering needs an [engine] section")
         with open_service(config, verbose=args.verbose) as service:

@@ -56,7 +56,14 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import Completion
-from ragdoll.config import ConfigError, PlanningConfig, RetrievalConfig, RunConfig, load_run_config
+from ragdoll.config import (
+    ConfigError,
+    PlanningConfig,
+    RetrievalConfig,
+    RunConfig,
+    add_override_argument,
+    load_run_config,
+)
 from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION, build_messages
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
 from ragdoll.engine.planner import Planner
@@ -313,9 +320,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Render a dataset as training conversations; replay its query traces.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     args = parser.parse_args(argv)
     try:
-        run_dir, ok = render(load_run_config(args.config))
+        run_dir, ok = render(load_run_config(args.config, args.overrides))
     except (ConfigError, DatasetError, RecordError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

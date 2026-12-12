@@ -28,7 +28,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from ragdoll.config import ConfigError, EngineConfig, load_run_config
+from ragdoll.config import ConfigError, EngineConfig, add_override_argument, load_run_config
 from ragdoll.knowledge import Chunk, KnowledgeGraph, KnowledgeGraphError, Source, load_kg
 
 #: File suffixes ingested from a directory.
@@ -251,9 +251,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Build the engine's knowledge graph and load it into the store.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     args = parser.parse_args(argv)
     try:
-        config = load_run_config(args.config)
+        config = load_run_config(args.config, args.overrides)
         if config.engine is None:
             raise ConfigError("ingestion needs an [engine] section")
         kg = build_engine_kg(config.engine, root=REPO_ROOT)

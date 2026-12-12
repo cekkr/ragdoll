@@ -192,7 +192,7 @@ def _interrupt(signum: int, frame: Any) -> None:
 def main(argv: list[str] | None = None) -> int:
     from dataclasses import replace
 
-    from ragdoll.config import ConfigError, load_run_config
+    from ragdoll.config import ConfigError, add_override_argument, load_run_config
     from ragdoll.engine.service import SERVICE_ERRORS, open_service
     from ragdoll.runs import create_run_dir
 
@@ -201,12 +201,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Serve the engine's JSON API on a local port.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     parser.add_argument("--host", help="override [serve] host")
     parser.add_argument("--port", type=int, help="override [serve] port (0: any free port)")
     parser.add_argument("--verbose", action="store_true", help="show llama.cpp logs")
     args = parser.parse_args(argv)
     try:
-        config = load_run_config(args.config)
+        config = load_run_config(args.config, args.overrides)
         if config.kind != "engine":
             raise ConfigError('serving needs kind = "engine"')
         settings = config.serve

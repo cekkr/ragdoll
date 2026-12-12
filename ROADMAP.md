@@ -21,7 +21,7 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 - [ ] CI: ruff + pytest on push — workflow added (`.github/workflows/ci.yml`, Python 3.11 and 3.14); tick after its first green run on GitHub.
 - [?] Commit/branch conventions.
 - [?] Thinking-mode policy: the reference model's reasoning block is off unless `enable_thinking`; under greedy decoding it runs past 1,000 tokens. Decide per task type whether training data and the engine use it, and which sampling settings apply.
-- [ ] Optional: CLI overrides for run-config values (e.g. `--set inference.n_ctx=2048`) once a second command needs them.
+- [x] CLI overrides for run-config values: `--set KEY=VALUE` on every CLI (TOML values, validated like the file, `KEY=` removes a key; 2026-12-12).
 
 ## Phase 1 — Data model and dataset pipeline (`ragdoll.dataset`)
 

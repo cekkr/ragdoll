@@ -27,7 +27,13 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import config as config_module
-from ragdoll.config import ConfigError, DatasetConfig, RunConfig, load_run_config
+from ragdoll.config import (
+    ConfigError,
+    DatasetConfig,
+    RunConfig,
+    add_override_argument,
+    load_run_config,
+)
 from ragdoll.dataset import synthetic, worlds
 from ragdoll.dataset.importers import ImportFailed, import_records
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest
@@ -131,9 +137,10 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m ragdoll.dataset.build", description="Build a dataset from a KG."
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     args = parser.parse_args(argv)
     try:
-        run_dir, ok = build(load_run_config(args.config))
+        run_dir, ok = build(load_run_config(args.config, args.overrides))
     except (ConfigError, KnowledgeGraphError, ImportFailed) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

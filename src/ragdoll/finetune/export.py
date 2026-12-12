@@ -53,6 +53,7 @@ from ragdoll.config import (
     ExportConfig,
     InferenceConfig,
     RunConfig,
+    add_override_argument,
     load_run_config,
 )
 from ragdoll.finetune.sft import SFT_REPORT, TEMPLATE_FILE
@@ -269,9 +270,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Merge a LoRA adapter, convert and quantize to GGUF, and verify it.",
     )
     parser.add_argument("config", type=Path)
+    add_override_argument(parser)
     args = parser.parse_args(argv)
     try:
-        run_dir, ok = run(load_run_config(args.config))
+        run_dir, ok = run(load_run_config(args.config, args.overrides))
     except (
         ConfigError,
         ExportError,

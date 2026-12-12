@@ -30,7 +30,7 @@ from ragdoll.backends.gguf import (
     GGUFModel,
     ModelLoadError,
 )
-from ragdoll.config import ConfigError, RunConfig, load_run_config
+from ragdoll.config import ConfigError, RunConfig, add_override_argument, load_run_config
 from ragdoll.runs import create_run_dir, write_json
 
 DEFAULT_CONFIG = paths.REPO_ROOT / "configs" / "gguf-smoke.toml"
@@ -132,10 +132,11 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m ragdoll.smoke", description="Smoke test of local GGUF inference."
     )
     parser.add_argument("config", nargs="?", type=Path, default=DEFAULT_CONFIG)
+    add_override_argument(parser)
     parser.add_argument("--verbose", action="store_true", help="show llama.cpp logs")
     args = parser.parse_args(argv)
     try:
-        config = load_run_config(args.config)
+        config = load_run_config(args.config, args.overrides)
         return run(config, verbose=args.verbose)
     except (ConfigError, ModelLoadError, BackendUnavailableError) as exc:
         print(f"error: {exc}", file=sys.stderr)
