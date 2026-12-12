@@ -47,13 +47,15 @@ from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel
 from ragdoll.config import ConfigError, RunConfig, TeacherConfig, load_run_config
 from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, extract_citations
 from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, locate_dataset
-from ragdoll.knowledge import Chunk, KnowledgeGraph
+from ragdoll.knowledge import KnowledgeGraph
 from ragdoll.records import PATCH_FORMAT_VERSION, SPLITS, Record, RecordError
 from ragdoll.runs import create_run_dir, latest_run, model_state, write_json
 
 GENERATOR = "ragdoll.dataset.teacher"
-#: Version of the teacher prompts and checks; part of every patch reason.
-TEACHER_PROMPT_VERSION = "1"
+#: Version of the teacher prompts and checks; part of every patch reason. 2: cited facts
+#: (KQA Pro answers) are listed under "Excerpts" as ``[id] subject | predicate | value``;
+#: prompts with cited chunks only (MuSiQue) are unchanged.
+TEACHER_PROMPT_VERSION = "2"
 #: Version of the acceptance checks (``check_question``, ``check_answer``).
 TEACHER_CHECKS_VERSION = "3"
 PATCHES_FILE = "patches.jsonl"
@@ -218,14 +220,29 @@ def question_messages(record: Record) -> list[dict[str, str]]:
     ]
 
 
-def cited_excerpts(record: Record) -> list[Chunk]:
+def cited_lines(record: Record) -> list[str]:
+    """The record's cited chunks and facts as ``[id] text`` lines, in citation order.
+
+    A fact reads ``subject | predicate | value`` with entity names, so the rewrite
+    can use the same names as the draft.
+    """
     graph = record_graph(record)
     chunks = {c.id: c for c in graph.chunks}
-    return [chunks[c] for c in record.citations if c in chunks]
+    facts = {f.id: f for f in graph.facts}
+    names = {e.id: e.name for e in graph.entities}
+    lines = []
+    for cid in record.citations:
+        if cid in chunks:
+            lines.append(f"[{cid}] {chunks[cid].text}")
+        elif cid in facts:
+            fact = facts[cid]
+            value = fact.value if fact.value is not None else names[str(fact.object)]
+            lines.append(f"[{cid}] {names[fact.subject]} | {fact.predicate} | {value}")
+    return lines
 
 
 def answer_messages(record: Record) -> list[dict[str, str]]:
-    excerpts = "\n".join(f"[{c.id}] {c.text}" for c in cited_excerpts(record))
+    excerpts = "\n".join(cited_lines(record))
     user = (
         f"Question: {record.question}\n\nExcerpts:\n{excerpts}\n\n"
         f"Draft answer: {record.answer}\n\nRewritten answer:"
@@ -407,7 +424,7 @@ def check_answer(record: Record, text: str) -> list[str]:
     missing = [k for k in record.answer_keys if normalize(k) not in lowered]
     if missing:
         problems.append(f"answer keys missing: {missing}")
-    allowed = " ".join([record.question, record.answer, *(c.text for c in cited_excerpts(record))])
+    allowed = " ".join([record.question, record.answer, *cited_lines(record)])
     unsupported = [
         w for w in _unsupported(re.sub(r"\[[^\]]*\]", " ", text), allowed) if w.lower() not in _STOP
     ]

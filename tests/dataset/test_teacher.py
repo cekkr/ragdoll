@@ -311,3 +311,22 @@ def test_reuse_run_rechecks_recorded_replies(monkeypatch, tmp_path):
     )
     assert len(report["asked_model"]) == 1 and len(asked) == 1 and "Dovar" in asked[0]
     assert report["author"] == "agent:b"
+
+
+def test_answer_prompt_lists_cited_chunks_and_facts():
+    record = musique_record()
+    chunks = {c.id: c.text for c in record.trace.graph.chunks}
+    # MuSiQue prompts are what they were with prompt version 1: the cited chunks' text.
+    expected = "\n".join(f"[{c}] {chunks[c]}" for c in record.citations)
+    assert (
+        f"Excerpts:\n{expected}\n\nDraft answer:" in teacher.answer_messages(record)[1]["content"]
+    )
+
+    kqapro = paths.REPO_ROOT / "tests" / "data" / "kqapro-sample" / "train.json"
+    records = import_records(ImportConfig(format="kqapro", path=kqapro))[0]
+    record = next(r for r in records if r.question.startswith("Which city is the capital"))
+    assert teacher.kind_of(record) == "answer"
+    prompt = teacher.answer_messages(record)[1]["content"]
+    assert "Excerpts:\n[f-q2-capital-q4] Republic of Ostara | capital | Saltholm\n" in prompt
+    good = "Saltholm is the capital of the Republic of Ostara [f-q2-capital-q4]."
+    assert teacher.check_answer(record, good) == []
