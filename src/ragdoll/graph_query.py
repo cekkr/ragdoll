@@ -24,8 +24,9 @@ Operations:
 
 * ``branch``    — the steps a procedure goes to when ``condition`` holds: the
   targets of its conditional transitions whose ``when`` text best matches
-  ``condition`` (word overlap, comparison words such as "above" and "below"
-  kept; ``ragdoll.engine.query``).
+  ``condition`` (a value the condition states is compared with thresholds in
+  the same unit, ``ragdoll.engine.conditions``; otherwise word overlap,
+  comparison words such as "above" and "below" kept; ``ragdoll.engine.query``).
 
 ``path`` and ``branch`` are for direct callers (``/v1/query``, retrieval code); the planner does
 not offer it to the model (``ragdoll.planning.PLAN_OPS``).

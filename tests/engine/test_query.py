@@ -121,8 +121,12 @@ def test_run_queries_json(store):
     ("condition", "target", "score"),
     [
         ("the pressure is above 5 kPa", "p-replace-seal.s3", 1.0),
-        ("Pressure reads 3 kPa, below the limit", "p-replace-seal.s4", 0.6),
         ("pressure 5 kPa or below", "p-replace-seal.s4", 1.0),
+        # A stated reading is compared with the thresholds, not matched by words.
+        ("Pressure reads 3 kPa, below the limit", "p-replace-seal.s4", 1.0),
+        ("the PS-4 reads 7 kPa", "p-replace-seal.s3", 0.5),
+        ("pressure is 7.5 kPa", "p-replace-seal.s3", 1.0),
+        ("pressure is 5 kPa", "p-replace-seal.s4", 1.0),
     ],
 )
 def test_branch_follows_the_matching_condition(store, condition, target, score):
@@ -162,3 +166,47 @@ def test_match_branches_keeps_comparison_words():
     }
     assert match_branches(record, "the level is high") == [("s1", "s2", 1.0)]
     assert match_branches(record, "otherwise") == [("s1", "s3", 1.0)]
+
+
+def test_match_branches_compares_numbers():
+    from ragdoll.engine.query import match_branches
+
+    record = {
+        "steps": [
+            {
+                "id": "s1",
+                "next": [
+                    {"to": "s2", "when": "the level is above 2 m"},
+                    {"to": "s3", "when": "otherwise"},
+                ],
+            },
+            {
+                "id": "s2",
+                "next": [
+                    {"to": "s4", "when": "the temperature is 40 °C or more"},
+                    {"to": "s5", "when": "the temperature is below 40 °C"},
+                ],
+            },
+            {
+                "id": "s3",
+                "next": [
+                    {"to": "s4", "when": "the flow is at least 3 m"},
+                    {"to": "s5", "when": "the flow is under 3 m"},
+                ],
+            },
+            {"id": "s4"},
+            {"id": "s5"},
+        ]
+    }
+    assert match_branches(record, "the level reads 2.5 m") == [("s1", "s2", 1.0)]
+    # Every threshold of the step fails: its otherwise branch.
+    assert match_branches(record, "the level reads 1 m") == [("s1", "s3", 1.0)]
+    # Units pick the step, the reading the branch (0.5: "temperature" is not said).
+    assert match_branches(record, "it reads 41 °C") == [("s2", "s4", 0.5)]
+    assert match_branches(record, "the temperature reads 41 °C") == [("s2", "s4", 1.0)]
+    # The same unit in two steps: the words the condition shares pick one.
+    assert match_branches(record, "the flow reads 1 m") == [("s3", "s5", 1.0)]
+    # A different unit decides nothing, and no word matches.
+    assert match_branches(record, "it reads 41 bar") == []
+    # A threshold in the condition is matched by words, as before.
+    assert match_branches(record, "temperature below 40 °C") == [("s2", "s5", 1.0)]

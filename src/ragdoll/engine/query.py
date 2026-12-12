@@ -19,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from ragdoll.engine.conditions import COMPARISON_WORDS, parse_constraint, parse_reading
 from ragdoll.engine.store import GraphStore, NodeRecord
 from ragdoll.engine.text import terms, tokens
 from ragdoll.graph_query import (
@@ -97,21 +98,48 @@ def condition_words(text: str) -> set[str]:
 def match_branches(record: Mapping[str, Any], condition: str) -> list[tuple[str, str, float]]:
     """``(from step, to step, score)`` of a procedure record's best-matching transitions.
 
-    Score = share of the transition's ``when`` words found in ``condition``;
-    every conditional transition with the highest score (> 0) is returned, in
-    step order. ``otherwise`` matches only a condition that says "otherwise".
+    When ``condition`` states a value (``parse_reading``: "pressure reads 3 kPa")
+    and a transition's ``when`` a threshold in the same unit (``parse_constraint``:
+    "the pressure is above 5 kPa"), the numbers decide: a threshold the value
+    fails is never returned, one it meets scores 0.5 plus half the share of the
+    ``when``'s other words ("pressure") found in ``condition`` (1.0 without
+    such words). If every threshold of a step fails, its ``otherwise``
+    transition scores what the best of them would have (so a reading about
+    another gauge in the same unit does not take it). Any other transition
+    scores the share of its ``when`` words found in ``condition`` (comparison
+    words such as "above" count). Every transition with the highest score (> 0) is returned, in step
+    order. ``otherwise`` also matches a condition that says "otherwise".
     """
     wanted = condition_words(condition)
+    reading = parse_reading(condition)
     found = []
     for step in record.get("steps", ()):
+        verdicts = []
+        otherwise = None
         for transition in step.get("next", ()):
             when = transition.get("when")
             if not when:
                 continue
             words = condition_words(when)
+            if words == {"otherwise"}:
+                otherwise = transition["to"]
+            constraint = parse_constraint(when) if reading is not None else None
+            verdict = constraint.decide(reading) if constraint is not None else None
+            if constraint is not None and verdict is not None:
+                unit = set(tokens(constraint.unit or ""))
+                about = {w for w in words - COMPARISON_WORDS - unit if not w[0].isdigit()}
+                score = round(0.5 + (len(about & wanted) / len(about) if about else 1.0) / 2, 4)
+                verdicts.append((verdict, score))
+                if verdict:
+                    found.append((step["id"], transition["to"], score))
+                continue
             score = len(words & wanted) / len(words) if words else 0.0
             if score > 0:
                 found.append((step["id"], transition["to"], round(score, 4)))
+        if otherwise is not None and verdicts and not any(v for v, _ in verdicts):
+            score = 1.0 if "otherwise" in wanted else max(s for _, s in verdicts)
+            found = [f for f in found if (f[0], f[1]) != (step["id"], otherwise)]
+            found.append((step["id"], otherwise, score))
     best = max((s for _, _, s in found), default=0.0)
     return [f for f in found if f[2] == best]
 
