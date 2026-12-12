@@ -2,6 +2,7 @@
 
     python -m ragdoll.dataset.requests LOG [LOG ...] [--out FILE]
         [--reason NAME ...] [--limit N]
+        [--drafts FILE --kg ENGINE_KG_JSON --author human:NAME]
 
 ``LOG`` is a ``requests.jsonl`` written by the chat CLI or the HTTP API
 (``ragdoll.engine.service``), or the run directory holding it. Every request
@@ -29,12 +30,24 @@ test, and curates a new dataset version. Request logs can hold personal data
 typed by users: the worklist copies questions and answers, so treat it like
 the logs (never committed, checked before sharing).
 
-Exit status: 0 written, 2 unreadable log.
+``--drafts FILE`` also writes one draft ``add`` patch per entry that has a
+context (:func:`draft_patch`): a ``train`` record with the question, the
+context the engine assembled (rebuilt from ``--kg``, the engine graph, e.g.
+the ``kg.json`` that ``python -m ragdoll.engine.ingest`` writes for the same
+config), the model's answer and valid citations, and a ``review`` object
+saying what went wrong. ``review`` is not a patch key, so ``curate`` refuses
+the file until a reviewer has corrected the record (answer, citations,
+answer keys, task type) and deleted ``review`` from each line they keep:
+nothing a model got wrong reaches a dataset unread. Entries whose context
+items are not in the graph (another graph version) get no draft.
+
+Exit status: 0 written, 2 unreadable log or graph.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -43,10 +56,14 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT
+from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle
+from ragdoll.knowledge import KnowledgeGraph, load_kg
+from ragdoll.records import PATCH_FORMAT_VERSION, RECORD_SCHEMA_VERSION
 
 #: File name the engine service writes (``ragdoll.engine.service.REQUESTS_FILE``).
 REQUESTS_FILE = "requests.jsonl"
+GENERATOR = "ragdoll.dataset.requests"
+GENERATOR_VERSION = "1"
 REASONS = (
     "error",
     "refused",
@@ -165,6 +182,66 @@ def worklist(
     return list(entries.values()), summary
 
 
+def draft_patch(item: dict[str, Any], kg: KnowledgeGraph, author: str) -> dict[str, Any] | None:
+    """A draft ``add`` patch for one worklist entry (``None``: nothing to draft).
+
+    The record is a starting point, not a valid record: a reviewer writes the
+    answer, keeps the right citations, adds answer keys and picks the task
+    type, then removes ``review``.
+    """
+    items = [i for i in item.get("context_items") or () if i in kg]
+    if not items or len(items) != len(item["context_items"]):
+        return None
+    context = ContextBundle.from_graph(kg, items)
+    answer = str(item.get("answer") or "")
+    citations = [c for c in item.get("citations") or () if c in context.citable_ids()]
+    request_id = str(item.get("request_id") or "")
+    digest = hashlib.sha256(_key(str(item["question"])).encode()).hexdigest()[:12]
+    record = {
+        "schema_version": RECORD_SCHEMA_VERSION,
+        "id": f"rq.{digest}",
+        "task_type": "fact_qa",
+        "split": "train",
+        "group": f"request-{digest}",
+        "question": item["question"],
+        "answer": "" if is_refusal(answer) else answer,
+        "answerable": True,
+        "citations": citations,
+        "answer_keys": [],
+        "steps": [],
+        "context": context.to_dict(),
+        "provenance": {
+            "generator": GENERATOR,
+            "generator_version": GENERATOR_VERSION,
+            "source": f"request:{request_id}",
+            "licence": " AND ".join(sorted({s.licence for s in context.graph.sources})) or "none",
+            "params": {"graph": f"{kg.id}@{kg.version}"},
+            "teacher_model": None,
+            "prompt_version": None,
+            "lineage": [],
+        },
+    }
+    return {
+        "format": PATCH_FORMAT_VERSION,
+        "patch": f"rq-{request_id or digest}",
+        "op": "add",
+        "author": author,
+        "reason": "engine request " + (request_id or "?") + ": " + ", ".join(item["reasons"]),
+        "record": record,
+        "review": {
+            "reasons": item["reasons"],
+            "model_answer": answer,
+            "invalid_citations": item.get("invalid_citations", []),
+            "planning_errors": item.get("planning_errors", []),
+            "todo": (
+                "write the correct answer citing context ids, set answer_keys and task_type "
+                "(or answerable false, task_type unanswerable and the refusal sentence when "
+                "the context cannot answer), then delete this review object"
+            ),
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m ragdoll.dataset.requests",
@@ -176,14 +253,26 @@ def main(argv: list[str] | None = None) -> int:
         "--reason", action="append", choices=REASONS, help="only these reasons (repeatable)"
     )
     parser.add_argument("--limit", type=int, help="at most this many entries")
+    parser.add_argument("--drafts", type=Path, help="also write draft add patches here")
+    parser.add_argument("--kg", type=Path, help="engine graph (KG JSON) for --drafts")
+    parser.add_argument("--author", help="patch author for --drafts, e.g. human:NAME")
     args = parser.parse_args(argv)
+    if args.drafts and not (args.kg and args.author):
+        parser.error("--drafts needs --kg and --author")
     try:
         items, summary = worklist(args.logs, tuple(args.reason or REASONS))
-    except RequestLogError as exc:
+        kg = load_kg(args.kg) if args.drafts else None
+    except (RequestLogError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.limit is not None:
         items = items[: max(args.limit, 0)]
+    if args.drafts and kg is not None:
+        drafts = [d for i in items if (d := draft_patch(i, kg, args.author)) is not None]
+        args.drafts.write_text(
+            "".join(json.dumps(d, ensure_ascii=False) + "\n" for d in drafts), encoding="utf-8"
+        )
+        summary["drafts"] = len(drafts)
     text = "".join(json.dumps(i, ensure_ascii=False, sort_keys=True) + "\n" for i in items)
     if args.out:
         args.out.write_text(text, encoding="utf-8")

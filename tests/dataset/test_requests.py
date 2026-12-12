@@ -100,3 +100,51 @@ def test_cli(log, tmp_path, capsys):
     bad.write_text("{not json}\n")
     assert requests.main([str(bad)]) == 2
     assert "bad.jsonl:1: invalid JSON" in capsys.readouterr().err
+
+
+def test_drafts_must_be_reviewed_before_they_apply(log, toy_engine_config, tmp_path, capsys):
+    from ragdoll.dataset.curate import PatchError, apply_patches, read_patches
+    from ragdoll.engine.ingest import build_engine_kg
+    from ragdoll.knowledge import save_kg
+    from ragdoll.paths import REPO_ROOT
+    from ragdoll.records import Record
+
+    kg = build_engine_kg(toy_engine_config.engine, root=REPO_ROOT)
+    kg_path = tmp_path / "kg.json"
+    save_kg(kg, kg_path)
+    drafts = tmp_path / "drafts.jsonl"
+    args = [str(log), "--drafts", str(drafts), "--kg", str(kg_path), "--author", "human:test"]
+    assert requests.main(args) == 0
+    assert json.loads(capsys.readouterr().err)["drafts"] == 4  # the failed request has no context
+    lines = [json.loads(line) for line in drafts.read_text().splitlines()]
+    refused = next(d for d in lines if d["review"]["reasons"] == ["refused"])
+    assert refused["record"]["answer"] == ""  # the refusal is not kept as an answer
+    assert refused["review"]["model_answer"].startswith("The context does not contain")
+    bad = next(d for d in lines if d["review"]["invalid_citations"])
+    assert bad["record"]["citations"] == []  # f-not-there is not in the context
+    # Unreviewed drafts never reach curation.
+    with pytest.raises(PatchError, match="review"):
+        read_patches(drafts)
+    # A reviewer fixes one and removes the review object.
+    fixed = dict(refused)
+    del fixed["review"]
+    context = refused["record"]["context"]["items"]
+    flow = next(i for i in context if i == "f-p2-flow")
+    fact = kg.node(flow)
+    fixed["record"] = {
+        **refused["record"],
+        "answer": f"The rated flow of Pump P2 is {fact.value} [{flow}].",
+        "citations": [flow],
+        "answer_keys": [fact.value],
+    }
+    reviewed = tmp_path / "reviewed.jsonl"
+    reviewed.write_text(json.dumps(fixed) + "\n")
+    records, statuses = apply_patches([], read_patches(reviewed))
+    assert [s["status"] for s in statuses] == ["applied"]
+    (record,) = records
+    assert isinstance(record, Record) and record.split == "train"
+    assert record.provenance.generator == "ragdoll.dataset.requests"
+    assert record.provenance.lineage[0]["author"] == "human:test"
+    # Drafts need a graph and an author.
+    with pytest.raises(SystemExit):
+        requests.main([str(log), "--drafts", str(drafts)])
