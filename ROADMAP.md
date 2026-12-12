@@ -106,7 +106,7 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 - [x] Query-trace training records: `query_trace` records with planning replies, rendered by replaying them through `Planner.plan`; the query JSON schema moved to the shared `ragdoll.graph_query`. Training on them is phase 2. (The untrained model sometimes repeats a satisfied query instead of following the next hop.)
 - [ ] Conversation memory (follow-up questions), streaming responses, concurrent requests (several model instances or a batched server) — only if a use case needs them.
 - [ ] Authentication and TLS before the API is exposed beyond loopback. Done: bearer-token authentication, `[serve] token_env` (the token from the environment, ≥ 16 characters; a non-loopback host requires it; 2026-12-12). Missing: TLS (today: a TLS-terminating proxy in front), several tokens or scopes.
-- [ ] Measure planning with the cheetah store and on a real domain; tune `[planning]` on a validation split.
+- [ ] Measure planning with the cheetah store and on a real domain; tune `[planning]` on a validation split. Cheetah done 2026-12-12 on the toy data: with 2 planning rounds both stores reach answer and context recall 1.0 on test and validation (cheetah without planning: test 0.89, multi-hop 0.5); see `AGENTS.md`. Missing: a real domain.
 
 ## Phase 5 — Continuous improvement
 
