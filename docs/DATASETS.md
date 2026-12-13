@@ -110,6 +110,25 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 
 `[curate.select]` keeps a stratified subset (`ragdoll.dataset.select`: worlds 35%, MuSiQue 45%, KQA Pro 20% with relation and comparison questions capped at 5% and 4%), and `python -m ragdoll.dataset.release` copies a validated, fully replayed dataset into `datasets/<name>-v<n>/`, the only data the repository commits. Each release has a hand-written data card (`README.md`). The first release, `datasets/agentic-1k-v2`, is built by `configs/agentic-mix.toml` … `agentic-1k-select.toml` → `agentic-1k-recheck.toml` (the replies of the original `agentic-1k-teacher` run, re-checked; the model is asked only for records whose text changed) → `agentic-1k.toml` → `agentic-1k-render.toml` → `release`. Since KQA Pro joined `agentic-mix.toml` (2026-12-12) these configs build a different mix and selection; `agentic-1k-v2` came from them at its publishing commit (`release.json`), so a next release is a new name, never a rebuild of v2. They built [`datasets/agentic-1k-v3`](../datasets/agentic-1k-v3) at its publishing commit (2026-12-12, with KQA Pro; review patch `datasets/patches/agentic-1k-v3-review.jsonl`); the next release after it is again a new name.
 
+## Expanding an existing dataset
+
+`[curate.expand]` draws additional train and validation records from a validated
+candidate pool. Pin `pool_dir`, `pool_version` and the desired `multiplier`.
+The curator verifies the SHA-256 of both pool inputs and preserves existing
+record IDs, questions and splits. It excludes existing IDs, duplicate base
+questions, conflicting leakage groups and MuSiQue twins. The same source and
+pattern quotas as `[curate.select]` govern the additions. A split with too few
+eligible records fails before the new dataset is written. Each addition has
+patch lineage and the manifest records the pool version, hashes and selection.
+The parent supplies the test split and the pool test file is never read.
+
+[`agentic-3x.toml`](../configs/agentic-3x.toml) expands `agentic-1k-enriched`
+using the archived `agentic-curated` run `709c4e4dd98e51ad`. The pool contains
+fictional worlds and examples converted from the official MuSiQue and KQA Pro
+training files. The archive was built with `agentic-mix.toml`, rendered with
+`agentic-render.toml`, and repaired with `agentic-curate.toml`. The expansion
+adds 2,248 records and keeps the v3 test split of 200 records byte-identical.
+
 ## Next sources (not implemented)
 
 Ordered plan and source references with licence status: [`DATASETS_NEXT.md`](DATASETS_NEXT.md).

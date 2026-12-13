@@ -334,8 +334,16 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     settings = config.train
     sft_dir = locate_sft(settings)
     report, splits = load_sft(sft_dir)
-    if settings.early_stopping_patience and not splits.get("validation"):
+    train = splits["train"]
+    validation = splits.get("validation", [])
+    accumulation = settings.grad_accumulation
+    steps_per_epoch = math.ceil(len(train) / accumulation)
+    total_steps = settings.max_steps or max(1, math.ceil(settings.epochs * steps_per_epoch))
+    min_stop_step = math.ceil(settings.early_stopping_min_epochs * len(train) / accumulation)
+    if settings.early_stopping_patience and not validation:
         raise TrainError("train early stopping requires a non-empty SFT validation split")
+    if settings.early_stopping_patience and min_stop_step > total_steps:
+        raise TrainError("early stopping minimum epochs exceed the planned training steps")
     base_dir = settings.base_model_dir or paths.reference_model_dir()
     device = pick_device(settings.device)
     random.seed(config.seed)
@@ -375,11 +383,6 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     common["parameters"] = total_params
     common["load_seconds"] = round(time.time() - started, 1)
 
-    train = splits["train"]
-    validation = splits.get("validation", [])
-    accumulation = settings.grad_accumulation
-    steps_per_epoch = math.ceil(len(train) / accumulation)
-    total_steps = settings.max_steps or max(1, math.ceil(settings.epochs * steps_per_epoch))
     warmup = int(total_steps * settings.warmup_ratio)
     optimizer = torch.optim.AdamW(
         [p for p in model.parameters() if p.requires_grad],
@@ -468,7 +471,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     else:
                         stale_checks += 1
                     entry["checks_without_improvement"] = stale_checks
-                    if stale_checks >= settings.early_stopping_patience and step < total_steps:
+                    if (
+                        stale_checks >= settings.early_stopping_patience
+                        and min_stop_step <= step < total_steps
+                    ):
                         stop_reason = "validation_plateau"
                         entry["stop_reason"] = stop_reason
             log.write(json.dumps(entry) + "\n")
@@ -488,6 +494,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             "steps_planned": total_steps,
             "stop_reason": stop_reason,
             "steps_per_epoch": steps_per_epoch,
+            "min_stop_step": min_stop_step,
             "warmup_steps": warmup,
             "best_validation_loss": best,
             "best_step": best_step,

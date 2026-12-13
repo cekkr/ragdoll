@@ -1,0 +1,15 @@
+name = "agentic-3x-sft"
+kind = "finetune"
+seed = 11
+
+[sft]
+dataset_run = "agentic-3x"
+retrieved_answers = true
+gold_answers = true
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+max_rounds = 5

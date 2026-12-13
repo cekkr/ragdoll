@@ -43,7 +43,8 @@ import argparse
 import dataclasses
 import json
 import sys
-from collections.abc import Iterable, Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,9 @@ from typing import Any
 from ragdoll.config import (
     ConfigError,
     CurateConfig,
+    ExpandConfig,
     RunConfig,
+    SelectConfig,
     WorldsConfig,
     add_override_argument,
     config_to_dict,
@@ -59,7 +62,7 @@ from ragdoll.config import (
 )
 from ragdoll.dataset import worlds
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
-from ragdoll.dataset.select import select_records
+from ragdoll.dataset.select import diversity_key, select_records
 from ragdoll.dataset.synthetic import assign_split
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
@@ -302,6 +305,82 @@ def world_patches(
     return patches
 
 
+def expand_patches(
+    records: Sequence[Record], config: ExpandConfig, seed: int
+) -> tuple[list[Patch], dict[str, Any]]:
+    """Select additions while preserving base records and candidate split assignments."""
+    pool = locate_dataset(config.pool_dir, None)
+    manifest = load_manifest(pool)
+    if manifest.get("dataset_version") != config.pool_version:
+        raise PatchError(f"{pool}: expected pool dataset version {config.pool_version}")
+    if not manifest.get("validation", {}).get("ok", False):
+        raise PatchError(f"{pool}: pool failed dataset validation")
+
+    counts = Counter(record.split for record in records)
+    base_ids = {record.id for record in records}
+    group_split = {record.group: record.split for record in records}
+    used_twins = {key for record in records if (key := diversity_key(record)) is not None}
+    used_questions = {" ".join(record.question.casefold().split()) for record in records}
+    patches = []
+    selections = {}
+    for split in ("train", "validation"):
+        count = counts[split] * (config.multiplier - 1)
+        if not count:
+            continue
+        path = split_path(pool, split)
+        if not path.is_file() or file_sha256(path) != manifest.get("files", {}).get(split, {}).get(
+            "sha256"
+        ):
+            raise PatchError(f"{path}: missing pool split or SHA-256 mismatch")
+        candidates = [
+            record
+            for record in read_records(path)
+            if record.split == split
+            and record.id not in base_ids
+            and group_split.get(record.group, split) == split
+            and diversity_key(record) not in used_twins
+            and " ".join(record.question.casefold().split()) not in used_questions
+        ]
+        selected, summary = select_records(
+            candidates,
+            SelectConfig(
+                size=count,
+                seed=seed,
+                train_share=float(split == "train"),
+                validation_share=float(split == "validation"),
+                test_share=0,
+            ),
+        )
+        if len(selected) != count:
+            raise PatchError(f"{pool}: {split} needs {count} additions, found {len(selected)}")
+        selections[split] = summary
+        for record in selected:
+            patches.append(
+                Patch(
+                    "[curate.expand]",
+                    len(patches) + 1,
+                    {
+                        "format": PATCH_FORMAT_VERSION,
+                        "patch": f"expand-add.{record.id}",
+                        "op": "add",
+                        "author": GENERATOR,
+                        "reason": "Add a stratified record from a validated dataset pool.",
+                        "record": record.to_dict(),
+                    },
+                )
+            )
+            used_questions.add(" ".join(record.question.casefold().split()))
+            group_split[record.group] = split
+            if (key := diversity_key(record)) is not None:
+                used_twins.add(key)
+    return patches, {
+        "pool_version": config.pool_version,
+        "pool_splits": {split: manifest["files"][split]["sha256"] for split in selections},
+        "multiplier": config.multiplier,
+        "selections": selections,
+    }
+
+
 def curate(config: RunConfig) -> tuple[Path, bool]:
     """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
     if config.curate is None:
@@ -331,6 +410,9 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             {record.group for record in records},
         )
         patches = [*generated, *patches]
+    expansion = None
+    if settings.expand is not None:
+        patches, expansion = expand_patches(records, settings.expand, config.seed)
     curated, statuses = apply_patches(records, patches)
     selection = None
     if settings.select is not None:
@@ -358,6 +440,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             "applied": applied,
             "rejected": len(statuses) - applied,
             **({"select": selection} if selection is not None else {}),
+            **({"expand": expansion} if expansion is not None else {}),
         },
     ]
     if settings.worlds is not None:

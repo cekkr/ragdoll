@@ -153,3 +153,48 @@ def test_curated_worlds_keep_the_test_split_and_add_citation_distractors(dataset
         )
         for r in added
     )
+
+
+def test_curate_expansion_preserves_base_and_verifies_pool(dataset_dir):
+    settings = {"base_dir": str(dataset_dir), "allowed_licences": ["Apache-2.0"]}
+    pool, ok = curate.curate(
+        run_config_from_dict(
+            {
+                "name": "pool",
+                "kind": "dataset",
+                "seed": 2,
+                "curate": {
+                    **settings,
+                    "worlds": {"start_index": 100, "count": 30},
+                    "worlds_validation_fraction": 0.4,
+                },
+            }
+        )
+    )
+    assert ok
+    version = json.loads((pool / "manifest.json").read_text())["dataset_version"]
+    config = run_config_from_dict(
+        {
+            "name": "expanded",
+            "kind": "dataset",
+            "seed": 2,
+            "curate": {**settings, "expand": {"pool_dir": str(pool), "pool_version": version}},
+        }
+    )
+    split_path(pool, "test").unlink()
+    out, ok = curate.curate(config)
+    assert ok
+    assert split_path(out, "test").read_bytes() == split_path(dataset_dir, "test").read_bytes()
+    for split in ("train", "validation"):
+        base = read_records(split_path(dataset_dir, split))
+        expanded = read_records(split_path(out, split))
+        assert len(expanded) == 3 * len(base)
+        assert expanded[: len(base)] == base
+        assert all(
+            r.provenance.lineage[-1]["file"] == "[curate.expand]" for r in expanded[len(base) :]
+        )
+
+    with split_path(pool, "validation").open("a") as stream:
+        stream.write("\n")
+    with pytest.raises(PatchError, match="SHA-256 mismatch"):
+        curate.curate(config)

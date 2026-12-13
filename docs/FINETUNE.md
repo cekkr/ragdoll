@@ -123,6 +123,34 @@ five model planning rounds for both models. It passed the gate.
 
 The server stores all comparison reports in `runs/rocm-enriched/`.
 
+## Threefold dataset ROCm run
+
+With the verified pool archive from [dataset expansion](DATASETS.md#expanding-an-existing-dataset)
+and the enriched dataset in `runs/dataset`, run:
+
+```bash
+.venv/bin/python -m ragdoll.dataset.curate configs/agentic-3x.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/agentic-3x-sft.toml
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-3x-train.toml --check \
+    --set name=agentic-3x-check --set train.grad_accumulation=1
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-3x-train.toml
+```
+
+The expanded dataset has 2,802 training and 570 validation records. SFT adds
+gold-context answers when that view contains every citation and differs from
+the replay and retrieved views. Every added answer is from a training trace.
+The trainer checks validation loss every 100 optimizer steps and can stop on
+a plateau once it has seen a full pass of the SFT examples. The schedule caps
+training at 1.35 passes and export uses the adapter with the lowest observed
+validation loss.
+
+Pass `--set export.train_run=agentic-3x-train` and a new export name to
+`agentic-1k-export.toml`. Compare the export on v3 with the previous enriched
+model, the quantization-matched control and the reference GGUF. For retrieval,
+run `agentic-1k-retrieval-validation.toml` with `--set eval.dataset_run=agentic-3x`
+for both fine-tuned models and preserve identical settings. The retrieval-only
+grid measures evidence coverage independently of the models' answers.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:

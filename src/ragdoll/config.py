@@ -328,6 +328,19 @@ class TeacherConfig:
 
 
 @dataclass(frozen=True)
+class ExpandConfig:
+    """Add stratified train and validation records from a verified candidate pool."""
+
+    pool_dir: Path
+    pool_version: str
+    multiplier: int = 3
+
+    def __post_init__(self) -> None:
+        _check(bool(self.pool_version), "curate.expand.pool_version must not be empty")
+        _check(self.multiplier >= 2, "curate.expand.multiplier must be >= 2")
+
+
+@dataclass(frozen=True)
 class CurateConfig:
     """Apply reviewed patch files to a dataset, producing a new one (ragdoll.dataset.curate)."""
 
@@ -350,6 +363,7 @@ class CurateConfig:
     #: Generate additional fictional records as add patches for train and validation.
     worlds: WorldsConfig | None = None
     worlds_validation_fraction: float = 0.2
+    expand: ExpandConfig | None = None
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -357,13 +371,20 @@ class CurateConfig:
             (self.base_dir is None) != (self.base_run is None),
             "curate: set exactly one of base_dir and base_run",
         )
-        _check(
+        has_edits = (
             bool(self.patches)
             or self.render_run is not None
             or self.teacher_run is not None
             or self.select is not None
-            or self.worlds is not None,
-            "curate: set patches, render_run, teacher_run, select and/or worlds",
+            or self.worlds is not None
+        )
+        _check(
+            has_edits or self.expand is not None,
+            "curate: set patches, render_run, teacher_run, select, worlds or expand",
+        )
+        _check(
+            not (has_edits and self.expand is not None),
+            "curate.expand must run on its own to preserve all base records",
         )
         _check(bool(self.allowed_licences), "curate.allowed_licences must not be empty")
         _check(
@@ -416,6 +437,8 @@ class SftConfig:
     parity_samples: int = 24
     #: Add answer examples with complete lexical/graph retrieval from train trace graphs.
     retrieved_answers: bool = False
+    #: Add distinct answers with the complete expected evidence of train traces.
+    gold_answers: bool = False
 
     def __post_init__(self) -> None:
         _check(
@@ -466,6 +489,8 @@ class TrainConfig:
     early_stopping_patience: int = 0
     #: Minimum absolute loss reduction that resets the patience counter.
     early_stopping_min_delta: float = 0.0
+    #: Minimum training passes before a validation plateau can stop the run.
+    early_stopping_min_epochs: float = 0.0
     #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
@@ -490,6 +515,10 @@ class TrainConfig:
         _check(
             0 <= self.early_stopping_min_delta < float("inf"),
             "train.early_stopping_min_delta must be finite and >= 0",
+        )
+        _check(
+            0 <= self.early_stopping_min_epochs < float("inf"),
+            "train.early_stopping_min_epochs must be finite and >= 0",
         )
         _check(
             not self.early_stopping_patience or self.eval_every > 0,

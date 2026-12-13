@@ -1,0 +1,13 @@
+name = "agentic-3x-train"
+kind = "finetune"
+seed = 11
+
+[train]
+sft_run = "agentic-3x-sft"
+device = "cuda"
+load_in_4bit = true
+epochs = 1.35
+eval_every = 100
+early_stopping_patience = 2
+early_stopping_min_delta = 0.003
+early_stopping_min_epochs = 1.0

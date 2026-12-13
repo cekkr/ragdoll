@@ -380,6 +380,8 @@ Evaluation, training-data rendering and the fine-tuning pipeline (runbook: [`doc
 
 For the enriched run, `configs/agentic-1k-enriched.toml` uses `[curate.worlds]` and `worlds_validation_fraction` to generate train/validation add patches with matched distractors. `configs/agentic-1k-enriched-sft.toml` adds actual retrieval answer steps, `configs/agentic-1k-enriched-train.toml` stops on validation loss, and `configs/agentic-1k-retrieval-validation.toml` uses `[eval] trace_retrieval = true` for both retrieval CLIs. Compare with the v3 test configs unchanged.
 
+`configs/agentic-3x.toml` uses `[curate.expand]` (`ExpandConfig`, `curate.expand_patches`) to triple the enriched training and validation splits by adding stratified records from a validated pool pinned by dataset version and split hashes. Base records and their split assignments are preserved. The unchanged v3 test split is the benchmark. `configs/agentic-3x-sft.toml` enables `gold_answers` (`sft.gold_answer`) to add distinct grounded answer prompts from training traces alongside `retrieved_answers`. `configs/agentic-3x-train.toml` uses `early_stopping_min_epochs` to allow a full data pass before stopping on a plateau. `train.json` records that threshold in optimizer steps as `min_stop_step`.
+
 The `train` and `export` CLIs default to `USE_HUB_KERNELS=0` to keep optional Transformers kernels local. An explicit setting overrides the default. Training and preflight reports record the value in `hub_kernels`.
 
 - **Key modules:**

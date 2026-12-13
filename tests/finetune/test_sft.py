@@ -157,3 +157,25 @@ def test_retrieved_answers_require_evidence_and_training_split(monkeypatch, tmp_
         sft.retrieved_answer(replace(record, split="validation"), settings, CharTokenizer()) is None
     )
     assert sft.retrieved_answer(record, replace(settings, token_budget=16), CharTokenizer()) is None
+
+
+def test_gold_answers_add_only_distinct_train_prompts(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    records = read_records(split_path(dataset_dir, "train"))
+    record = next(r for r in records if r.trace is not None and r.trace.pattern == "known")
+    gold = sft.gold_answer(record)
+    assert gold is not None and gold["messages"] == record.prompt_messages()
+    assert sft.gold_answer(replace(record, split="validation")) is None
+
+    run_dir, complete = sft.run(
+        sft_config(dataset_dir, gold_answers=True, retrieved_answers=True),
+        tokenizer=CharTokenizer(),
+    )
+    assert complete
+    report = json.loads((run_dir / sft.SFT_REPORT).read_text())
+    assert report["gold_answers"] is True
+    assert report["counts"].get("validation:gold_answers", 0) == 0
+    with (run_dir / sft.sft_file("train")).open() as stream:
+        answers = [line for line in map(json.loads, stream) if line["kind"] == "answer"]
+    assert len({(line["record"], tuple(line["prompt_ids"])) for line in answers}) == len(answers)

@@ -135,6 +135,21 @@ def retrieved_answer(
     }
 
 
+def gold_answer(record: Record) -> dict[str, Any] | None:
+    """An answer training step with the trace's complete expected evidence."""
+    if record.trace is None or record.split != "train":
+        return None
+    bundle = record.gold_context()
+    required = set(record.citations) | set(extract_citations(record.answer))
+    if bundle is None or not required <= bundle.citable_ids():
+        return None
+    return {
+        "kind": "answer",
+        "messages": build_messages(record.question, bundle),
+        "target": record.answer,
+    }
+
+
 def export_steps(
     records: Iterable[Record],
     tokenizer: Tokenizer,
@@ -155,12 +170,17 @@ def export_steps(
             left_out.append({"record": record.id, "reason": "replay", "problems": replay.problems})
             counts["left_out_records"] += 1
             continue
-        steps = replay.steps
-        if settings.retrieved_answers:
-            alternative = retrieved_answer(record, retrieval, tokenizer)
-            if alternative is not None and alternative != steps[-1]:
-                steps = [*steps, alternative]
-        for number, step in enumerate(steps):
+        steps: list[tuple[dict[str, Any], str | None]] = [(step, None) for step in replay.steps]
+        alternatives = {
+            "retrieved_answers": retrieved_answer(record, retrieval, tokenizer)
+            if settings.retrieved_answers
+            else None,
+            "gold_answers": gold_answer(record) if settings.gold_answers else None,
+        }
+        for source, alternative in alternatives.items():
+            if alternative is not None and all(alternative != step for step, _ in steps):
+                steps.append((alternative, source))
+        for number, (step, source) in enumerate(steps):
             ids = tokenize_step(step, tokenizer)
             total = len(ids.prompt_ids) + len(ids.completion_ids)
             if total > settings.max_tokens:
@@ -182,8 +202,8 @@ def export_steps(
             )
             counts[f"{record.split}:steps"] += 1
             counts[f"{record.split}:{step['kind']}"] += 1
-            if number >= len(replay.steps):
-                counts["train:retrieved_answers"] += 1
+            if source is not None:
+                counts[f"{record.split}:{source}"] += 1
             counts[f"{record.split}:completion_tokens"] += len(ids.completion_ids)
             counts[f"{record.split}:tokens"] += total
             lengths.append(total)
@@ -270,6 +290,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "splits": list(settings.splits),
             "max_tokens": settings.max_tokens,
             "retrieved_answers": settings.retrieved_answers,
+            "gold_answers": settings.gold_answers,
             "retrieval": config_to_dict(config)["retrieval"],
             "planning": config_to_dict(config)["planning"],
             "formats": {
