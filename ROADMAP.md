@@ -73,7 +73,7 @@ Exit criteria: a fine-tuned model that beats the recorded baselines on the held-
 - [ ] Optional later: preference tuning (e.g. DPO) on grounding and refusal behaviour.
 - [x] Training hardware/approach: a ROCm/CUDA GPU machine, BF16 LoRA (decision 2026-12-10).
 - [x] First ROCm run on the 16 GB RX 7600 XT (2026-12-12 to 2026-12-13). NF4 QLoRA on `agentic-1k-v3` finished 340 steps, exported the best adapter and evaluated it against the matched control and reference GGUF. Phase 2 exit remains open on planned citation precision. See [`docs/FINETUNE.md`](docs/FINETUNE.md).
-- [ ] Follow-up ROCm run with matched distractors, retrieval-conditioned SFT answers and validation-loss early stopping. The dataset derivation preserves the v3 test split. Compare both fine-tuned models on v3 and run the actual retriever on the enriched validation trace graphs.
+- [x] Follow-up ROCm run with matched distractors, retrieval-conditioned SFT answers and validation-loss early stopping (2026-12-13). Training stopped at 320 of 420 planned steps and exported step 240. On the unchanged v3 test split, planned citation precision improved from 88.26% to 91.54%. The run missed the gate against the matched control on planned citation precision and the gate against the previous model on gold-context answer correctness. Retrieved validation passed its gate. See [`docs/FINETUNE.md`](docs/FINETUNE.md).
 - [x] Training library: transformers + PEFT with a small own loop (decision 2026-12-10).
 - [x] Vision tower: kept untouched in the merged checkpoint; the GGUF export is text-only (decision 2026-12-10).
 

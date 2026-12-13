@@ -80,6 +80,49 @@ Evaluate the exports on the original v3 test split, using the existing eval
 configs and matching `inference.gguf_run` overrides. Run the retrieval
 validation config with both fine-tuned models and identical retrieval settings.
 
+### ROCm rerun results (2026-12-13)
+
+The rerun used ragdoll commit `d6878d0`. Dataset `51a664fb959329ab` added 324
+records from 18 fictional worlds to v3. It has 934 train, 190 validation and
+200 unchanged test records. SFT wrote 4,144 training steps, including 699
+answer variants from actual retrieval, and 671 validation steps. Every step
+replayed and fit the token budget.
+
+Run `20261213T070335Z-agentic-1k-enriched-train` stopped after 320 of 420
+planned optimizer steps, saving 100 steps under the configured cap. It took
+8 hours 17 minutes, including validation, and kept step 240 with validation
+loss 0.09625. Export `20261213T152021Z-agentic-1k-enriched-export` verified the
+Q4_K_M model against all 24 tokenizer samples. The GGUF SHA-256 is
+`9a542151cae9cd8035964ebf2faf07bce92e49434ce5c192ed7e2780350d58de`.
+
+| v3 held-out evaluation | Gold-context answer correctness | Planned answer correctness | Planned citation precision | Planned citation recall |
+| --- | ---: | ---: | ---: | ---: |
+| Previous fine-tuned (`20261213T155832Z-agentic-1k-previous-test`) | 83.25% | 69.57% | 88.26% | 81.02% |
+| Enriched fine-tuned (`20261213T153402Z-agentic-1k-enriched-test`) | 80.63% | 70.11% | 91.54% | 84.33% |
+| Matched control (`20261213T162157Z-agentic-1k-enriched-control-test`) | 59.69% | 44.02% | 97.34% | 41.12% |
+| Reference GGUF (`20261213T164003Z-agentic-1k-enriched-reference-test`) | 61.78% | 47.83% | 91.41% | 51.54% |
+
+The enriched model passed the gate against the reference GGUF. The gate against
+the previous fine-tuned model failed on gold-context answer correctness (down
+2.62 points). The matched-control gate failed on planned citation precision
+(down 5.80 points). Each gate used the same 2-point tolerance.
+
+On 162 answerable validation traces, the retrieval-only sweep
+`20261213T070102Z-agentic-1k-enriched-retrieval-sweep` raised evidence recall
+from 93.72% to 97.22% by increasing `top_k` from 8 to 16. The fraction with
+all required evidence rose from 85.19% to 92.59%, with mean context size
+rising from 462 to 811 estimated tokens. Both settings used one expansion hop.
+
+The end-to-end comparison on 176 validation traces used `top_k = 16` and up to
+five model planning rounds for both models. It passed the gate.
+
+| Retrieval from the question alone | Answer correctness | Refusal correctness | Context evidence recall |
+| --- | ---: | ---: | ---: |
+| Previous (`20261213T171340Z-agentic-1k-previous-retrieved`) | 86.42% | 96.02% | 97.84% |
+| Enriched (`20261213T170331Z-agentic-1k-enriched-retrieved`) | 87.04% | 98.30% | 97.58% |
+
+The server stores all comparison reports in `runs/rocm-enriched/`.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
