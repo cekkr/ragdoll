@@ -23,9 +23,10 @@ a git submodule in `thirds/cheetah/` (an in-process store is available too).
 
 Status: early (environment, local GGUF inference, knowledge-graph format, dataset
 pipeline, baseline evaluation, document ingestion, graph retrieval with model
-query planning, a chat CLI and a local HTTP API; no training yet). See
-[ROADMAP.md](ROADMAP.md) for the plan and [AGENTS.md](AGENTS.md) for the
-contributor/agent reference.
+query planning, a chat CLI and a local HTTP API). The first full-size ROCm run
+completed training, export and held-out evaluation. See the
+[run results](docs/FINETUNE.md), [roadmap](ROADMAP.md) and
+[contributor reference](AGENTS.md).
 
 ## Quick start
 

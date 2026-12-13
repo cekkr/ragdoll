@@ -29,12 +29,19 @@ Verified on 2026-12-10 on the development Mac. That machine is 16 GB, so it cann
 - GGUF verification against the reference file.
 - The whole chain on a tiny Qwen3.5 built with the real tokenizer and template files: sft → 2 training steps → fine-tuned and control exports through llama.cpp `62e9a6c` (`--with-llama-cpp` build) → Q4_K_M → verification → loading and generating with the engine's `GGUFModel`. This is the `model` test `test_train_and_export_tiny_model_with_real_tokenizer`.
 
-On 2026-12-12, a 16 GB RX 7600 XT (`gfx1102`, ROCm 10.1, PyTorch 2.14.0, bitsandbytes 0.51.0) passed the full-size NF4 preflight. It matched all 24 tokenizer samples and covered 200 LoRA modules. Two optimizer steps on 6,315 tokens took 281.2 seconds in `20261212T205053Z-agentic-1k-rocm-check` and 46.0 seconds in the offline retry `20261212T214146Z-agentic-1k-rocm-check`. Peak GPU allocation was 11.8 GiB in both runs. The offline preflight projected 9.18 hours, and `20261212T214251Z-agentic-1k-train` logged its first optimizer step. The quantization-matched control export passed GGUF verification, and the HIP build of llama-cpp-python 0.3.38 scored both baselines on the `agentic-1k-v3` test split. Candidate export and evaluation follow training.
+The first full-size run finished on 2026-12-13 on a 16 GB RX 7600 XT (`gfx1102`, ROCm 10.1, PyTorch 2.14.0, bitsandbytes 0.51.0). The offline NF4 preflight `20261212T214146Z-agentic-1k-rocm-check` matched all 24 tokenizer samples, covered 200 LoRA modules and ran two optimizer steps on 6,315 tokens in 46.0 seconds. Peak GPU allocation was 11.8 GiB in the check and 12.0 GiB in training.
 
-| ROCm baseline run | Answer correctness with gold context | Answer correctness with model planning |
-| --- | ---: | ---: |
-| `20261212T205742Z-agentic-1k-control-eval` | 59.69% | 44.02% |
-| `20261212T211534Z-agentic-1k-rocm-reference-eval` | 61.78% | 47.83% |
+Run `20261212T214251Z-agentic-1k-train` finished 340 steps in 8 hours 20 minutes, including validation and adapter saving. Step 150 had the lowest validation loss of 0.1635. Export `20261213T060247Z-agentic-1k-export` merged that adapter and verified the 32-block Q4_K_M GGUF and all 24 tokenizer samples. The model SHA-256 is `449304e57196a0cd2135d00adf44414231e72524a45328762c720b07e31807f9`.
+
+All three evaluations ran on the `agentic-1k-v3` held-out test split (`e7e3ae1ef2c8bd46`) with the same HIP build of llama-cpp-python 0.3.38 and ragdoll commit `b7a5dce`. Each run scored 200 gold-context rows and 193 planning rows. The matched control and fine-tuned model used base commit `c202236` and llama.cpp commit `62e9a6c`, with no importance matrix.
+
+| ROCm evaluation | Gold-context answer correctness | Planned answer correctness | Planned citation precision | Planned citation recall |
+| --- | ---: | ---: | ---: | ---: |
+| Matched control (`20261212T205742Z-agentic-1k-control-eval`) | 59.69% | 44.02% | 97.34% | 41.12% |
+| Reference GGUF (`20261212T211534Z-agentic-1k-rocm-reference-eval`) | 61.78% | 47.83% | 91.41% | 51.54% |
+| Fine-tuned (`20261213T061913Z-agentic-1k-finetuned-eval`) | 83.25% | 69.57% | 88.26% | 81.02% |
+
+The fine-tuned GGUF failed the regression gate against the matched control on planned citation precision, which fell 9.08 percentage points against a 2-point tolerance. Planned query errors dropped from 0.3472 to 0.0207 per record, and planned refusal correctness rose from 52.33% to 89.64%. The full control and reference comparison reports are in the server's `runs/rocm-first/` directory.
 
 ## Hardware
 
