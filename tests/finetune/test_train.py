@@ -228,6 +228,30 @@ def test_check_refuses_nonfinite_losses(setup, tmp_path, monkeypatch):
     assert not json.loads((run_dir / train.CHECK_REPORT).read_text())["ok"]
 
 
+def test_validation_plateau_stops_and_keeps_lowest_loss(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    losses = iter((0.8, 0.78, 0.77))
+    monkeypatch.setattr(train, "evaluate_loss", lambda *args: next(losses))
+    run_dir, ok = train.run(
+        config(
+            tmp_path,
+            sft_dir,
+            base,
+            max_steps=8,
+            eval_every=1,
+            early_stopping_patience=2,
+            early_stopping_min_delta=0.05,
+        )
+    )
+    report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
+    assert ok and report["stop_reason"] == "validation_plateau"
+    assert report["steps"] == report["best_step"] == 3
+    assert report["steps_planned"] == 8 and report["best_validation_loss"] == 0.77
+    assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()
+    assert (run_dir / train.LAST_ADAPTER_DIR / "adapter_config.json").is_file()
+
+
 @pytest.mark.parametrize(("configured", "expected"), [(None, "0"), ("1", "1")])
 def test_cli_defaults_to_local_kernels(monkeypatch, tmp_path, configured, expected):
     monkeypatch.setenv("USE_HUB_KERNELS", expected)

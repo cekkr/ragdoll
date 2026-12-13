@@ -52,11 +52,15 @@ from ragdoll.config import (
     ConfigError,
     CurateConfig,
     RunConfig,
+    WorldsConfig,
     add_override_argument,
+    config_to_dict,
     load_run_config,
 )
+from ragdoll.dataset import worlds
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
 from ragdoll.dataset.select import select_records
+from ragdoll.dataset.synthetic import assign_split
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
 from ragdoll.records import (
@@ -73,7 +77,7 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 VALIDATION_FILE = "validation.json"
 PATCHES_FILE = "patches.json"
 
@@ -272,6 +276,32 @@ def teacher_patch_files(settings: CurateConfig, base_dir: Path) -> list[Path]:
     return [run / "patches.jsonl"]
 
 
+def world_patches(
+    config: WorldsConfig, seed: int, validation_fraction: float, base_groups: set[str]
+) -> list[Patch]:
+    """Make deterministic add patches for fresh worlds, all outside the test split."""
+    patches = []
+    for record in worlds.generate_worlds_records(config, seed):
+        if record.group in base_groups:
+            raise PatchError(f"generated world {record.group!r} exists in the base dataset")
+        split = assign_split(record.group, seed, validation_fraction, 0, ("train", "validation"))
+        patches.append(
+            Patch(
+                "[curate.worlds]",
+                len(patches) + 1,
+                {
+                    "format": PATCH_FORMAT_VERSION,
+                    "patch": f"worlds-add.{record.id}",
+                    "op": "add",
+                    "author": worlds.GENERATOR,
+                    "reason": "Add a trace from a new fictional knowledge graph.",
+                    "record": dataclasses.replace(record, split=split).to_dict(),
+                },
+            )
+        )
+    return patches
+
+
 def curate(config: RunConfig) -> tuple[Path, bool]:
     """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
     if config.curate is None:
@@ -292,6 +322,15 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
         if not path.is_file():
             raise PatchError(f"patch file {path} not found")
         patches += read_patches(path)
+    generated = []
+    if settings.worlds is not None:
+        generated = world_patches(
+            settings.worlds,
+            config.seed,
+            settings.worlds_validation_fraction,
+            {record.group for record in records},
+        )
+        patches = [*generated, *patches]
     curated, statuses = apply_patches(records, patches)
     selection = None
     if settings.select is not None:
@@ -321,6 +360,17 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             **({"select": selection} if selection is not None else {}),
         },
     ]
+    if settings.worlds is not None:
+        sources.append(
+            {
+                "kind": "worlds",
+                "generator": worlds.GENERATOR,
+                "generator_version": worlds.GENERATOR_VERSION,
+                "licence": worlds.LICENCE,
+                "settings": config_to_dict(settings.worlds),
+                "records": len(generated),
+            }
+        )
     manifest = build_manifest(
         run_dir,
         name=config.name,

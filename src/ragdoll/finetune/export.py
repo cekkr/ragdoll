@@ -50,6 +50,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -301,6 +302,10 @@ def run(config: RunConfig) -> tuple[Path, bool]:
     else:
         merged = merge(base_dir, adapter, template, run_dir / MERGED_DIR)
     bf16 = run_dir / BF16_GGUF
+    scratch = None
+    if settings.bf16_scratch_dir is not None:
+        scratch = Path(tempfile.mkdtemp(prefix=f"{run_dir.name}-", dir=settings.bf16_scratch_dir))
+        bf16.symlink_to(scratch / BF16_GGUF)
     final = run_dir / EXPORTED_GGUF
     subprocess.run(
         [sys.executable, str(convert), str(merged), "--outfile", str(bf16), "--outtype", "bf16"]
@@ -352,6 +357,9 @@ def run(config: RunConfig) -> tuple[Path, bool]:
     if not report["kept_intermediate"]:
         shutil.rmtree(merged)
         bf16.unlink()
+        if scratch is not None:
+            (scratch / BF16_GGUF).unlink()
+            scratch.rmdir()
     write_json(run_dir / EXPORT_REPORT, report)
     return run_dir, verification["ok"]
 

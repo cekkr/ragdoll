@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from ragdoll import paths
-from ragdoll.config import SftConfig, run_config_from_dict
+from ragdoll.config import RetrievalConfig, SftConfig, run_config_from_dict
+from ragdoll.context import cite
 from ragdoll.dataset import build
 from ragdoll.finetune import sft
 from ragdoll.records import read_records, split_path
@@ -140,3 +142,18 @@ def test_test_split_is_refused():
 
     with pytest.raises(ConfigError):
         SftConfig(dataset_run="x", splits=("train", "test"))
+
+
+def test_retrieved_answers_require_evidence_and_training_split(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    train = read_records(split_path(dataset_dir, "train"))
+    record = next(r for r in train if r.trace is not None and r.trace.pattern == "known")
+    settings = RetrievalConfig(top_k=16, token_budget=4096)
+    variant = sft.retrieved_answer(record, settings, CharTokenizer())
+    assert variant is not None and variant["target"] == record.answer
+    assert all(cite(item) in variant["messages"][-1]["content"] for item in record.citations)
+    assert (
+        sft.retrieved_answer(replace(record, split="validation"), settings, CharTokenizer()) is None
+    )
+    assert sft.retrieved_answer(record, replace(settings, token_budget=16), CharTokenizer()) is None

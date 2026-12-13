@@ -53,6 +53,33 @@ The fine-tuned GGUF failed the regression gate against the matched control on pl
   - `causal-conv1d` is CUDA-only.
   - Try `pip install flash-linear-attention` and compare `--check` timings with and without it.
 
+## Enriched run with early stopping
+
+```bash
+.venv/bin/python -m ragdoll.dataset.curate configs/agentic-1k-enriched.toml
+.venv/bin/python -m ragdoll.engine.retrieval_eval configs/agentic-1k-retrieval-validation.toml \
+    --set planning.max_rounds=0 --grid retrieval.top_k=8,12,16 --grid retrieval.hops=0,1,2
+.venv/bin/python -m ragdoll.finetune.sft configs/agentic-1k-enriched-sft.toml
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-enriched-train.toml --check \
+    --set name=agentic-1k-enriched-check --set train.grad_accumulation=1
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-enriched-train.toml
+```
+
+The 420-step cap sets the learning-rate schedule. The trainer checks held-out
+SFT loss every 40 steps and stops after two checks without a reduction greater
+than 0.003. It saves the checkpoint with the lowest observed loss, including
+improvements smaller than 0.003. `train.json` records actual and planned steps,
+the stop reason and the validation history. Early stopping is opt-in and
+requires validation examples.
+
+Use the existing control and candidate export configs with distinct run names
+and overrides for `export.sft_run` or `export.train_run`. On the 16 GB ROCm
+host, `--set export.bf16_scratch_dir=/dev/shm` stores the BF16 intermediate on
+the RAM-backed mount and retains the GGUF and report in the run directory.
+Evaluate the exports on the original v3 test split, using the existing eval
+configs and matching `inference.gguf_run` overrides. Run the retrieval
+validation config with both fine-tuned models and identical retrieval settings.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:

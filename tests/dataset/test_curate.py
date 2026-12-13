@@ -118,3 +118,38 @@ def test_example_patches_apply_to_the_example_worlds_dataset(monkeypatch, tmp_pa
     run_dir, ok = curate.curate(load_run_config(configs / "worlds-curate.toml"))
     statuses = json.loads((run_dir / "patches.json").read_text())["patches"]
     assert ok and [s["status"] for s in statuses] == ["applied"] * 3
+
+
+def test_curated_worlds_keep_the_test_split_and_add_citation_distractors(dataset_dir):
+    worlds = {"start_index": 100, "count": 6, "questions": 2, "matched_distractors": True}
+    config = run_config_from_dict(
+        {
+            "name": "enriched",
+            "kind": "dataset",
+            "seed": 2,
+            "curate": {
+                "base_dir": str(dataset_dir),
+                "allowed_licences": ["Apache-2.0"],
+                "worlds": worlds,
+                "worlds_validation_fraction": 0.4,
+            },
+        }
+    )
+    out, ok = curate.curate(config)
+    assert ok
+    assert split_path(out, "test").read_bytes() == split_path(dataset_dir, "test").read_bytes()
+    base = {r.id for r in records_of(dataset_dir)}
+    added = [r for r in records_of(out) if r.id not in base]
+    assert {r.split for r in added} == {"train", "validation"}
+    assert all(r.provenance.lineage[-1]["op"] == "add" for r in added)
+    assert any(
+        r.trace is not None
+        and any(
+            a.predicate == b.predicate and a.subject != b.subject
+            for a in r.context.graph.facts
+            if a.id not in r.citations
+            for b in r.trace.graph.facts
+            if b.id in r.citations
+        )
+        for r in added
+    )

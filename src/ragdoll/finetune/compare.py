@@ -92,6 +92,12 @@ def compare(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[dict[st
                 f"different {key}: {baseline['dataset'].get(key)} vs "
                 f"{candidate['dataset'].get(key)}"
             )
+    if (
+        "retrieved" in baseline["metrics"]
+        and "retrieved" in candidate["metrics"]
+        and baseline.get("trace_retrieval", False) != candidate.get("trace_retrieval", False)
+    ):
+        raise CompareError("retrieved mode uses different graph sources")
     rows = []
     for mode, groups in baseline["metrics"].items():
         other_groups = candidate["metrics"].get(mode)

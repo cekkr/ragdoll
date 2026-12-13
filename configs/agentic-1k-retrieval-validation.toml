@@ -1,0 +1,17 @@
+# Works with both finetune.evaluate and engine.retrieval_eval.
+name = "agentic-1k-retrieval-validation"
+kind = "eval"
+seed = 11
+
+[eval]
+dataset_run = "agentic-1k-enriched"
+split = "validation"
+modes = ["retrieved"]
+trace_retrieval = true
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+max_rounds = 5

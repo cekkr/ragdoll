@@ -56,6 +56,45 @@ def test_score_retrieval_ranks():
     assert scores["mrr"] == 0.5
 
 
+def test_trace_retrieval_scores_only_answerable_trace_records(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path))
+    data = run_config_from_dict(
+        {
+            "name": "worlds",
+            "kind": "dataset",
+            "seed": 2,
+            "dataset": {
+                "allowed_licences": ["Apache-2.0"],
+                "worlds": {"count": 3, "questions": 1},
+                "validation_fraction": 0,
+                "test_fraction": 0,
+            },
+        }
+    )
+    dataset_dir, ok = build.build(data)
+    assert ok
+    settings = run_config_from_dict(
+        {
+            "name": "trace-retrieval",
+            "kind": "eval",
+            "eval": {
+                "dataset_dir": str(dataset_dir),
+                "split": "train",
+                "modes": ["retrieved"],
+                "trace_retrieval": True,
+            },
+        }
+    )
+    run_dir = retrieval_eval.run(settings)
+    metrics = json.loads((run_dir / retrieval_eval.METRICS_FILE).read_text())
+    eligible = [
+        r for r in read_records(split_path(dataset_dir, "train")) if r.trace and r.answerable
+    ]
+    assert metrics["trace_retrieval"] and metrics["graph"] is None
+    assert metrics["metrics"]["all"]["n"] == len(eligible) > 0
+    assert metrics["metrics"]["all"]["recall"] > 0
+
+
 def test_graph_mismatch_and_cli_errors(dataset_dir, tmp_path, capsys):
     other = tmp_path / "other.json"
     kg = json.loads((paths.REPO_ROOT / "examples" / "toy-kg.json").read_text())

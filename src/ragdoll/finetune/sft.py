@@ -53,8 +53,15 @@ from ragdoll.config import (
     config_to_dict,
     load_run_config,
 )
-from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
+from ragdoll.context import (
+    CONTEXT_FORMAT_VERSION,
+    PROMPT_FORMAT_VERSION,
+    build_messages,
+    extract_citations,
+)
 from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, locate_dataset
+from ragdoll.engine.retrieval import Retriever
+from ragdoll.engine.store import MemoryGraphStore
 from ragdoll.finetune.traces import replay_record
 from ragdoll.planning import PLANNING_FORMAT_VERSION
 from ragdoll.records import Record, RecordError
@@ -106,6 +113,28 @@ def tokenize_step(step: dict[str, Any], tokenizer: Tokenizer) -> StepIds:
     return StepIds(prompt, completion, prompt_ids, completion_ids)
 
 
+def retrieved_answer(
+    record: Record, settings: RetrievalConfig, tokenizer: Tokenizer
+) -> dict[str, Any] | None:
+    """An answer training step when the real retriever finds all its evidence."""
+    if record.trace is None or record.split != "train" or not record.answerable:
+        return None
+    store = MemoryGraphStore(record.trace.graph)
+    bundle = (
+        Retriever(store, settings, count_tokens=tokenizer.count_tokens)
+        .retrieve(record.question)
+        .bundle
+    )
+    required = set(record.citations) | set(extract_citations(record.answer))
+    if not required or not required <= bundle.citable_ids():
+        return None
+    return {
+        "kind": "answer",
+        "messages": build_messages(record.question, bundle),
+        "target": record.answer,
+    }
+
+
 def export_steps(
     records: Iterable[Record],
     tokenizer: Tokenizer,
@@ -126,7 +155,12 @@ def export_steps(
             left_out.append({"record": record.id, "reason": "replay", "problems": replay.problems})
             counts["left_out_records"] += 1
             continue
-        for number, step in enumerate(replay.steps):
+        steps = replay.steps
+        if settings.retrieved_answers:
+            alternative = retrieved_answer(record, retrieval, tokenizer)
+            if alternative is not None and alternative != steps[-1]:
+                steps = [*steps, alternative]
+        for number, step in enumerate(steps):
             ids = tokenize_step(step, tokenizer)
             total = len(ids.prompt_ids) + len(ids.completion_ids)
             if total > settings.max_tokens:
@@ -148,11 +182,13 @@ def export_steps(
             )
             counts[f"{record.split}:steps"] += 1
             counts[f"{record.split}:{step['kind']}"] += 1
+            if number >= len(replay.steps):
+                counts["train:retrieved_answers"] += 1
             counts[f"{record.split}:completion_tokens"] += len(ids.completion_ids)
             counts[f"{record.split}:tokens"] += total
             lengths.append(total)
             completion_lengths.append(len(ids.completion_ids))
-            if len(samples) < settings.parity_samples and number in (0, len(replay.steps) - 1):
+            if len(samples) < settings.parity_samples and number in (0, len(steps) - 1):
                 samples.append(
                     {
                         "record": record.id,
@@ -233,6 +269,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "dataset_name": manifest.get("name"),
             "splits": list(settings.splits),
             "max_tokens": settings.max_tokens,
+            "retrieved_answers": settings.retrieved_answers,
             "retrieval": config_to_dict(config)["retrieval"],
             "planning": config_to_dict(config)["planning"],
             "formats": {

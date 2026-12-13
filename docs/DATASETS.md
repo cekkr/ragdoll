@@ -22,6 +22,25 @@ A `query_trace` record teaches that whole exchange: what to ask, round by round,
 
 `conflicting` records (gold context with contradicting facts) accompany every `conflict` trace.
 
+## Citation and retrieval enrichment
+
+`configs/agentic-1k-enriched.toml` derives a dataset from `agentic-1k-v3` through
+generated `add` patches. New fictional worlds use fresh group IDs and are
+assigned only to train or validation. The 200 published test rows are byte-for-byte
+unchanged. `matched_distractors` favors facts with the right predicate about the
+wrong entity, including cases where the requested predicate is absent on the
+correct entity. The generated examples keep the existing trace patterns and
+grounded gold citations.
+
+The enriched SFT config adds answer steps using actual lexical and graph
+retrieval on training trace graphs. It keeps an alternative only when the
+retrieved context contains every citation needed by the original answer and its
+prompt differs from the original replay. Validation uses the canonical replay
+steps for checkpoint selection. `configs/agentic-1k-retrieval-validation.toml`
+starts the engine from the question alone on each validation trace graph, with
+model planning available. Run it through `ragdoll.engine.retrieval_eval` to
+measure retrieval independently of the model.
+
 ## Sources
 
 - **Worlds** (`[dataset.worlds]`, `ragdoll.dataset.worlds`): procedurally generated fictional knowledge graphs. Nothing in them exists, so the model cannot answer from pretraining. Every world is one leakage group, so test worlds are unseen in training. Deterministic per seed.

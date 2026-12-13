@@ -108,6 +108,7 @@ def evaluate_records(
     chat: ChatFn,
     *,
     retrieve: RetrieveFn | None = None,
+    trace_retrieve: PlanFn | None = None,
     plan: PlanFn | None = None,
     on_prediction: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
@@ -123,7 +124,7 @@ def evaluate_records(
     takes only ``query_trace`` records and groups metrics by trace pattern. Each
     prediction is passed to ``on_prediction`` as it is made.
     """
-    if RETRIEVED in modes and retrieve is None:
+    if RETRIEVED in modes and retrieve is None and trace_retrieve is None:
         raise ValueError("retrieved mode needs a retrieve function")
     if PLANNED in modes and plan is None:
         raise ValueError("planned mode needs a plan function")
@@ -140,9 +141,15 @@ def evaluate_records(
                 context, group = retrieval.bundle, record.trace.pattern
                 messages = build_messages(record.question, context)
             elif mode == RETRIEVED:
-                if not retrievable(record):
-                    continue
-                retrieved = retrieve(record.question)
+                if trace_retrieve is not None:
+                    if record.trace is None:
+                        continue
+                    retrieved = trace_retrieve(record)
+                else:
+                    if not retrievable(record):
+                        continue
+                    assert retrieve is not None
+                    retrieved = retrieve(record.question)
                 if isinstance(retrieved, Retrieval):
                     retrieval, context = retrieved, retrieved.bundle
                 else:
@@ -198,10 +205,12 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
         records = records[: settings.limit]
 
     kg = None
-    if RETRIEVED in settings.modes:
+    if RETRIEVED in settings.modes and not settings.trace_retrieval:
         assert config.engine is not None  # RunConfig requires [engine] for this mode
         kg = build_engine_kg(config.engine, root=REPO_ROOT)
         check_graph(manifest, kg)
+    elif RETRIEVED in settings.modes and not any(record.trace for record in records):
+        raise DatasetError("trace retrieval evaluation requires query traces in the selected split")
 
     model = None
     if chat is None:
@@ -211,15 +220,23 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
         if model is not None:
             stack.callback(model.close)
         run_dir = create_run_dir(config)
+        count = model.count_tokens if model is not None else estimate_tokens
         retrieve = None
         if kg is not None:
             store = stack.enter_context(open_store(config.engine, kg, workdir=run_dir))
-            count = model.count_tokens if model is not None else estimate_tokens
             retriever = Retriever(store, config.retrieval, count_tokens=count)
             retrieve = Engine(retriever, chat, config.planning).retrieve
+        trace_retrieve = None
+        if RETRIEVED in settings.modes and settings.trace_retrieval:
+
+            def trace_retrieve(record: Record) -> Retrieval:
+                assert record.trace is not None
+                store = MemoryGraphStore(record.trace.graph)
+                retriever = Retriever(store, config.retrieval, count_tokens=count)
+                return Engine(retriever, chat, config.planning).retrieve(record.question)
+
         plan = None
         if PLANNED in settings.modes:
-            count = model.count_tokens if model is not None else estimate_tokens
             plan = trace_planner(chat, config.retrieval, config.planning, count)
 
         print(f"evaluating {len(records)} {settings.split} records x {len(settings.modes)} modes")
@@ -232,7 +249,13 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 print(f"  [{prediction['mode']}] {prediction['record_id']}: {mark}")
 
             metrics = evaluate_records(
-                records, settings.modes, chat, retrieve=retrieve, plan=plan, on_prediction=save
+                records,
+                settings.modes,
+                chat,
+                retrieve=retrieve,
+                trace_retrieve=trace_retrieve,
+                plan=plan,
+                on_prediction=save,
             )
     write_json(
         run_dir / METRICS_FILE,
@@ -245,6 +268,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 "records": len(records),
             },
             "modes": list(settings.modes),
+            "trace_retrieval": settings.trace_retrieval,
             "graph": None if kg is None else kg_info(kg).to_dict(),
             "metrics": metrics,
         },

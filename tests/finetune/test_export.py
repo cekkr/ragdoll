@@ -194,7 +194,7 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
     hashes = []
     imatrix = {"imatrix": True, "imatrix_chunks": 4, "imatrix_ctx": 128}
     for name, settings in (
-        ("ft", {"train_dir": str(train_dir)}),
+        ("ft", {"train_dir": str(train_dir), "bf16_scratch_dir": str(tmp_path)}),
         ("control", {"control": True, "sft_dir": str(sft_dir)}),
         ("control-imatrix", {"control": True, "sft_dir": str(sft_dir), **imatrix}),
     ):
@@ -211,6 +211,7 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
         else:
             assert report["imatrix"] is None
         assert not (out / export.MERGED_DIR).exists() and not (out / export.BF16_GGUF).exists()
+        assert not list(tmp_path.glob(f"{out.name}-*"))
         model_config = InferenceConfig(gguf_path=out / "model.gguf", n_ctx=512, max_tokens=4)
         with GGUFModel(model_config) as model:
             assert model.chat([{"role": "user", "content": "Hi"}]).completion_tokens > 0

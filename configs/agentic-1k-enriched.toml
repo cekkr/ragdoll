@@ -1,0 +1,19 @@
+# Derive a dataset for the second ROCm run. The v3 test split stays fixed.
+name = "agentic-1k-enriched"
+kind = "dataset"
+seed = 24321
+
+[curate]
+base_dir = "../datasets/agentic-1k-v3"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+worlds_validation_fraction = 0.25
+
+[curate.worlds]
+start_index = 10000
+count = 18
+entities = 36
+questions = 2
+conflicts = 0.18
+distractors = 5
+matched_distractors = true
+procedures = 0.8

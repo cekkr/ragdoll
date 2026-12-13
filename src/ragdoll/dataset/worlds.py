@@ -66,7 +66,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.worlds"
 #: Bump when generated worlds, questions or answers change.
-GENERATOR_VERSION = "4"
+GENERATOR_VERSION = "5"
 #: Generated content is part of this repository's output.
 LICENCE = "Apache-2.0"
 
@@ -161,7 +161,7 @@ def slug(text: str) -> str:
 def generate_worlds_records(config: WorldsConfig, seed: int) -> list[Record]:
     """All world records, world by world, pattern by pattern."""
     records: list[Record] = []
-    for index in range(config.count):
+    for index in range(config.start_index, config.start_index + config.count):
         world = build_world(index, config, seed)
         records.extend(_Questions(world, config, seed).records())
     return records
@@ -487,7 +487,7 @@ class _Questions:
         absent = self._missing_attr(end)
         if absent is None:
             return None
-        first = self._first_context(path, [start])
+        first = self._first_context(path, [start], extra_predicate=absent)
         queried = [start, *(f.object for f in path)]
         rounds = self._rounds(queried, path, first)
         parts = [NOT_IN_CONTEXT]
@@ -832,13 +832,19 @@ class _Questions:
         return self.rng.choice(absent) if absent else None
 
     def _first_context(
-        self, path: Sequence[Fact], named: Sequence[str], *, include: Sequence[Fact] = ()
+        self,
+        path: Sequence[Fact],
+        named: Sequence[str],
+        *,
+        include: Sequence[Fact] = (),
+        extra_predicate: str | None = None,
     ) -> list[str]:
         """First context: ``include``, an anchor fact per named entity, distractors.
 
         Anchors are other facts about the entities the question names (what
         lexical retrieval finds for a name), never a fact the question needs.
-        Distractors touch no entity of the path.
+        Distractors touch no entity of the path. Matched distractors give the
+        same predicate on another entity, including an attribute that is missing.
         """
         needed = {f.id for f in path} | {f"{f.id}-b" for f in path}
         items = [f.id for f in include]
@@ -853,7 +859,17 @@ class _Questions:
             for f in self.kg.facts
             if f.subject not in touched and f.object not in touched and f.id not in items
         ]
-        items += [f.id for f in self.rng.sample(pool, min(self.config.distractors, len(pool)))]
+        if self.config.matched_distractors:
+            predicates = {f.predicate for f in path}
+            if extra_predicate is not None:
+                predicates.add(extra_predicate)
+            # Randomize ties without changing how the default configuration samples.
+            self.rng.shuffle(pool)
+            pool.sort(key=lambda f: f.predicate not in predicates)
+            chosen = pool[: self.config.distractors]
+        else:
+            chosen = self.rng.sample(pool, min(self.config.distractors, len(pool)))
+        items += [f.id for f in chosen]
         self.rng.shuffle(items)
         return list(dict.fromkeys(items))
 
@@ -942,6 +958,7 @@ class _Questions:
                 "rounds": rounds,
                 "entities": self.config.entities,
                 "max_facts": self.config.max_facts,
+                **({"matched_distractors": True} if self.config.matched_distractors else {}),
             },
         )
 

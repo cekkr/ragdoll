@@ -334,6 +334,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     settings = config.train
     sft_dir = locate_sft(settings)
     report, splits = load_sft(sft_dir)
+    if settings.early_stopping_patience and not splits.get("validation"):
+        raise TrainError("train early stopping requires a non-empty SFT validation split")
     base_dir = settings.base_model_dir or paths.reference_model_dir()
     device = pick_device(settings.device)
     random.seed(config.seed)
@@ -425,6 +427,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     log = (run_dir / TRAIN_LOG).open("w", encoding="utf-8")
     best: float | None = None
     best_step = None
+    patience_best: float | None = None
+    stale_checks = 0
+    stop_reason = "step_limit"
     history = []
     order: list[Example] = []
     step = 0
@@ -437,6 +442,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             batch, order = order[:accumulation], order[accumulation:]
             loss = optimizer_step(model, batch, optimizer, scheduler, settings, device)
             step += 1
+            if not math.isfinite(loss):
+                raise TrainError(f"non-finite training loss at step {step}")
             entry = {
                 "step": step,
                 "loss": round(loss, 5),
@@ -445,14 +452,30 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             }
             if (settings.eval_every and step % settings.eval_every == 0) or step == total_steps:
                 validation_loss = evaluate_loss(model, validation, device)
+                if validation_loss is not None and not math.isfinite(validation_loss):
+                    raise TrainError(f"non-finite validation loss at step {step}")
                 entry["validation_loss"] = validation_loss
                 history.append({"step": step, "validation_loss": validation_loss})
                 if validation_loss is None or best is None or validation_loss < best:
                     best, best_step = validation_loss, step
                     model.save_pretrained(str(run_dir / ADAPTER_DIR))
+                if settings.early_stopping_patience and validation_loss is not None:
+                    if (
+                        patience_best is None
+                        or patience_best - validation_loss > settings.early_stopping_min_delta
+                    ):
+                        patience_best, stale_checks = validation_loss, 0
+                    else:
+                        stale_checks += 1
+                    entry["checks_without_improvement"] = stale_checks
+                    if stale_checks >= settings.early_stopping_patience and step < total_steps:
+                        stop_reason = "validation_plateau"
+                        entry["stop_reason"] = stop_reason
             log.write(json.dumps(entry) + "\n")
             log.flush()
             print(json.dumps(entry), flush=True)
+            if stop_reason == "validation_plateau":
+                break
     finally:
         log.close()
     model.save_pretrained(str(run_dir / LAST_ADAPTER_DIR))
@@ -461,7 +484,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         {
             **common,
             "ok": True,
-            "steps": total_steps,
+            "steps": step,
+            "steps_planned": total_steps,
+            "stop_reason": stop_reason,
             "steps_per_epoch": steps_per_epoch,
             "warmup_steps": warmup,
             "best_validation_loss": best,

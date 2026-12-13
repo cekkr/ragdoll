@@ -152,6 +152,8 @@ class WorldsConfig:
 
     #: Worlds to generate; every world is one leakage group (all its records share a split).
     count: int = 40
+    #: First world index, to give additional batches unused ids and leakage groups.
+    start_index: int = 0
     #: Entities per world.
     entities: int = 24
     #: Most facts with the same subject; keep it <= ``[planning] query_limit`` so one
@@ -167,11 +169,14 @@ class WorldsConfig:
     conflicts: float = 0.1
     #: Unrelated items in the first context of a trace.
     distractors: int = 2
+    #: Prefer distractors that match a required or missing predicate on another entity.
+    matched_distractors: bool = False
     #: Share of devices given a branching service procedure (``procedure`` traces).
     procedures: float = 0.5
 
     def __post_init__(self) -> None:
         _check(1 <= self.count <= 100_000, "dataset.worlds.count must be in [1, 100000]")
+        _check(self.start_index >= 0, "worlds.start_index must be >= 0")
         _check(6 <= self.entities <= 500, "dataset.worlds.entities must be in [6, 500]")
         _check(2 <= self.max_facts <= 16, "dataset.worlds.max_facts must be in [2, 16]")
         _check(1 <= self.max_hops <= 3, "dataset.worlds.max_hops must be in [1, 3]")
@@ -342,6 +347,9 @@ class CurateConfig:
     teacher_run: str | None = None
     #: Keep a stratified subset after all patches.
     select: SelectConfig | None = None
+    #: Generate additional fictional records as add patches for train and validation.
+    worlds: WorldsConfig | None = None
+    worlds_validation_fraction: float = 0.2
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -353,10 +361,15 @@ class CurateConfig:
             bool(self.patches)
             or self.render_run is not None
             or self.teacher_run is not None
-            or self.select is not None,
-            "curate: set patches, render_run, teacher_run and/or select",
+            or self.select is not None
+            or self.worlds is not None,
+            "curate: set patches, render_run, teacher_run, select and/or worlds",
         )
         _check(bool(self.allowed_licences), "curate.allowed_licences must not be empty")
+        _check(
+            0 < self.worlds_validation_fraction < 1,
+            "curate.worlds_validation_fraction must be in (0, 1)",
+        )
         _check(
             0 < self.near_duplicate_threshold <= 1,
             "curate.near_duplicate_threshold must be in (0, 1]",
@@ -401,6 +414,8 @@ class SftConfig:
     max_tokens: int = 8192
     #: Prompt/completion texts kept in ``sft.json`` for the tokenizer parity check.
     parity_samples: int = 24
+    #: Add answer examples with complete lexical/graph retrieval from train trace graphs.
+    retrieved_answers: bool = False
 
     def __post_init__(self) -> None:
         _check(
@@ -447,6 +462,10 @@ class TrainConfig:
     device: str = "auto"
     #: Validation loss every N optimizer steps (0 = only at the end).
     eval_every: int = 50
+    #: Stop after this many validation checks without a meaningful loss reduction. Zero disables it.
+    early_stopping_patience: int = 0
+    #: Minimum absolute loss reduction that resets the patience counter.
+    early_stopping_min_delta: float = 0.0
     #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
@@ -467,6 +486,15 @@ class TrainConfig:
         _check(self.max_grad_norm > 0, "train.max_grad_norm must be > 0")
         _check(self.device in ("auto", "cuda", "mps", "cpu"), "train.device: auto|cuda|mps|cpu")
         _check(self.eval_every >= 0, "train.eval_every must be >= 0")
+        _check(self.early_stopping_patience >= 0, "train.early_stopping_patience must be >= 0")
+        _check(
+            0 <= self.early_stopping_min_delta < float("inf"),
+            "train.early_stopping_min_delta must be finite and >= 0",
+        )
+        _check(
+            not self.early_stopping_patience or self.eval_every > 0,
+            "train early stopping requires eval_every > 0",
+        )
         try:
             re.compile(self.lora_targets)
         except re.error as exc:
@@ -493,6 +521,8 @@ class ExportConfig:
     quant: str = "Q4_K_M"
     #: Keep the merged Hugging Face model and the BF16 GGUF (large) in the run directory.
     keep_intermediate: bool = False
+    #: Alternate filesystem for the large temporary BF16 GGUF, such as a RAM-backed mount.
+    bf16_scratch_dir: Path | None = None
     #: Quantize with an importance matrix (``llama-imatrix`` on train-split SFT steps).
     imatrix: bool = False
     #: Calibration chunks of ``imatrix_ctx`` tokens.
@@ -537,6 +567,8 @@ class EvalConfig:
     split: str = "test"
     #: Subset of EVAL_MODES to run, in this order (``retrieved`` needs ``[engine]``).
     modes: tuple[str, ...] = ("closed_book", "with_context")
+    #: Use each trace's graph for retrieval, starting with the question alone.
+    trace_retrieval: bool = False
     #: Evaluate only the first N records of the split.
     limit: int | None = None
 
@@ -793,6 +825,12 @@ class RunConfig:
             self.dataset is None or self.curate is None,
             "[dataset] and [curate] are separate runs; use one of them",
         )
+        _check(
+            self.curate is None
+            or self.curate.worlds is None
+            or self.curate.worlds.max_facts <= self.planning.query_limit,
+            "curate.worlds.max_facts must be <= planning.query_limit",
+        )
 
         _check(
             self.kind != "eval" or (self.eval is None) != (self.judge is None),
@@ -816,8 +854,15 @@ class RunConfig:
             'kind "engine" requires an [engine] section',
         )
         _check(
-            self.eval is None or "retrieved" not in self.eval.modes or self.engine is not None,
-            'eval mode "retrieved" requires an [engine] section',
+            self.eval is None
+            or "retrieved" not in self.eval.modes
+            or self.engine is not None
+            or self.eval.trace_retrieval,
+            'eval mode "retrieved" requires [engine] or eval.trace_retrieval',
+        )
+        _check(
+            self.eval is None or not self.eval.trace_retrieval or self.engine is None,
+            "eval.trace_retrieval uses the trace graphs and cannot be combined with [engine]",
         )
         _check(
             self.eval is None or "planned" not in self.eval.modes or self.planning.max_rounds > 0,

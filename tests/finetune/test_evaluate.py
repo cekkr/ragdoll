@@ -159,6 +159,47 @@ def test_retrieved_mode_needs_a_retriever(dataset_dir):
         evaluate.evaluate_records(records, ["retrieved"], question_oracle(dataset_dir))
 
 
+def test_trace_retrieval_runs_engine_on_questions(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path))
+    settings = run_config_from_dict(
+        {
+            "name": "worlds",
+            "kind": "dataset",
+            "seed": 2,
+            "dataset": {
+                "allowed_licences": ["Apache-2.0"],
+                "worlds": {"count": 2, "questions": 1},
+                "validation_fraction": 0,
+                "test_fraction": 0,
+            },
+        }
+    )
+    dataset_dir, ok = build.build(settings)
+    assert ok
+    config = run_config_from_dict(
+        {
+            "name": "cold",
+            "kind": "eval",
+            "eval": {
+                "dataset_dir": str(dataset_dir),
+                "split": "train",
+                "modes": ["retrieved"],
+                "trace_retrieval": True,
+            },
+        }
+    )
+    run_dir = evaluate.run(config, chat=question_oracle(dataset_dir, "train"))
+    records = {r.id: r for r in read_records(split_path(dataset_dir, "train")) if r.trace}
+    predicted = [
+        json.loads(row) for row in (run_dir / evaluate.PREDICTIONS_FILE).read_text().splitlines()
+    ]
+    assert {row["record_id"] for row in predicted} == set(records)
+    assert any(not r.answerable for r in records.values())
+    assert any(
+        row["context_items"] != list(records[row["record_id"]].context.items) for row in predicted
+    )
+
+
 def _world_records():
     from ragdoll.config import WorldsConfig
     from ragdoll.dataset.worlds import generate_worlds_records

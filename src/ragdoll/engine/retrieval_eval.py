@@ -55,6 +55,7 @@ import math
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +74,7 @@ from ragdoll.engine.ingest import IngestError, build_engine_kg
 from ragdoll.engine.query import QueryBudget
 from ragdoll.engine.retrieval import Retrieval, Retriever
 from ragdoll.engine.session import open_store
-from ragdoll.engine.store import GraphStore, GraphStoreError, kg_info
+from ragdoll.engine.store import GraphStore, GraphStoreError, MemoryGraphStore, kg_info
 from ragdoll.knowledge import KnowledgeGraph
 from ragdoll.paths import REPO_ROOT
 from ragdoll.records import Record, RecordError
@@ -161,13 +162,22 @@ def aggregate(rows: Sequence[tuple[str, dict[str, Any]]]) -> dict[str, dict[str,
     return result
 
 
-def _load(config: RunConfig) -> tuple[Path, dict[str, Any], list[Record], KnowledgeGraph]:
-    if config.eval is None or config.engine is None:
-        raise ConfigError('retrieval evaluation needs kind = "eval", [eval] and [engine]')
+def _load(config: RunConfig) -> tuple[Path, dict[str, Any], list[Record], KnowledgeGraph | None]:
+    if config.eval is None:
+        raise ConfigError('retrieval evaluation needs kind = "eval" and [eval]')
+    if config.engine is None and not config.eval.trace_retrieval:
+        raise ConfigError("retrieval evaluation needs [engine] or eval.trace_retrieval")
     dataset_dir = resolve_dataset(config.eval)
     manifest, records = load_dataset(dataset_dir, config.eval.split)
     if config.eval.limit is not None:
         records = records[: config.eval.limit]
+    if config.eval.trace_retrieval:
+        if not any(record.trace for record in records):
+            raise DatasetError(
+                "trace retrieval evaluation requires query traces in the selected split"
+            )
+        return dataset_dir, manifest, records, None
+    assert config.engine is not None
     kg = build_engine_kg(config.engine, root=REPO_ROOT)
     check_graph(manifest, kg)
     return dataset_dir, manifest, records, kg
@@ -216,17 +226,23 @@ def _retrieval_dict(config: RetrievalConfig) -> dict[str, Any]:
 
 
 def _score_all(
-    store: GraphStore, records: Sequence[Record], settings: RetrievalConfig
+    store: GraphStore | None, records: Sequence[Record], settings: RetrievalConfig
 ) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[Record, Retrieval, dict[str, Any]]]]:
-    retriever = Retriever(store, settings)
+    retriever = Retriever(store, settings) if store is not None else None
     rows, details = [], []
     for record in records:
         if not record.answerable:
             continue
+        current = retriever
+        if current is None:
+            if record.trace is None:
+                continue
+            current = Retriever(MemoryGraphStore(record.trace.graph), settings)
         budget = QueryBudget()
-        retrieval = retriever.retrieve(record.question, budget=budget)
+        retrieval = current.retrieve(record.question, budget=budget)
         scores = score_retrieval(record, retrieval, settings.top_k, budget.nodes)
-        rows.append((record.task_type, scores))
+        group = record.trace.pattern if store is None and record.trace else record.task_type
+        rows.append((group, scores))
         details.append((record, retrieval, scores))
     return rows, details
 
@@ -243,7 +259,8 @@ def sweep(config: RunConfig, grid: dict[str, tuple[Any, ...]]) -> Path:
     dataset_dir, manifest, records, kg = _load(config)
     run_dir = create_run_dir(config)
     results = []
-    with open_store(config.engine, kg, workdir=run_dir) as store:
+    session = open_store(config.engine, kg, workdir=run_dir) if kg is not None else nullcontext()
+    with session as store:
         for candidate in settings:
             rows, _details = _score_all(store, records, candidate)
             metrics = aggregate(rows)
@@ -260,8 +277,9 @@ def sweep(config: RunConfig, grid: dict[str, tuple[Any, ...]]) -> Path:
                 "records": len(records),
                 "skipped_unanswerable": sum(not r.answerable for r in records),
             },
-            "store": config.engine.store,
-            "graph": kg_info(kg).to_dict(),
+            "store": config.engine.store if config.engine is not None else "memory",
+            "graph": kg_info(kg).to_dict() if kg is not None else None,
+            "trace_retrieval": config.eval.trace_retrieval,
             "grid": {k: list(v) for k, v in grid.items()},
             "ranking": "recall, then mrr, then fewer context_tokens",
             "results": results,
@@ -289,7 +307,7 @@ def format_sweep(results: Sequence[dict[str, Any]], names: Sequence[str]) -> str
 
 def run(config: RunConfig) -> Path:
     dataset_dir, manifest, records, kg = _load(config)
-    assert config.eval is not None and config.engine is not None
+    assert config.eval is not None
     if config.planning.max_rounds:
         print(
             "note: [planning] is ignored here (planning needs the model); "
@@ -297,8 +315,9 @@ def run(config: RunConfig) -> Path:
             file=sys.stderr,
         )
     run_dir = create_run_dir(config)
+    session = open_store(config.engine, kg, workdir=run_dir) if kg is not None else nullcontext()
     with (
-        open_store(config.engine, kg, workdir=run_dir) as store,
+        session as store,
         (run_dir / RESULTS_FILE).open("w", encoding="utf-8") as out,
     ):
         skipped = sum(not r.answerable for r in records)
@@ -325,8 +344,9 @@ def run(config: RunConfig) -> Path:
                 "records": len(records),
                 "skipped_unanswerable": skipped,
             },
-            "store": config.engine.store,
-            "graph": kg_info(kg).to_dict(),
+            "store": config.engine.store if config.engine is not None else "memory",
+            "graph": kg_info(kg).to_dict() if kg is not None else None,
+            "trace_retrieval": config.eval.trace_retrieval,
             "metrics": metrics,
             "budget": budget,
         },
