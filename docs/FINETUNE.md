@@ -151,6 +151,34 @@ run `agentic-1k-retrieval-validation.toml` with `--set eval.dataset_run=agentic-
 for both fine-tuned models and preserve identical settings. The retrieval-only
 grid measures evidence coverage independently of the models' answers.
 
+### Expanded validation retrieval diagnostics
+
+These retrieval-only measurements cover the same 512 answerable validation
+traces, with one graph hop and a 4,096-token context budget.
+
+| Lexical candidates / context items | Evidence recall | All evidence found | Mean context tokens (estimated) |
+| --- | ---: | ---: | ---: |
+| 16 / 8 | 89.71% | 77.93% | 537 |
+| 16 / 16 | 95.49% | 89.45% | 950 |
+| 24 / 24 | 97.97% | 95.12% | 1,096 |
+
+Every evidence miss at 16 / 16 came from MuSiQue's 169 `decomposed` traces.
+At 24 / 24 that slice's full-evidence rate rises from 68.05% to 85.21%.
+Increasing either limit alone left aggregate recall unchanged. The mean
+context cost grows by 146 estimated tokens per answered question. Use the
+following comparison to reproduce the lexical-depth diagnosis:
+
+```bash
+.venv/bin/python -m ragdoll.engine.retrieval_eval configs/agentic-1k-retrieval-validation.toml \
+    --set eval.dataset_run=agentic-3x --set planning.max_rounds=0 \
+    --grid retrieval.search_limit=16,24,32 --grid retrieval.top_k=16,24,32
+```
+
+The paired model benchmark uses the existing 16 / 16 settings. Evaluate the
+24 / 24 settings end to end to measure their effect on answer correctness,
+citations and latency before using them as defaults. The residual MuSiQue
+misses at 24 / 24 make multi-hop query decomposition a further candidate.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
