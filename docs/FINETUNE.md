@@ -179,6 +179,69 @@ The paired model benchmark uses the existing 16 / 16 settings. Evaluate the
 citations and latency before using them as defaults. The residual MuSiQue
 misses at 24 / 24 make multi-hop query decomposition a further candidate.
 
+### ROCm results (2026-12-14)
+
+Ragdoll commit `78b612e` ran dataset `379eb5163edc5d5f` on the same 16 GB
+RX 7600 XT. Training and validation grew from 934 to 2,802 and from 190 to
+570 records, respectively. The 200 v3 test records matched byte for byte.
+SFT run `20261213T173804Z-agentic-3x-sft` produced 15,170 training examples,
+including 2,414 gold-context and 2,075 retrieved-context answer variants, and
+2,061 validation examples. All traces replayed and fit the token budget.
+
+Training run `20261213T174303Z-agentic-3x-train` stopped at 1,000 of 1,282
+planned optimizer steps, the first validation check after the full pass at
+step 949. It took 26 hours 39 minutes, including validation. The lowest observed
+validation loss was 0.08052 at step 500. Loss rose to 0.09063 by step 1,000, so
+the exporter selected step 500. The Q4_K_M export
+`20261214T202200Z-agentic-3x-export` passed all 24 tokenizer parity checks. Its
+SHA-256 is `879355856eee76b9208f613fa793dc0486eb1c6196d5ea5048f9da24417b4d1d`.
+The saved matched control used the same base commit (`c2022362`), llama.cpp
+commit (`62e9a6c`), chat template and quantization. Both exports used plain
+Q4_K_M. The reference GGUF repack commit was `3885219b`.
+
+| v3 held-out evaluation | Gold-context answer correctness | Planned answer correctness | Planned citation precision | Planned citation recall | 3× regression gate |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 3× fine-tuned (`20261214T202647Z-agentic-3x-test`) | 85.86% | 72.83% | 93.90% | 88.86% | — |
+| Enriched fine-tuned | 80.63% | 70.11% | 91.54% | 84.33% | Pass |
+| First fine-tuned | 83.25% | 69.57% | 88.26% | 81.02% | Pass |
+| Matched control | 59.69% | 44.02% | 97.34% | 41.12% | Fail |
+| Reference GGUF | 61.78% | 47.83% | 91.41% | 51.54% | Pass |
+
+The test measured gold-context answers on 191 answerable records and planned
+answers on 184 answerable traces. Compared with the enriched model, planned
+answer correctness gained 2.72 percentage points, citation precision gained
+2.36, and citation recall gained 4.53. The matched-control gate failed solely
+on planned citation precision, down 3.44 points against a 2-point tolerance.
+The 3× model produced zero invalid citations in planned mode. Its precision
+errors came from citing context items outside the gold evidence. Inverse traces
+had the largest precision gap among planning patterns with a comparable score
+(91.33% vs 100% on 25 scored examples). First action correctness on `known`
+traces fell from 7/9 to 3/9 versus the enriched model, and refusal correctness
+on `missing` traces fell from 9/9 to 7/9. These are small slices.
+
+Both retrieved-mode runs used 16 lexical candidates and 16 context items,
+one expansion hop, a 4,096-token budget and up to five planning rounds. They
+scored the same 543 validation traces, including 512 answerable traces.
+
+| Expanded retrieval validation | Answer correctness | Citation precision | Citation recall | Context evidence recall | Refusal correctness |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Enriched (`20261214T212529Z-agentic-3x-enriched-retrieved`) | 82.42% | 95.37% | 92.01% | 96.16% | 98.90% |
+| 3× (`20261214T205123Z-agentic-3x-retrieved`) | 86.52% | 96.27% | 93.85% | 95.98% | 99.26% |
+
+The retrieval gate passed. The 21 added correct answers came from KQA Pro
+(131/144 to 144/144) and MuSiQue (92/169 to 100/169). Both models answered
+199/199 world questions correctly. The candidate emitted three invalid
+citation IDs across the retrieval validation set, versus zero for the enriched
+model. Reports are in `runs/rocm-threefold/` on the server.
+
+For the next dataset revision, add train-only inverse-query examples that
+distinguish supporting evidence from plausible distractors, then measure
+citation precision and recall together on validation. Include direct answers
+when context is sufficient and refusals when a retrieved hop leaves a gap.
+Compare 16 / 16 and 24 / 24 retrieval on the same validation records, measuring
+answer accuracy, citations and latency on MuSiQue in particular. Use the v3 test
+split to confirm the final candidate after these changes are selected on validation.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
