@@ -86,6 +86,8 @@ REFUSAL_TASK_TYPES = ("unanswerable", "not_in_graph")
 #:   procedure   ``about`` an entity to find its procedure, then give the steps
 #:               that apply to the condition the question states
 #:   decomposed  search with sub-questions, each built from the previous answer
+#:   evidence_ready/query/missing  matched questions with complete evidence, a first
+#:               context that needs queries, or a graph that lacks the final fact
 TRACE_PATTERNS = (
     "known",
     "chain",
@@ -96,6 +98,9 @@ TRACE_PATTERNS = (
     "lookup",
     "procedure",
     "decomposed",
+    "evidence_ready",
+    "evidence_query",
+    "evidence_missing",
 )
 
 SPLITS = ("train", "validation", "test")

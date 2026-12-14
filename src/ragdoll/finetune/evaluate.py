@@ -132,6 +132,7 @@ def evaluate_records(
     for mode in modes:
         for record in records:
             context = retrieval = None
+            request_started = time.perf_counter()
             group = record.task_type
             if mode == PLANNED:
                 if record.trace is None:
@@ -186,6 +187,8 @@ def evaluate_records(
                 if retrieval is not None:
                     prediction["context_tokens"] = retrieval.context_tokens
                     prediction["planning_rounds"] = len(retrieval.rounds)
+                    prediction["retrieval_seconds"] = round(started - request_started, 3)
+                    prediction["total_seconds"] = round(seconds + started - request_started, 3)
                 if mode == PLANNED and retrieval is not None:
                     prediction["pattern"] = group
                     prediction["plan_replies"] = [r["reply"] for r in retrieval.rounds]

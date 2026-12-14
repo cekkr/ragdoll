@@ -26,6 +26,10 @@ Trace patterns (``ragdoll.records.TRACE_PATTERNS``) produced here:
               states (``steps`` holds that run)
 
 ``conflict`` targets also give a gold-context ``conflicting`` record.
+The opt-in ``evidence`` pattern gives three traces for the same two-hop question:
+answer with all evidence visible, query for missing evidence, and query then
+state the gap when the graph lacks the final fact. Each contains a plausible
+value for the requested attribute on the wrong entity.
 
 Every ``about`` query names an entity listed in the prompt, and every entity
 has at most ``max_facts`` facts as subject, so one query returns all of them
@@ -66,7 +70,7 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.worlds"
 #: Bump when generated worlds, questions or answers change.
-GENERATOR_VERSION = "5"
+GENERATOR_VERSION = "6"
 #: Generated content is part of this repository's output.
 LICENCE = "Apache-2.0"
 
@@ -399,6 +403,7 @@ class _Questions:
             "inverse": self._inverse,
             "lookup": self._lookup,
             "procedure": self._procedure,
+            "evidence": self._evidence,
         }
         for pattern in self.config.patterns:
             made = 0
@@ -631,6 +636,102 @@ class _Questions:
             )
         return None
 
+    def _evidence(self) -> tuple[Record, ...]:
+        """One two-hop question with sufficient, recoverable, and absent evidence."""
+        reverse = self.rng.random() < 0.5
+        link = self.rng.choice([f for f in self.kg.facts if f.object is not None])
+        target, holder = (link.object, link.subject) if reverse else (link.subject, link.object)
+        if target == holder:
+            raise _Skip("the link must lead to a different entity")
+        if reverse and sum(f.predicate == link.predicate for f in self.pointing[target]) != 1:
+            raise _Skip("the inverse relation is ambiguous")
+        values = [
+            f
+            for f in self.about.get(holder, [])
+            if f.value is not None and (holder, f.predicate) not in self.world.conflicts
+        ]
+        if not values:
+            raise _Skip("the holder has no unambiguous attribute")
+        value = self.rng.choice(values)
+        decoys = [
+            f
+            for f in self.kg.facts
+            if f.predicate == value.predicate
+            and f.value is not None
+            and f.value != value.value
+            and f.subject not in (holder, target)
+        ]
+        if not decoys:
+            raise _Skip("no plausible value on a different entity")
+
+        first = self._first_context([link, value], [target])
+        if all(self.kg.node(i).subject != target for i in first):
+            raise _Skip("the named entity needs an anchor fact")
+        decoy = self.rng.choice(decoys).id
+        if decoy not in first:
+            first.insert(self.rng.randrange(len(first) + 1), decoy)
+        required_steps: list[tuple[object, tuple[str, ...]]] = []
+        if self.rng.random() < 0.5:
+            first.insert(self.rng.randrange(len(first) + 1), link.id)
+        else:
+            relation = "object" if reverse else "subject"
+            required_steps.append((About(entity=target, relation=relation), (link.id,)))
+        required_steps.append((About(entity=holder), (value.id,)))
+        rounds, found = self._query_rounds(required_steps, first)
+
+        if reverse:
+            kind = self.kg.entity(holder).type
+            question = self.rng.choice(_INVERSE_HOP_TEMPLATES).format(
+                type=kind,
+                p=link.predicate,
+                target=self.names[target],
+                its="their" if kind == "person" else "its",
+                attr=value.predicate,
+            )
+        else:
+            question = self._question(target, [link], value.predicate)
+        query = self._record(
+            "evidence_query",
+            question=question,
+            answer=f"{self._chain_answer(link.subject, [link])} {self._chain_answer(holder, [value])}",
+            first=first,
+            rounds=rounds,
+            queried=[],
+            found=found,
+            needed=[link, value],
+            answer_keys=(value.value,),
+        )
+        assert query.trace is not None
+        graph = query.trace.graph
+        ready_items = list(dict.fromkeys([*first, link.id, value.id]))
+        self.rng.shuffle(ready_items)
+        ready = dataclasses.replace(
+            query,
+            id=query.id.replace(".evidence_query.", ".evidence_ready."),
+            context=ContextBundle.from_graph(graph, ready_items),
+            trace=Trace("evidence_ready", graph, (TraceRound({"action": "answer"}),)),
+            provenance=self._provenance("evidence_ready", 1),
+        )
+        missing_graph = graph.subgraph(i for i in (*first, *found) if i != value.id)
+        missing_rounds, _ = self._query_rounds(
+            [*required_steps[:-1], (required_steps[-1][0], ())], first, graph=missing_graph
+        )
+        missing = dataclasses.replace(
+            query,
+            id=query.id.replace(".evidence_query.", ".evidence_missing."),
+            answer=(
+                f"{NOT_IN_CONTEXT} {self._chain_answer(link.subject, [link])} "
+                f"No fact gives the {value.predicate} of {self.names[holder]}."
+            ),
+            answerable=False,
+            citations=(link.id,),
+            answer_keys=(),
+            context=ContextBundle.from_graph(missing_graph, first),
+            trace=Trace("evidence_missing", missing_graph, tuple(missing_rounds)),
+            provenance=self._provenance("evidence_missing", len(missing_rounds)),
+        )
+        return ready, query, missing
+
     def _lookup(self) -> tuple[Record, ...] | None:
         """``search`` the name of an entity the context does not list, then follow a chain."""
         found_chain = self._find_chain(self.rng.randint(1, min(2, self.config.max_hops)), "value")
@@ -718,36 +819,42 @@ class _Questions:
         first: Sequence[str],
         *,
         search_hits: Sequence[str] = (),
+        graph: KnowledgeGraph | None = None,
     ) -> tuple[list[TraceRound], list[str]]:
         """One round per ``(query, expected ids)``, then ``answer``; and every item found.
 
         A ``search`` finds ``search_hits`` (the caller proved the result does
         not depend on ranking). Each round must add an item (the stop rule) and
-        return its expected ids, and no ``about`` may be truncated.
+        return its expected ids, and no ``about`` may be truncated. A final query
+        with no expected ids can end a trace through the planner's stop rule.
         """
+        if graph is None:
+            graph = self.kg
         rounds: list[TraceRound] = []
         known = set(first)
         found: list[str] = []
-        for query, expect in steps:
+        for index, (query, expect) in enumerate(steps):
             if isinstance(query, Search):
                 ids = list(search_hits)
             else:
                 assert isinstance(query, About)
                 result, truncated = reference_ids(
-                    self.kg, dataclasses.replace(query, limit=self.config.max_facts)
+                    graph, dataclasses.replace(query, limit=self.config.max_facts)
                 )
                 if truncated:
                     raise _Skip("an about query would be truncated")
                 ids = list(result)
-            items = [i for i in ids if not isinstance(self.kg.node(i), Entity)]
+            items = [i for i in ids if not isinstance(graph.node(i), Entity)]
             if any(e not in ids for e in expect):
                 raise _Skip("a round does not return what it expects")
-            if not any(i not in known for i in items):
-                raise _Skip("every round must add an item")
-            known.update(items)
-            found += [i for i in items if i not in found]
             reply = {"action": "query", "queries": [_query_json(query)]}
             rounds.append(TraceRound(reply, expect))
+            if not any(i not in known for i in items):
+                if index == len(steps) - 1 and not expect:
+                    return rounds, found
+                raise _Skip("every intermediate round must add an item")
+            known.update(items)
+            found += [i for i in items if i not in found]
         rounds.append(TraceRound({"action": "answer"}))
         return rounds, found
 

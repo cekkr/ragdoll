@@ -161,7 +161,7 @@ class WorldsConfig:
     max_facts: int = 5
     #: Longest chain of ``about`` hops in ``chain`` and ``missing`` traces.
     max_hops: int = 3
-    #: Trace patterns to generate (subset of :data:`WORLD_PATTERNS`).
+    #: Trace patterns to generate. The opt-in ``evidence`` generates three related traces.
     patterns: tuple[str, ...] = WORLD_PATTERNS
     #: Questions per pattern and world (fewer when the world has no fitting target).
     questions: int = 3
@@ -181,8 +181,13 @@ class WorldsConfig:
         _check(2 <= self.max_facts <= 16, "dataset.worlds.max_facts must be in [2, 16]")
         _check(1 <= self.max_hops <= 3, "dataset.worlds.max_hops must be in [1, 3]")
         _check(bool(self.patterns), "dataset.worlds.patterns must not be empty")
-        unknown = sorted(set(self.patterns) - set(WORLD_PATTERNS))
-        _check(not unknown, f"dataset.worlds.patterns: unknown {unknown}; known: {WORLD_PATTERNS}")
+        allowed = (*WORLD_PATTERNS, "evidence")
+        unknown = sorted(set(self.patterns) - set(allowed))
+        _check(not unknown, f"dataset.worlds.patterns: unknown {unknown}; known: {allowed}")
+        _check(
+            "evidence" not in self.patterns or self.max_hops >= 2,
+            "dataset.worlds: evidence needs max_hops >= 2",
+        )
         _check(1 <= self.questions <= 100, "dataset.worlds.questions must be in [1, 100]")
         _check(0 <= self.conflicts <= 0.5, "dataset.worlds.conflicts must be in [0, 0.5]")
         _check(0 <= self.distractors <= 16, "dataset.worlds.distractors must be in [0, 16]")

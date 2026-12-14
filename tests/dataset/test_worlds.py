@@ -6,7 +6,7 @@ from collections import Counter
 import pytest
 
 from ragdoll.config import PlanningConfig, RetrievalConfig, WorldsConfig
-from ragdoll.context import NOT_IN_CONTEXT
+from ragdoll.context import NOT_IN_CONTEXT, extract_citations
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset.worlds import build_world, generate_worlds_records
 from ragdoll.finetune.traces import replay_record
@@ -122,6 +122,45 @@ def test_distractors_include_value_facts(records):
         graph = record.context.graph
         distractors += sum(1 for i in record.context.items if graph.node(i).value is not None)
     assert distractors > 0
+
+
+def test_evidence_cases_replay_the_same_question_with_different_evidence():
+    settings = WorldsConfig(count=12, start_index=10000, patterns=("evidence",), questions=2)
+    records = generate_worlds_records(settings, seed=11)
+    assert len(records) == settings.count * settings.questions * 3
+    assert validate_records(records, allowed_licences=["Apache-2.0"]).ok
+    directions = set()
+    exhausted = set()
+    for ready, query, missing in zip(records[::3], records[1::3], records[2::3], strict=True):
+        assert ready.question == query.question == missing.question
+        assert ready.group == query.group == missing.group
+        assert ready.trace.pattern == "evidence_ready"
+        assert query.trace.pattern == "evidence_query"
+        assert missing.trace.pattern == "evidence_missing"
+        link, value_id = query.citations
+        value = query.trace.graph.node(value_id)
+        assert {link, value_id} <= set(ready.context.items)
+        assert value_id not in query.context.items
+        assert query.context.items == missing.context.items
+        assert set(query.trace.item_ids()) - set(missing.trace.item_ids()) == {value_id}
+        assert not missing.answerable and missing.answer.startswith(NOT_IN_CONTEXT)
+        assert extract_citations(missing.answer) == [link]
+        assert set(extract_citations(query.answer)) == {link, value_id}
+        assert any(
+            f.predicate == value.predicate and f.subject != value.subject and f.value != value.value
+            for f in query.context.graph.facts
+        )
+        assert [r.action for r in ready.trace.rounds] == ["answer"]
+        assert query.trace.rounds[0].action == missing.trace.rounds[0].action == "query"
+        assert query.trace.rounds[0].reply == missing.trace.rounds[0].reply
+        for case in (ready, query, missing):
+            replay = replay_record(case, RetrievalConfig(), PlanningConfig())
+            assert replay.ok, (case.id, replay.problems)
+        if len(query.trace.rounds) == 3:
+            directions.add(query.trace.rounds[0].queries[0].get("relation", "subject"))
+        exhausted.add(missing.trace.rounds[-1].action)
+    assert directions == {"subject", "object"}
+    assert exhausted == {"query", "answer"}
 
 
 def test_procedure_traces_give_the_run_the_reading_selects(records):

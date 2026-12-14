@@ -129,6 +129,24 @@ training files. The archive was built with `agentic-mix.toml`, rendered with
 `agentic-render.toml`, and repaired with `agentic-curate.toml`. The expansion
 adds 2,248 records and keeps the v3 test split of 200 records byte-identical.
 
+[`agentic-evidence.toml`](../configs/agentic-evidence.toml) adds 900 fictional
+traces to that dataset. Each question has three cases in the same leakage group.
+
+- `evidence_ready` starts with both supporting facts among distractors. The first
+  planning action is `answer`.
+- `evidence_query` starts with either an anchor or one supporting fact. The
+  planner follows a forward or inverse relation, then looks up the requested
+  attribute. The answer cites the relation and the attribute.
+- `evidence_missing` starts with the same partial context. Its graph omits the
+  requested attribute on the correct entity. The answer identifies the missing
+  attribute and cites the relationship it established. An exhausted last query
+  can end planning directly, matching the runtime stop rule.
+
+Every case includes a different value for the requested attribute on another
+entity. The curator adds 774 traces to training and 126 to validation, grouped
+by fresh worlds, and keeps the v3 test file byte-identical. SFT export replays
+each trace through the runtime planner before tokenization.
+
 ## Next sources (not implemented)
 
 Ordered plan and source references with licence status: [`DATASETS_NEXT.md`](DATASETS_NEXT.md).

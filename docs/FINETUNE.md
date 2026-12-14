@@ -234,13 +234,33 @@ The retrieval gate passed. The 21 added correct answers came from KQA Pro
 citation IDs across the retrieval validation set, versus zero for the enriched
 model. Reports are in `runs/rocm-threefold/` on the server.
 
-For the next dataset revision, add train-only inverse-query examples that
-distinguish supporting evidence from plausible distractors, then measure
-citation precision and recall together on validation. Include direct answers
-when context is sufficient and refusals when a retrieved hop leaves a gap.
-Compare 16 / 16 and 24 / 24 retrieval on the same validation records, measuring
-answer accuracy, citations and latency on MuSiQue in particular. Use the v3 test
-split to confirm the final candidate after these changes are selected on validation.
+## Evidence sufficiency and query planning
+
+`agentic-evidence.toml` adds matched sets of three traces to `agentic-3x`.
+The same question can be answered from the first context, require one or two
+queries, or end with an attribute missing from the graph. Every set includes a
+plausible distractor with the requested attribute on another entity. The
+answerable cases cite the two facts that support the answer. See the [dataset
+guide](DATASETS.md) for the split and generation details.
+
+```bash
+python -m ragdoll.dataset.curate configs/agentic-evidence.toml
+python -m ragdoll.finetune.sft configs/agentic-evidence-sft.toml
+python -m ragdoll.finetune.train configs/agentic-evidence-train.toml --check --set train.grad_accumulation=1
+python -m ragdoll.finetune.train configs/agentic-evidence-train.toml
+```
+
+Compare the candidate and the 3× model on planned-mode validation using the
+child dataset and the same inference, planning and retrieval settings. Read
+`first_action_correct` and `extra_rounds` for `evidence_ready`, answer
+correctness and citation precision/recall for `evidence_query`, and refusal
+correctness for `evidence_missing`. Run both 16 / 16 and 24 / 24 retrieval on the
+original 3× validation records to measure accuracy and latency on MuSiQue under
+each setting. Each retrieval prediction records `retrieval_seconds` (including
+planning) and `total_seconds` (including answer generation). The existing
+`seconds` field measures answer generation. Run the existing v3 test config
+against the candidate and apply the gate against the 3× model and the matched
+control.
 
 ## 1. Set up the machine
 

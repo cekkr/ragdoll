@@ -194,6 +194,8 @@ def test_trace_retrieval_runs_engine_on_questions(monkeypatch, tmp_path):
         json.loads(row) for row in (run_dir / evaluate.PREDICTIONS_FILE).read_text().splitlines()
     ]
     assert {row["record_id"] for row in predicted} == set(records)
+    assert all(row["total_seconds"] >= row["retrieval_seconds"] >= 0 for row in predicted)
+    assert all(row["total_seconds"] >= row["seconds"] >= 0 for row in predicted)
     assert any(not r.answerable for r in records.values())
     assert any(
         row["context_items"] != list(records[row["record_id"]].context.items) for row in predicted

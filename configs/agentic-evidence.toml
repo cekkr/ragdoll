@@ -1,0 +1,17 @@
+name = "agentic-evidence"
+kind = "dataset"
+seed = 11
+
+[curate]
+base_run = "agentic-3x"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+worlds_validation_fraction = 0.2
+
+[curate.worlds]
+start_index = 20000
+count = 150
+entities = 32
+patterns = ["evidence"]
+questions = 2
+distractors = 4
+matched_distractors = true
