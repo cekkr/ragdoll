@@ -465,8 +465,10 @@ class TrainConfig:
     #: Token data: exactly one of an ``sft`` run directory or the latest run of that name.
     sft_dir: Path | None = None
     sft_run: str | None = None
-    #: Prior training run whose best validation adapter supplies the restart weights.
+    #: Prior training run supplying a recovery checkpoint or its saved validation adapter.
     resume_from: Path | None = None
+    #: Write a rolling recovery checkpoint every N optimizer steps. Zero disables it.
+    checkpoint_every: int = 5
     #: Base model directory (Hugging Face layout); ``None`` = ``ragdoll.paths.reference_model_dir()``.
     base_model_dir: Path | None = None
     #: Regex (full match) of module names that get LoRA adapters.
@@ -518,6 +520,7 @@ class TrainConfig:
         _check(self.max_grad_norm > 0, "train.max_grad_norm must be > 0")
         _check(self.device in ("auto", "cuda", "mps", "cpu"), "train.device: auto|cuda|mps|cpu")
         _check(self.eval_every >= 0, "train.eval_every must be >= 0")
+        _check(self.checkpoint_every >= 0, "train.checkpoint_every must be >= 0")
         _check(self.early_stopping_patience >= 0, "train.early_stopping_patience must be >= 0")
         _check(
             0 <= self.early_stopping_min_delta < float("inf"),

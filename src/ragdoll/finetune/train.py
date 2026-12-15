@@ -75,6 +75,7 @@ CHECK_REPORT = "check.json"
 TRAIN_LOG = "train_log.jsonl"
 ADAPTER_DIR = "adapter"
 LAST_ADAPTER_DIR = "adapter-last"
+CHECKPOINT = "checkpoint.pt"
 
 
 class TrainError(RuntimeError):
@@ -142,17 +143,18 @@ def training_batches(train: list[Example], accumulation: int, seed: int) -> Iter
         yield batch
 
 
-def recovery_rows(source: Path, config: RunConfig) -> list[dict[str, Any]]:
-    """Log through the lowest-loss saved adapter, ignoring an interrupted last write."""
+def recovery_rows(
+    source: Path, config: RunConfig, checkpoint_step: int | None
+) -> list[dict[str, Any]]:
+    """Log through the rolling checkpoint or the best legacy adapter."""
     prior = json.loads((source / RUN_RECORD_FILE).read_text(encoding="utf-8"))["config"]
     current = config_to_dict(config)
     train_settings = current["train"]
+    recovery_settings = {"resume_from", "checkpoint_every"}
     if prior["seed"] != current["seed"] or {
-        key: value for key, value in train_settings.items() if key != "resume_from"
-    } != {key: value for key, value in prior["train"].items() if key != "resume_from"}:
+        key: value for key, value in train_settings.items() if key not in recovery_settings
+    } != {key: value for key, value in prior["train"].items() if key not in recovery_settings}:
         raise TrainError("train.resume_from requires the original training settings and seed")
-    if not (source / ADAPTER_DIR / "adapter_model.safetensors").is_file():
-        raise TrainError(f"{source}: no saved safetensors adapter")
     rows = []
     with (source / TRAIN_LOG).open(encoding="utf-8") as log:
         for line in log:
@@ -167,11 +169,48 @@ def recovery_rows(source: Path, config: RunConfig) -> list[dict[str, Any]]:
             if row["step"] != len(rows) + 1:
                 raise TrainError(f"{source}: non-contiguous training log")
             rows.append(row)
+            if len(rows) == checkpoint_step:
+                return rows
+    if checkpoint_step is not None:
+        raise TrainError(f"{source}: training log ends before checkpoint step {checkpoint_step}")
+    if not (source / ADAPTER_DIR / "adapter_model.safetensors").is_file():
+        raise TrainError(f"{source}: no saved safetensors adapter")
     valid = [row for row in rows if row.get("validation_loss") is not None]
     if not valid:
         raise TrainError(f"{source}: no logged validation checkpoint")
     best = min(valid, key=lambda row: row["validation_loss"])
     return rows[: best["step"]]
+
+
+def adapter_weights(model: Any) -> dict[str, Any]:
+    """Independent CPU copies of the trainable adapter tensors."""
+    from peft import get_peft_model_state_dict
+
+    return {
+        name: tensor.detach().to(device="cpu", copy=True)
+        for name, tensor in get_peft_model_state_dict(model).items()
+    }
+
+
+def save_checkpoint(path: Path, state: dict[str, Any], device: str) -> None:
+    """Publish a complete checkpoint while keeping the previous one readable."""
+    import torch
+
+    backend = getattr(torch, device)
+    random_state = {"cpu": torch.get_rng_state()}
+    if device != "cpu":
+        random_state[device] = backend.get_rng_state()
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("wb") as stream:
+        torch.save({**state, "rng": random_state}, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+    parent = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
 
 
 def parity_problems(tokenizer: Any, samples: Sequence[dict[str, Any]]) -> list[str]:
@@ -280,7 +319,9 @@ def lora_targets(model: Any, pattern: str) -> list[str]:
     ]
 
 
-def add_lora(model: Any, settings: TrainConfig, seed: int) -> tuple[Any, list[str]]:
+def add_lora(
+    model: Any, settings: TrainConfig, seed: int, adapter_dir: Path | None = None
+) -> tuple[Any, list[str]]:
     import torch
     from peft import LoraConfig, PeftModel, get_peft_model
 
@@ -294,7 +335,7 @@ def add_lora(model: Any, settings: TrainConfig, seed: int) -> tuple[Any, list[st
         else:
             model.gradient_checkpointing_enable(gradient_checkpointing_kwargs=kwargs)
     torch.manual_seed(seed)
-    if settings.resume_from is None:
+    if adapter_dir is None:
         lora = LoraConfig(
             r=settings.lora_r,
             lora_alpha=settings.lora_alpha,
@@ -305,9 +346,7 @@ def add_lora(model: Any, settings: TrainConfig, seed: int) -> tuple[Any, list[st
         )
         model = get_peft_model(model, lora)
     else:
-        model = PeftModel.from_pretrained(
-            model, str(settings.resume_from / ADAPTER_DIR), is_trainable=True
-        )
+        model = PeftModel.from_pretrained(model, str(adapter_dir), is_trainable=True)
     for parameter in model.parameters():
         if parameter.requires_grad:
             parameter.data = parameter.data.float()
@@ -388,6 +427,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if config.train is None:
         raise ConfigError('training needs kind = "finetune" and a [train] section')
     import torch
+    from peft import set_peft_model_state_dict
     from transformers import AutoTokenizer
 
     settings = config.train
@@ -404,12 +444,21 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if settings.early_stopping_patience and min_stop_step > total_steps:
         raise TrainError("early stopping minimum epochs exceed the planned training steps")
     previous_rows = []
+    checkpoint = None
+    legacy_adapter = None
     if settings.resume_from is not None:
         if check:
             raise TrainError("train.resume_from requires a training run")
-        previous_rows = recovery_rows(settings.resume_from, config)
-        if previous_rows[-1]["step"] >= total_steps:
-            raise TrainError("the saved checkpoint already reached the planned training steps")
+        checkpoint_path = settings.resume_from / CHECKPOINT
+        if checkpoint_path.is_file():
+            checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        else:
+            legacy_adapter = settings.resume_from / ADAPTER_DIR
+        previous_rows = recovery_rows(
+            settings.resume_from, config, None if checkpoint is None else checkpoint["step"]
+        )
+        if len(previous_rows) > total_steps:
+            raise TrainError("the saved checkpoint exceeds the planned training steps")
     base_dir = settings.base_model_dir or paths.reference_model_dir()
     device = pick_device(settings.device)
     torch.manual_seed(config.seed)
@@ -439,9 +488,17 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if mismatches:
         write_json(run_dir / (CHECK_REPORT if check else TRAIN_REPORT), {**common, "ok": False})
         return run_dir, False
+    identity = {
+        "sft_dir": str(sft_dir),
+        "dataset_version": common["dataset_version"],
+        "base_model_commit": common["base_model_commit"],
+        "device": device,
+    }
+    if checkpoint is not None and checkpoint["identity"] != identity:
+        raise TrainError("checkpoint dataset, base model, or device differs from this run")
 
     model = load_base(base_dir, settings, device)
-    model, targets = add_lora(model, settings, config.seed)
+    model, targets = add_lora(model, settings, config.seed, legacy_adapter)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total_params = sum(p.numel() for p in model.parameters())
     common["lora"] = {"modules": len(targets), "first": targets[:8], "trainable": trainable}
@@ -451,12 +508,17 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     warmup = int(total_steps * settings.warmup_ratio)
     resume_step = len(previous_rows)
     optimizer = torch.optim.AdamW(
-        [p for p in model.parameters() if p.requires_grad],
+        [
+            {
+                "params": [p for p in model.parameters() if p.requires_grad],
+                "initial_lr": settings.learning_rate,
+            }
+        ],
         lr=settings.learning_rate,
         weight_decay=settings.weight_decay,
     )
     scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda step: lr_factor(resume_step + step, total_steps, warmup)
+        optimizer, lambda step: lr_factor(step, total_steps, warmup), last_epoch=resume_step - 1
     )
     model.train()
 
@@ -495,26 +557,49 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
 
     best: float | None = None
     best_step = None
+    best_weights = None
     patience_best: float | None = None
     stale_checks = 0
     stop_reason = "step_limit"
-    history = []
-    if settings.resume_from is not None:
-        best_step = resume_step
-        best = previous_rows[-1]["validation_loss"]
-        stale_checks = previous_rows[-1].get("checks_without_improvement", 0)
-        history = [
-            {"step": row["step"], "validation_loss": row["validation_loss"]}
-            for row in previous_rows
-            if "validation_loss" in row
-        ]
+    history = [
+        {"step": row["step"], "validation_loss": row["validation_loss"]}
+        for row in previous_rows
+        if "validation_loss" in row
+    ]
+    if history:
+        scored = [row for row in history if row["validation_loss"] is not None]
+        best_row = min(scored, key=lambda row: row["validation_loss"]) if scored else history[-1]
+        best_step, best = best_row["step"], best_row["validation_loss"]
         if settings.early_stopping_patience:
+            stale_checks = previous_rows[history[-1]["step"] - 1]["checks_without_improvement"]
             patience_best = history[-stale_checks - 1]["validation_loss"]
-        shutil.copytree(settings.resume_from / ADAPTER_DIR, run_dir / ADAPTER_DIR)
+    if legacy_adapter is not None:
+        shutil.copytree(legacy_adapter, run_dir / ADAPTER_DIR)
+        if settings.checkpoint_every:
+            best_weights = adapter_weights(model)
         common["resume"] = {"checkpoint_step": resume_step, "optimizer": "reinitialized"}
         print(f"Loaded saved adapter from step {resume_step}", flush=True)
+    if checkpoint is not None:
+        best_weights = checkpoint["best_adapter"]
+        if best_weights is not None:
+            set_peft_model_state_dict(model, best_weights)
+            model.save_pretrained(str(run_dir / ADAPTER_DIR))
+        set_peft_model_state_dict(model, checkpoint["adapter"])
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        scheduler.load_state_dict(checkpoint["scheduler"])
+        torch.set_rng_state(checkpoint["rng"]["cpu"])
+        if device != "cpu":
+            getattr(torch, device).set_rng_state(checkpoint["rng"][device])
+        common["resume"] = {"checkpoint_step": resume_step, "optimizer": "restored"}
+        print(f"Restored training state at step {resume_step}", flush=True)
+        del checkpoint
 
+    step = resume_step
+    if previous_rows:
+        stop_reason = previous_rows[-1].get("stop_reason", stop_reason)
     batches = islice(training_batches(train, accumulation, config.seed), resume_step, total_steps)
+    if stop_reason == "validation_plateau":
+        batches = iter(())
     with (run_dir / TRAIN_LOG).open("w", encoding="utf-8") as log:
         for row in previous_rows:
             log.write(json.dumps(row) + "\n")
@@ -537,6 +622,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 if validation_loss is None or best is None or validation_loss < best:
                     best, best_step = validation_loss, step
                     model.save_pretrained(str(run_dir / ADAPTER_DIR))
+                    if settings.checkpoint_every:
+                        best_weights = adapter_weights(model)
                 if settings.early_stopping_patience and validation_loss is not None:
                     if (
                         patience_best is None
@@ -554,6 +641,27 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                         entry["stop_reason"] = stop_reason
             log.write(json.dumps(entry) + "\n")
             log.flush()
+            next_is_validation = step + 1 == total_steps or (
+                settings.eval_every and (step + 1) % settings.eval_every == 0
+            )
+            if settings.checkpoint_every and (
+                step % settings.checkpoint_every == 0
+                or "validation_loss" in entry
+                or next_is_validation
+            ):
+                os.fsync(log.fileno())
+                save_checkpoint(
+                    run_dir / CHECKPOINT,
+                    {
+                        "step": step,
+                        "identity": identity,
+                        "adapter": best_weights if step == best_step else adapter_weights(model),
+                        "best_adapter": best_weights,
+                        "optimizer": optimizer.state_dict(),
+                        "scheduler": scheduler.state_dict(),
+                    },
+                    device,
+                )
             print(json.dumps(entry), flush=True)
             if stop_reason == "validation_plateau":
                 break

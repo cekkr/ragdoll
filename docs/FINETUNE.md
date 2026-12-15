@@ -344,12 +344,18 @@ The training run:
 Watch the validation loss. If it rises while the train loss keeps falling, the model is memorizing the 700 training records. `adapter/` keeps the best checkpoint anyway; a second run with `epochs = 1` is the cheap comparison.
 
 After an interruption, reuse the original training config with
-`--set train.resume_from=/absolute/path/to/the/interrupted-run`. The new run
-loads `adapter/` at the best logged validation step, keeps that adapter
-eligible for export, and advances the seeded data order and learning-rate
-schedule to that step. AdamW and the model's random state are initialized again.
-Progress after the saved adapter is replayed. The new `train.json` records the
-checkpoint step and optimizer reset.
+`--set train.resume_from=/absolute/path/to/the/interrupted-run`. The trainer
+replaces its rolling `checkpoint.pt` every five optimizer steps by default.
+It also saves just before and after validation. That checkpoint holds the
+latest adapter, AdamW state, learning-rate scheduler, PyTorch random state and
+the best validation adapter. The new run restores that state and resumes the
+seeded batch order. Set `train.checkpoint_every` to change the interval, or
+set it to zero to disable rolling checkpoints.
+
+Runs created before rolling checkpoints use `adapter/` at the best logged
+validation step. They initialize AdamW and PyTorch's random state again. In
+both cases the trainer replays progress after the saved checkpoint and records
+the recovered step and optimizer status in `train.json`.
 
 ## 4. Export the GGUF
 
