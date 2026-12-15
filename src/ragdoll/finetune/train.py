@@ -42,10 +42,12 @@ import math
 import os
 import random
 import re
+import shutil
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +61,14 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
-from ragdoll.runs import create_run_dir, git_state, latest_run, package_versions, write_json
+from ragdoll.runs import (
+    RUN_RECORD_FILE,
+    create_run_dir,
+    git_state,
+    latest_run,
+    package_versions,
+    write_json,
+)
 
 TRAIN_REPORT = "train.json"
 CHECK_REPORT = "check.json"
@@ -118,6 +127,51 @@ def lr_factor(step: int, total: int, warmup: int) -> float:
         return (step + 1) / warmup
     span = max(1, total - warmup)
     return 0.5 * (1 + math.cos(math.pi * min(1.0, (step - warmup) / span)))
+
+
+def training_batches(train: list[Example], accumulation: int, seed: int) -> Iterator[list[Example]]:
+    """Seeded data order, carrying a partial batch into the next shuffle."""
+    rng = random.Random(seed)
+    remaining: list[Example] = []
+    while True:
+        if len(remaining) < accumulation:
+            shuffled = list(train)
+            rng.shuffle(shuffled)
+            remaining += shuffled
+        batch, remaining = remaining[:accumulation], remaining[accumulation:]
+        yield batch
+
+
+def recovery_rows(source: Path, config: RunConfig) -> list[dict[str, Any]]:
+    """Log through the lowest-loss saved adapter, ignoring an interrupted last write."""
+    prior = json.loads((source / RUN_RECORD_FILE).read_text(encoding="utf-8"))["config"]
+    current = config_to_dict(config)
+    train_settings = current["train"]
+    if prior["seed"] != current["seed"] or {
+        key: value for key, value in train_settings.items() if key != "resume_from"
+    } != {key: value for key, value in prior["train"].items() if key != "resume_from"}:
+        raise TrainError("train.resume_from requires the original training settings and seed")
+    if not (source / ADAPTER_DIR / "adapter_model.safetensors").is_file():
+        raise TrainError(f"{source}: no saved safetensors adapter")
+    rows = []
+    with (source / TRAIN_LOG).open(encoding="utf-8") as log:
+        for line in log:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                if log.read().strip("\0\r\n"):
+                    raise TrainError(
+                        f"{source}: damaged training log before its final row"
+                    ) from None
+                break
+            if row["step"] != len(rows) + 1:
+                raise TrainError(f"{source}: non-contiguous training log")
+            rows.append(row)
+    valid = [row for row in rows if row.get("validation_loss") is not None]
+    if not valid:
+        raise TrainError(f"{source}: no logged validation checkpoint")
+    best = min(valid, key=lambda row: row["validation_loss"])
+    return rows[: best["step"]]
 
 
 def parity_problems(tokenizer: Any, samples: Sequence[dict[str, Any]]) -> list[str]:
@@ -228,7 +282,7 @@ def lora_targets(model: Any, pattern: str) -> list[str]:
 
 def add_lora(model: Any, settings: TrainConfig, seed: int) -> tuple[Any, list[str]]:
     import torch
-    from peft import LoraConfig, get_peft_model
+    from peft import LoraConfig, PeftModel, get_peft_model
 
     targets = lora_targets(model, settings.lora_targets)
     if not targets:
@@ -240,15 +294,20 @@ def add_lora(model: Any, settings: TrainConfig, seed: int) -> tuple[Any, list[st
         else:
             model.gradient_checkpointing_enable(gradient_checkpointing_kwargs=kwargs)
     torch.manual_seed(seed)
-    lora = LoraConfig(
-        r=settings.lora_r,
-        lora_alpha=settings.lora_alpha,
-        lora_dropout=settings.lora_dropout,
-        target_modules=settings.lora_targets,
-        bias="none",
-        task_type="CAUSAL_LM",
-    )
-    model = get_peft_model(model, lora)
+    if settings.resume_from is None:
+        lora = LoraConfig(
+            r=settings.lora_r,
+            lora_alpha=settings.lora_alpha,
+            lora_dropout=settings.lora_dropout,
+            target_modules=settings.lora_targets,
+            bias="none",
+            task_type="CAUSAL_LM",
+        )
+        model = get_peft_model(model, lora)
+    else:
+        model = PeftModel.from_pretrained(
+            model, str(settings.resume_from / ADAPTER_DIR), is_trainable=True
+        )
     for parameter in model.parameters():
         if parameter.requires_grad:
             parameter.data = parameter.data.float()
@@ -344,9 +403,15 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         raise TrainError("train early stopping requires a non-empty SFT validation split")
     if settings.early_stopping_patience and min_stop_step > total_steps:
         raise TrainError("early stopping minimum epochs exceed the planned training steps")
+    previous_rows = []
+    if settings.resume_from is not None:
+        if check:
+            raise TrainError("train.resume_from requires a training run")
+        previous_rows = recovery_rows(settings.resume_from, config)
+        if previous_rows[-1]["step"] >= total_steps:
+            raise TrainError("the saved checkpoint already reached the planned training steps")
     base_dir = settings.base_model_dir or paths.reference_model_dir()
     device = pick_device(settings.device)
-    random.seed(config.seed)
     torch.manual_seed(config.seed)
 
     run_dir = create_run_dir(config)
@@ -384,13 +449,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     common["load_seconds"] = round(time.time() - started, 1)
 
     warmup = int(total_steps * settings.warmup_ratio)
+    resume_step = len(previous_rows)
     optimizer = torch.optim.AdamW(
         [p for p in model.parameters() if p.requires_grad],
         lr=settings.learning_rate,
         weight_decay=settings.weight_decay,
     )
     scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda step: lr_factor(step, total_steps, warmup)
+        optimizer, lambda step: lr_factor(resume_step + step, total_steps, warmup)
     )
     model.train()
 
@@ -427,24 +493,33 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         )
         return run_dir, ok
 
-    log = (run_dir / TRAIN_LOG).open("w", encoding="utf-8")
     best: float | None = None
     best_step = None
     patience_best: float | None = None
     stale_checks = 0
     stop_reason = "step_limit"
     history = []
-    order: list[Example] = []
-    step = 0
-    try:
-        while step < total_steps:
-            if len(order) < accumulation:
-                shuffled = list(train)
-                random.shuffle(shuffled)
-                order += shuffled
-            batch, order = order[:accumulation], order[accumulation:]
+    if settings.resume_from is not None:
+        best_step = resume_step
+        best = previous_rows[-1]["validation_loss"]
+        stale_checks = previous_rows[-1].get("checks_without_improvement", 0)
+        history = [
+            {"step": row["step"], "validation_loss": row["validation_loss"]}
+            for row in previous_rows
+            if "validation_loss" in row
+        ]
+        if settings.early_stopping_patience:
+            patience_best = history[-stale_checks - 1]["validation_loss"]
+        shutil.copytree(settings.resume_from / ADAPTER_DIR, run_dir / ADAPTER_DIR)
+        common["resume"] = {"checkpoint_step": resume_step, "optimizer": "reinitialized"}
+        print(f"Loaded saved adapter from step {resume_step}", flush=True)
+
+    batches = islice(training_batches(train, accumulation, config.seed), resume_step, total_steps)
+    with (run_dir / TRAIN_LOG).open("w", encoding="utf-8") as log:
+        for row in previous_rows:
+            log.write(json.dumps(row) + "\n")
+        for step, batch in enumerate(batches, start=resume_step + 1):
             loss = optimizer_step(model, batch, optimizer, scheduler, settings, device)
-            step += 1
             if not math.isfinite(loss):
                 raise TrainError(f"non-finite training loss at step {step}")
             entry = {
@@ -482,8 +557,6 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             print(json.dumps(entry), flush=True)
             if stop_reason == "validation_plateau":
                 break
-    finally:
-        log.close()
     model.save_pretrained(str(run_dir / LAST_ADAPTER_DIR))
     write_json(
         run_dir / TRAIN_REPORT,

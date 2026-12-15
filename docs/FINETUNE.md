@@ -343,6 +343,14 @@ The training run:
 
 Watch the validation loss. If it rises while the train loss keeps falling, the model is memorizing the 700 training records. `adapter/` keeps the best checkpoint anyway; a second run with `epochs = 1` is the cheap comparison.
 
+After an interruption, reuse the original training config with
+`--set train.resume_from=/absolute/path/to/the/interrupted-run`. The new run
+loads `adapter/` at the best logged validation step, keeps that adapter
+eligible for export, and advances the seeded data order and learning-rate
+schedule to that step. AdamW and the model's random state are initialized again.
+Progress after the saved adapter is replayed. The new `train.json` records the
+checkpoint step and optimizer reset.
+
 ## 4. Export the GGUF
 
 ```bash

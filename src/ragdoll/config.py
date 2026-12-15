@@ -465,6 +465,8 @@ class TrainConfig:
     #: Token data: exactly one of an ``sft`` run directory or the latest run of that name.
     sft_dir: Path | None = None
     sft_run: str | None = None
+    #: Prior training run whose best validation adapter supplies the restart weights.
+    resume_from: Path | None = None
     #: Base model directory (Hugging Face layout); ``None`` = ``ragdoll.paths.reference_model_dir()``.
     base_model_dir: Path | None = None
     #: Regex (full match) of module names that get LoRA adapters.

@@ -217,6 +217,50 @@ def test_check_mode_and_parity_failure(setup, tmp_path):
     assert not ok and report["parity"]["mismatches"] == ["r0 step 0 prompt"]
 
 
+def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    original = config(tmp_path, sft_dir, base, max_steps=4, eval_every=2)
+    optimizer_step = train.optimizer_step
+    losses = iter((0.3, 0.4))
+    monkeypatch.setattr(train, "evaluate_loss", lambda *args: next(losses))
+
+    def interrupt(model, batch, optimizer, scheduler, settings, device):
+        if scheduler.last_epoch == 3:
+            raise train.TrainError("interrupted")
+        return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+
+    monkeypatch.setattr(train, "optimizer_step", interrupt)
+    with pytest.raises(train.TrainError, match="interrupted"):
+        train.run(original)
+    source = next((tmp_path / "runs" / "finetune").glob("*-t"))
+    with (source / train.TRAIN_LOG).open("a") as log:
+        log.write('{"step":\0')
+    monkeypatch.setattr(train, "optimizer_step", optimizer_step)
+    resumed, ok = train.run(
+        config(
+            tmp_path,
+            sft_dir,
+            base,
+            name="resumed",
+            max_steps=4,
+            eval_every=2,
+            resume_from=str(source),
+        )
+    )
+    assert ok
+    report = json.loads((resumed / train.TRAIN_REPORT).read_text())
+    assert report["resume"] == {"checkpoint_step": 2, "optimizer": "reinitialized"}
+    assert report["steps"] == 4 and report["best_step"] == 2
+    log = [json.loads(line) for line in (resumed / train.TRAIN_LOG).read_text().splitlines()]
+    assert [row["step"] for row in log] == [1, 2, 3, 4]
+    assert log[-2]["lr"] == pytest.approx(0.01 * train.lr_factor(3, 4, 0))
+    weights = "adapter_model.safetensors"
+    assert (resumed / train.ADAPTER_DIR / weights).read_bytes() == (
+        source / train.ADAPTER_DIR / weights
+    ).read_bytes()
+
+
 def test_check_refuses_nonfinite_losses(setup, tmp_path, monkeypatch):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)

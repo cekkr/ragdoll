@@ -81,6 +81,7 @@ Exit criteria: a fine-tuned model that beats the recorded baselines on the held-
 - [ ] Evaluate 24 lexical candidates and 24 context items end to end on `agentic-3x` validation. The retrieval-only sweep raised complete evidence coverage from 89.45% to 95.12%, with all evidence misses concentrated in MuSiQue multi-hop traces.
 - [x] Training library: transformers + PEFT with a small own loop (decision 2026-12-10).
 - [x] Vision tower: kept untouched in the merged checkpoint; the GGUF export is text-only (decision 2026-12-10).
+- [x] Restart interrupted LoRA training from its best saved adapter using `[train] resume_from`. The restart retains the best validation result and replays work after that checkpoint with a fresh optimizer.
 
 ## Phase 3 — Knowledge graph engine (`ragdoll.engine`)
 
