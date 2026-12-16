@@ -36,6 +36,11 @@ start entity ──fact 1──▶ entity 2 ──fact 2──▶ … ──▶ 
   each links the current entity to the next. A fact can be followed
   - *forwards*: the current entity is its subject ("the builder **of** Tarnwick Mill");
   - *backwards*: the current entity is its object ("the region **whose capital is** Brisk Harbour").
+
+  Every hop must lead to exactly one entity: in the episode's graph and, for real entities,
+  in the whole knowledge base (`KBEpisodes.unique_hop`). An episode keeps only some facts,
+  so "the capital of Italy" or "the cast member of a series" can look unique there while
+  the knowledge base lists several. Such a question has no single answer in the world.
 - **Value fact**: an attribute of the last entity with exactly one value, such as a year,
   a quantity or a name string. Twins of a conflicting fact (`-b`) are never chosen.
 

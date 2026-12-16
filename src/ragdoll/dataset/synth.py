@@ -113,7 +113,7 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, model_state, write_json
 
 GENERATOR = "ragdoll.dataset.synth"
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 #: Version of the two teacher prompts (question, answer).
 SYNTH_PROMPT_VERSION = f"1+references{reasoning.REFERENCES_VERSION}"
 #: Version of the question and answer checks.
@@ -241,6 +241,9 @@ class Episode:
     alternative: Callable[[Fact], str | None] | None = None
     #: Values of the real knowledge base, never shown: what the model may remember.
     params: dict[str, Any] = field(default_factory=dict)
+    #: (relation fact, direction) → whether the hop leads to one entity in the whole source,
+    #: not only in the episode's bounded graph; ``None``: the episode is the whole source.
+    unique_hop: Callable[[Fact, str], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -263,9 +266,16 @@ class Chain:
 
 
 def find_chain(
-    kg: KnowledgeGraph, rng: random.Random, hops: int, start: str | None = None
+    kg: KnowledgeGraph,
+    rng: random.Random,
+    hops: int,
+    start: str | None = None,
+    unique_hop: Callable[[Fact, str], bool] | None = None,
 ) -> Chain | None:
-    """A chain of ``hops`` facts (the last a single-valued value fact), or None."""
+    """A chain of ``hops`` facts (the last a single-valued value fact), or None.
+
+    ``unique_hop`` also checks each hop against the whole source the graph was cut from.
+    """
     by_subject: dict[str, list[Fact]] = {}
     by_object: dict[str, list[Fact]] = {}
     for fact in kg.facts:
@@ -289,12 +299,17 @@ def find_chain(
             options = [
                 (f, "subject")
                 for f in by_subject.get(current, [])
-                if f.object is not None and f.object not in entities and out[f.predicate] == 1
+                if f.object is not None
+                and f.object not in entities
+                and out[f.predicate] == 1
+                and (unique_hop is None or unique_hop(f, "subject"))
             ]
             options += [
                 (f, "object")
                 for f in by_object.get(current, [])
-                if f.subject not in entities and into[f.predicate] == 1
+                if f.subject not in entities
+                and into[f.predicate] == 1
+                and (unique_hop is None or unique_hop(f, "object"))
             ]
             if not options:
                 break
@@ -659,6 +674,7 @@ class KBEpisodes:
             for key, count in keys.items():
                 if count == 1 and key.lower() in ASKABLE_ATTRIBUTES:
                     self.by_key.setdefault(key, []).append(node)
+        self.nodes = {self.eid(n): n for n in self.kb.names}
         self.seeds = sorted(
             n
             for n in self.kb.names
@@ -673,6 +689,18 @@ class KBEpisodes:
 
     def eid(self, node: str) -> str:
         return f"e-{self.key(node)}"
+
+    def unique_hop(self, fact: Fact, direction: str) -> bool:
+        """Whether the hop has one value in the whole knowledge base.
+
+        An episode keeps one object per predicate, so "the capital of Italy" would look
+        unique there although the knowledge base lists several capitals.
+        """
+        if direction == "subject":
+            links = self.kb.out.get(self.nodes.get(fact.subject, ""), ())
+        else:
+            links = self.kb.into.get(self.nodes.get(str(fact.object), ""), ())
+        return sum(1 for raw, _ in links if _kb_predicate(raw) == fact.predicate) == 1
 
     def episodes(self) -> Iterator[Episode]:
         for number in range(self.settings.kqapro_episodes):
@@ -707,7 +735,13 @@ class KBEpisodes:
             start=self.eid(seed_node),
             distractors=builder.distractors,
             alternative=builder.alternative,
+            unique_hop=self.unique_hop,
         )
+
+
+def _kb_predicate(text: str) -> str | None:
+    predicate = " ".join(text.strip().lower().split())
+    return predicate if PREDICATE_RE.fullmatch(predicate) else None
 
 
 class _KBGraph:
@@ -726,8 +760,7 @@ class _KBGraph:
         self.extra: list[Fact] = []
 
     def _predicate(self, text: str) -> str | None:
-        predicate = " ".join(text.strip().lower().split())
-        return predicate if PREDICATE_RE.fullmatch(predicate) else None
+        return _kb_predicate(text)
 
     def _usable(self, node: str) -> bool:
         if node not in self.kb.names or self.owner.eid(node) in self.owner.excluded:
@@ -944,7 +977,7 @@ class Synthesizer:
     def chain_records(self, episode: Episode, rng: random.Random) -> tuple[list[Record], dict]:
         """The records of one chain of ``episode`` and a result row for ``results.jsonl``."""
         hops = rng.randint(self.settings.min_hops, self.settings.max_hops)
-        chain = find_chain(episode.kg, rng, hops, episode.start)
+        chain = find_chain(episode.kg, rng, hops, episode.start, episode.unique_hop)
         result: dict[str, Any] = {"episode": episode.id, "hops": hops}
         if chain is None:
             result["outcome"] = "no_chain"

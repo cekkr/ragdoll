@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import re
@@ -86,6 +87,24 @@ def test_chain_has_relation_hops_then_one_value():
             (fact.subject, fact.object) if direction == "subject" else (fact.object, fact.subject)
         )
         assert ends == (here, there)
+
+
+def test_hops_must_be_unique_in_the_whole_source():
+    world = build_world(90001, WorldsConfig(count=1), seed=3)
+    assert synth.find_chain(world.kg, random.Random(1), 3, unique_hop=lambda f, d: False) is None
+    episodes = synth.KBEpisodes(config(sources=["kqapro"], kqapro_kb=str(KB)).synth, 3, set())
+    kb = episodes.kb
+    checked = 0
+    for episode in itertools.islice(episodes.episodes(), 6):
+        for fact in episode.kg.facts:
+            if fact.object is None:
+                continue
+            subject, obj = episodes.nodes[fact.subject], episodes.nodes[fact.object]
+            for direction, links in (("subject", kb.out[subject]), ("object", kb.into[obj])):
+                count = sum(1 for raw, _ in links if raw.lower() == fact.predicate)
+                assert episode.unique_hop(fact, direction) == (count == 1)
+                checked += 1
+    assert checked
 
 
 def test_question_checks():
