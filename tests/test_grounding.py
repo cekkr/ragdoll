@@ -70,3 +70,14 @@ def test_item_texts_cover_steps_and_chunks():
     assert step.text in texts[0]
     chunk = KG.chunks[0]
     assert chunk.text in item_texts(bundle(chunk.id), [chunk.id])[0]
+
+
+def test_echoed_sub_questions_possessives_and_elisions_are_not_flagged():
+    fact = a_fact()
+    names = {e.id: e.name for e in KG.entities}
+    subject = names[fact.subject]
+    echo = f"What is the {fact.predicate} of {subject}? {fact.value} [{fact.id}]. His answer."
+    assert grounding_problems(echo, bundle(fact.id), "q?") == []
+    assert unsupported("Wilson led it.", "Jim Wilson's team") == []
+    assert unsupported("San Pietro in Ciel d'Oro.", "san pietro in ciel d'oro") == []
+    assert unsupported("Based on it, Rome.", "it") == ["Rome"]

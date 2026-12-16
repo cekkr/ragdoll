@@ -34,7 +34,7 @@ from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle, extract_
 from ragdoll.knowledge import Chunk, Fact, Procedure
 
 #: Version of the checks; recorded with every enforced answer.
-GROUNDING_VERSION = "1"
+GROUNDING_VERSION = "2"
 #: Integers up to this value need no support (counts, step numbers, list positions).
 MAX_FREE_INTEGER = 12
 
@@ -52,6 +52,13 @@ _FREE_WORDS = frozenset(
         *("moreover", "no", "not", "nothing", "of", "on", "one", "only", "or", "second"),
         *("since", "so", "step", "that", "the", "then", "there", "therefore", "these", "they"),
         *("third", "this", "those", "thus", "to", "two", "yes"),
+        # Question words: answers often echo a sub-question ("What city …? Phoenix [c12]").
+        *("what", "who", "whom", "whose", "which", "where", "when", "why", "how"),
+        # Pronouns and sentence openers that name nothing.
+        *("he", "she", "his", "her", "him", "we", "our", "you", "your", "their", "them"),
+        *("based", "steps", "note", "answer", "context", "question", "sources", "source"),
+        *("here", "overall", "together", "summary", "final", "next", "last", "lastly"),
+        *("is", "was", "are", "were", "does", "did", "do", "has", "had", "have", "can"),
     }
 )
 
@@ -89,14 +96,18 @@ def _numbers(text: str) -> set[str]:
     return {n.replace(",", "") for n in _NUMBER_RE.findall(text)}
 
 
+def _words(text: str) -> set[str]:
+    """Lower-case words of ``text``, also split at apostrophes and hyphens ("d'Oro": oro)."""
+    words = set(_WORD_RE.findall(_POSSESSIVE_RE.sub("", text).lower()))
+    return words | {part for word in words for part in re.split(r"['’-]", word) if part}
+
+
 def unsupported(text: str, allowed: str) -> list[str]:
     """Capitalised words and numbers of ``text`` that ``allowed`` does not contain."""
     text = _POSSESSIVE_RE.sub("", _CITATION_RE.sub(" ", text))
-    allowed_words = set(_WORD_RE.findall(allowed.lower())) | _FREE_WORDS
+    allowed_words = _words(allowed) | _FREE_WORDS
     allowed_numbers = _numbers(allowed)
-    missing = [
-        w for w in _CAPS_RE.findall(text) if not set(_WORD_RE.findall(w.lower())) <= allowed_words
-    ]
+    missing = [w for w in _CAPS_RE.findall(text) if not _words(w) <= allowed_words]
     for number in _NUMBER_RE.findall(text):
         plain = number.replace(",", "")
         if plain in allowed_numbers:
