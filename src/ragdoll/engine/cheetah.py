@@ -100,6 +100,8 @@ class CheetahGraphStore(GraphStore):
         self._error = cheetah_db.CheetahError
         self.database = database
         self._nodes: int | None = None
+        #: One ``GRAPH_NODE_GET ids=…`` per 256 nodes; off after an older server refuses it.
+        self._batched = hasattr(graph, "get_nodes")
         self._conn = cheetah_db.CheetahClient(host, port, database=database, timeout=timeout)
         if not self._conn.connect():
             raise GraphStoreError(
@@ -168,11 +170,34 @@ class CheetahGraphStore(GraphStore):
         return None if data is None else StoreInfo.from_dict(data)
 
     def nodes(self, ids: Iterable[str]) -> dict[str, NodeRecord]:
-        found: dict[str, NodeRecord] = {}
-        for node_id in dict.fromkeys(ids):
+        wanted = list(dict.fromkeys(ids))
+        if not wanted:
+            return {}
+        if self._batched:
+            try:
+                records = self._graph.get_nodes(self._conn, wanted)
+            except self._error as exc:
+                # A server older than GRAPH_NODE_GET ids=… reads only "id=".
+                if "requires_id" not in str(exc):
+                    raise GraphStoreError(f"cheetah GRAPH_NODE_GET ids failed: {exc}") from exc
+                self._batched = False
+            else:
+                return self._node_records(wanted, records)
+        records = {}
+        for node_id in wanted:
             node = self._call(
                 f"GRAPH_NODE_GET {node_id}", self._graph.get_node, self._conn, node_id
             )
+            if node is not None:
+                records[node_id] = node
+        return self._node_records(wanted, records)
+
+    def _node_records(
+        self, wanted: Sequence[str], records: dict[str, Any]
+    ) -> dict[str, NodeRecord]:
+        found: dict[str, NodeRecord] = {}
+        for node_id in wanted:
+            node = records.get(node_id)
             if node is None:
                 continue
             props = node.get("props") or {}

@@ -345,3 +345,35 @@ def test_cli_defaults_to_local_kernels(monkeypatch, tmp_path, configured, expect
 
     monkeypatch.setattr(train, "run", run)
     assert train.main([str(paths.REPO_ROOT / "configs/agentic-1k-train.toml")]) == 0
+
+
+def test_warm_start_from_another_runs_adapter(setup, tmp_path):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    first, ok = train.run(config(tmp_path, sft_dir, base, name="first", max_steps=6))
+    assert ok
+    warm, ok = train.run(
+        config(tmp_path, sft_dir, base, name="warm", max_steps=2, init_adapter=str(first))
+    )
+    assert ok
+    report = json.loads((warm / train.TRAIN_REPORT).read_text())
+    assert report["init_adapter"] == str(first / train.ADAPTER_DIR)
+    cold = [json.loads(line) for line in (first / train.TRAIN_LOG).read_text().splitlines()]
+    log = [json.loads(line) for line in (warm / train.TRAIN_LOG).read_text().splitlines()]
+    assert log[0]["loss"] < cold[0]["loss"]  # starts from the trained adapter
+    named, ok = train.run(
+        config(tmp_path, sft_dir, base, name="named", max_steps=1, init_run="first")
+    )
+    assert ok
+    named_report = json.loads((named / train.TRAIN_REPORT).read_text())
+    assert named_report["init_adapter"] == str(first / train.ADAPTER_DIR)
+    with pytest.raises(train.TrainError, match="no LoRA adapter"):
+        train.run(config(tmp_path, sft_dir, base, name="bad", init_adapter=str(tmp_path)))
+
+
+def test_validation_subset_is_fixed_by_key():
+    examples = [train.Example([1], [2], f"r{n}:0") for n in range(10)]
+    subset = train.validation_subset(examples, 4)
+    assert len(subset) == 4 and subset == train.validation_subset(list(reversed(examples)), 4)
+    assert train.validation_subset(examples, None) == examples
+    assert train.validation_subset(examples, 99) == examples

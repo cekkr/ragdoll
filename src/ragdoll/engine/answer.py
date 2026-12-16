@@ -30,10 +30,11 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import Completion
-from ragdoll.config import PlanningConfig
+from ragdoll.config import GroundingConfig, PlanningConfig
 from ragdoll.context import ContextBundle, build_messages, extract_citations
 from ragdoll.engine.planner import Planner
 from ragdoll.engine.retrieval import Retrieval, Retriever
+from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.knowledge import Chunk, Fact, Procedure
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
@@ -89,6 +90,9 @@ class EngineAnswer:
     sources: tuple[dict[str, Any], ...] = ()
     #: Seconds spent retrieving (planning included) and generating the answer.
     timings: dict[str, float] = field(default_factory=dict)
+    #: With ``[grounding] strict``: ``version``, ``problems`` and, when the model's
+    #: answer was replaced by the refusal, its ``original`` text.
+    grounding: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -104,6 +108,7 @@ class EngineAnswer:
             "mean_logprob": self.completion.mean_logprob,
             "min_logprob": self.completion.min_logprob,
             "timings": dict(self.timings),
+            "grounding": self.grounding,
             "retrieval": self.retrieval.to_dict(),
         }
 
@@ -112,11 +117,16 @@ class Engine:
     """Retrieval (with optional model planning) plus model: one :meth:`answer` per question."""
 
     def __init__(
-        self, retriever: Retriever, chat: ChatFn, planning: PlanningConfig | None = None
+        self,
+        retriever: Retriever,
+        chat: ChatFn,
+        planning: PlanningConfig | None = None,
+        grounding: GroundingConfig | None = None,
     ) -> None:
         self.retriever = retriever
         self.chat = chat
         self.planning = planning or PlanningConfig()
+        self.grounding = grounding or GroundingConfig()
 
     def retrieve(self, question: str) -> Retrieval:
         if self.planning.max_rounds > 0:
@@ -132,11 +142,20 @@ class Engine:
         retrieved = time.perf_counter()
         completion = self.chat(build_messages(question, retrieval.bundle))
         finished = time.perf_counter()
-        citations = tuple(dict.fromkeys(extract_citations(completion.text)))
+        text = completion.text
+        grounding = None
+        if self.grounding.strict:
+            text, problems = enforce(completion.text, retrieval.bundle, question)
+            grounding = {
+                "version": GROUNDING_VERSION,
+                "problems": problems,
+                "original": completion.text if problems else None,
+            }
+        citations = tuple(dict.fromkeys(extract_citations(text)))
         citable = retrieval.bundle.citable_ids()
         return EngineAnswer(
             question=question,
-            text=completion.text,
+            text=text,
             citations=citations,
             invalid_citations=tuple(c for c in citations if c not in citable),
             retrieval=retrieval,
@@ -147,6 +166,7 @@ class Engine:
                 "generate_s": round(finished - retrieved, 3),
                 "total_s": round(finished - started, 3),
             },
+            grounding=grounding,
         )
 
 
@@ -161,6 +181,8 @@ def format_answer(result: EngineAnswer) -> str:
         lines.append(f"planning rounds: {len(result.retrieval.rounds)}")
     if result.invalid_citations:
         lines.append(f"citations not in the context: {', '.join(result.invalid_citations)}")
+    if result.grounding and result.grounding.get("problems"):
+        lines.append(f"refused, not grounded: {'; '.join(result.grounding['problems'])}")
     return "\n".join(lines)
 
 

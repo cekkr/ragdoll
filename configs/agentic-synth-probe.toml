@@ -1,0 +1,22 @@
+# Ignorance probe: the test split of the latest agentic-synth run (held-out chains; real
+# entities with counterfactual and absent answers). Reports parametric_leak: answers that state
+# the real-world value the shown graph does not hold. Another model: --set inference.gguf_run=...
+# or --set inference.gguf_path=... (unset gguf_run with --set inference.gguf_run=).
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-synth-probe.toml
+name = "agentic-synth-probe"
+kind = "eval"
+seed = 11
+
+[inference]
+gguf_run = "agentic-synth-export"
+
+[eval]
+dataset_run = "agentic-synth"
+split = "test"
+modes = ["closed_book", "with_context", "planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

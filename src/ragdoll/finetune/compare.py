@@ -35,7 +35,9 @@ from typing import Any
 METRICS_FILE = "metrics.json"
 RUN_FILE = "run.json"
 #: Metrics where a smaller value is the improvement.
-LOWER_IS_BETTER = frozenset({"invalid_citations", "query_errors", "refused_wrongly"})
+LOWER_IS_BETTER = frozenset(
+    {"invalid_citations", "query_errors", "refused_wrongly", "parametric_leak"}
+)
 #: Metrics shown when present (in this order); the rest are counts and details.
 SHOWN = (
     "answer_correct",
@@ -51,6 +53,7 @@ SHOWN = (
     "extra_rounds",
     "step_recall",
     "step_order",
+    "parametric_leak",
 )
 MIN_CHANGE = 0.01
 #: Metrics the regression gate checks by default (``all`` group of every mode).

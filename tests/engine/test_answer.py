@@ -96,3 +96,21 @@ def test_answer_with_reference_model(reference_inference_config, retriever):
     assert "42" in result.text
     assert "f-zorvex7-open" in result.citations
     assert result.invalid_citations == ()
+
+
+def test_strict_grounding_refuses_unsupported_answers(retriever):
+    from ragdoll.config import GroundingConfig
+    from ragdoll.context import NOT_IN_CONTEXT
+
+    def chat(messages):
+        text = "It opens at 42 kPa [f-zorvex7-open], set by Hans Weber in 1974."
+        return Completion(text, None, text, "prompt", 100, 12, "stop")
+
+    question = "What is the opening pressure of Zorvex-7 relief valve?"
+    loose = answer.Engine(retriever, chat).answer(question)
+    assert loose.text.startswith("It opens") and loose.grounding is None
+    strict = answer.Engine(retriever, chat, grounding=GroundingConfig(strict=True)).answer(question)
+    assert strict.text == NOT_IN_CONTEXT and strict.citations == ()
+    assert "1974" in strict.grounding["problems"][0] and "Hans" in strict.grounding["problems"][0]
+    assert strict.grounding["original"].startswith("It opens")
+    assert strict.to_dict()["grounding"]["version"]

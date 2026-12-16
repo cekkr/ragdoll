@@ -198,3 +198,62 @@ def test_curate_expansion_preserves_base_and_verifies_pool(dataset_dir):
         stream.write("\n")
     with pytest.raises(PatchError, match="SHA-256 mismatch"):
         curate.curate(config)
+
+
+def test_synth_run_patches_are_added(dataset_dir):
+    from ragdoll.backends.gguf import Completion
+    from ragdoll.dataset import synth
+
+    def chat(messages, temperature=0.0):
+        return Completion("{}", None, "{}", "", 1, 1, "stop")
+
+    assert (
+        curate.synth_patch_files(
+            run_config_from_dict(
+                {
+                    "name": "c",
+                    "kind": "dataset",
+                    "curate": {
+                        "base_dir": str(dataset_dir),
+                        "allowed_licences": ["Apache-2.0"],
+                        "patches": ["x"],
+                    },
+                }
+            ).curate
+        )
+        == []
+    )
+    synth_dir, _ = synth.run(
+        run_config_from_dict(
+            {"name": "s", "kind": "teacher", "synth": {"sources": ["worlds"], "worlds_count": 1}}
+        ),
+        chat=chat,
+    )
+    config = run_config_from_dict(
+        {
+            "name": "c",
+            "kind": "dataset",
+            "curate": {
+                "base_dir": str(dataset_dir),
+                "allowed_licences": ["Apache-2.0"],
+                "synth_run": "s",
+            },
+        }
+    )
+    assert curate.synth_patch_files(config.curate) == [synth_dir / synth.PATCHES_FILE]
+    run_dir, ok = curate.curate(config)
+    assert ok and len(records_of(run_dir)) == len(records_of(dataset_dir))  # nothing passed
+    with pytest.raises(PatchError, match="no synth run"):
+        curate.synth_patch_files(
+            run_config_from_dict(
+                {
+                    "name": "c",
+                    "kind": "dataset",
+                    "curate": {
+                        "base_dir": str(dataset_dir),
+                        "allowed_licences": ["Apache-2.0"],
+                        "synth_run": "missing",
+                    },
+                }
+            ).curate
+        )

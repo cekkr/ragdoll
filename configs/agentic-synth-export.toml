@@ -1,0 +1,9 @@
+# Merge the best agentic-synth-train adapter, convert, quantize (Q4_K_M) and verify.
+# Run: .venv/bin/python -m ragdoll.finetune.export configs/agentic-synth-export.toml
+name = "agentic-synth-export"
+kind = "finetune"
+seed = 17
+
+[export]
+train_run = "agentic-synth-train"
+quant = "Q4_K_M"

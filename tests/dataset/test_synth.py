@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import json
+import random
+import re
+
+import pytest
+
+from ragdoll import paths
+from ragdoll.backends.gguf import Completion
+from ragdoll.config import (
+    ConfigError,
+    PlanningConfig,
+    RetrievalConfig,
+    WorldsConfig,
+    run_config_from_dict,
+)
+from ragdoll.context import NOT_IN_CONTEXT
+from ragdoll.dataset import synth
+from ragdoll.dataset.curate import read_patches
+from ragdoll.dataset.worlds import build_world
+from ragdoll.dataset_files import load_dataset
+from ragdoll.finetune.traces import replay_record
+
+KB = paths.REPO_ROOT / "tests" / "data" / "kqapro-sample" / "kb.json"
+
+
+def standin(messages, temperature=0.0):
+    """A teacher that follows the prompts: questions name only the start entity."""
+    system, user = messages[0]["content"], messages[-1]["content"]
+    lines = re.findall(r"\[([^\]]+)\] (.+?) \| (.+?) \| (.+)", user)
+    answer = re.search(r"^Answer: (.*)$", user, re.MULTILINE).group(1)
+    if system.startswith("You write"):
+        start = re.search(r"Start entity: (.*)", user).group(1)
+        predicates = [p for _, _, p, _ in lines]
+        steps = [f"What is the {p} at step {n}?" for n, p in enumerate(predicates, 1)]
+        question = f"What is the {predicates[-1]} reached from the {predicates[0]} of {start}?"
+        text = json.dumps({"steps": steps, "question": question})
+    else:
+        parts = [f"The {p} of {s} is {o} [{i}]." for i, s, p, o in lines]
+        text = " ".join(parts) + f" So the answer is {answer}."
+    return Completion(text, None, text, user, 10, 5, "stop")
+
+
+def config(**settings):
+    return run_config_from_dict(
+        {
+            "name": "synth",
+            "kind": "teacher",
+            "seed": 3,
+            "synth": {"sources": ["worlds"], "worlds_count": 3, **settings},
+        }
+    )
+
+
+def test_config_rules():
+    assert config().synth.variants == ("plain", "counterfactual", "absent")
+    with pytest.raises(ConfigError, match="kqapro_kb"):
+        config(sources=["kqapro"])
+    with pytest.raises(ConfigError):
+        config(min_hops=3, max_hops=2)
+    with pytest.raises(ConfigError, match="teacher"):
+        run_config_from_dict(
+            {
+                "name": "x",
+                "kind": "eval",
+                "eval": {"dataset_run": "d"},
+                "synth": {"sources": ["worlds"]},
+            }
+        )
+
+
+def test_chain_has_relation_hops_then_one_value():
+    world = build_world(90001, WorldsConfig(count=1), seed=3)
+    chain = synth.find_chain(world.kg, random.Random(1), 3)
+    assert chain is not None and len(chain.facts) == 3
+    assert all(f.object is not None for f in chain.facts[:-1])
+    assert chain.answer.value is not None and chain.answer.subject == chain.entities[-1]
+    for fact, direction, (here, there) in zip(
+        chain.facts,
+        chain.directions,
+        zip(chain.entities, chain.entities[1:], strict=False),
+        strict=False,
+    ):
+        ends = (
+            (fact.subject, fact.object) if direction == "subject" else (fact.object, fact.subject)
+        )
+        assert ends == (here, there)
+
+
+def test_question_checks():
+    world = build_world(90002, WorldsConfig(count=1), seed=3)
+    chain = synth.find_chain(world.kg, random.Random(2), 2)
+    names = {e.id: e.name for e in world.kg.entities}
+    start, middle = names[chain.start], names[chain.entities[1]]
+    predicate = chain.answer.predicate
+    good = {"steps": ["a?", "b?"], "question": f"What is the {predicate} linked to {start}?"}
+    question, _steps, problems = synth.check_question(world.kg, chain, good, ["x"])
+    assert problems == [] and question == good["question"]
+    bad = {"steps": ["a?"], "question": f"What is the {predicate} of {middle}, near Narnia?"}
+    _q, _s, problems = synth.check_question(world.kg, chain, bad, [])
+    text = " ".join(problems)
+    assert "steps" in text and "start entity" in text and "intermediate" in text
+    assert "Narnia" in text
+    answer = str(chain.answer.value)
+    leak = {"steps": ["a?", "b?"], "question": f"Is the {predicate} of {start} {answer}?"}
+    assert "answer in the question" in " ".join(
+        synth.check_question(world.kg, chain, leak, [answer])[2]
+    )
+    assert synth.check_question(world.kg, chain, {"skip": True}, [])[2] == [
+        "skipped by the teacher"
+    ]
+    assert synth.parse_reply('```json\n{"skip": true}\n``` trailing') == {"skip": True}
+    assert synth.parse_reply("no json") is None
+
+
+def test_answer_checks():
+    world = build_world(90003, WorldsConfig(count=1), seed=3)
+    chain = synth.find_chain(world.kg, random.Random(3), 2)
+    template = synth.template_answer(world.kg, chain.facts)
+    assert synth.check_answer(world.kg, chain, "q?", template) == []
+    a, b = chain.facts
+    swapped = template.replace(f"[{a.id}]", "[X]").replace(f"[{b.id}]", f"[{a.id}]")
+    swapped = swapped.replace("[X]", f"[{b.id}]")
+    assert "order" in " ".join(synth.check_answer(world.kg, chain, "q?", swapped))
+
+
+@pytest.fixture
+def synth_run(tmp_path, monkeypatch):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    cfg = config(sources=["worlds", "kqapro"], kqapro_kb=str(KB), kqapro_episodes=6)
+    run_dir, ok = synth.run(cfg, chat=standin)
+    assert ok
+    return run_dir
+
+
+def test_run_writes_a_valid_dataset_whose_traces_replay(synth_run):
+    report = json.loads((synth_run / synth.REPORT_FILE).read_text())
+    assert report["records"] > 0 and report["validation_ok"]
+    assert set(report["by_variant"]) == {"plain", "counterfactual", "absent"}
+    records = []
+    for split in ("train", "validation", "test"):
+        records += load_dataset(synth_run, split)[1]
+    assert len(records) == report["records"]
+    retrieval, planning = RetrievalConfig(top_k=16, token_budget=4096), PlanningConfig(max_rounds=5)
+    for record in records:
+        assert not replay_record(record, retrieval, planning).problems, record.id
+        params = record.provenance.params
+        if params["variant"] == "absent":
+            assert record.answer.startswith(NOT_IN_CONTEXT) and record.trace.pattern == "missing"
+        if params["variant"] == "counterfactual":
+            real = params["real_answer"][0]
+            assert real not in record.answer and record.answer_keys[0] in record.answer
+            assert params["source"] == "kqapro"
+        if params["source"] == "worlds":
+            assert "real_answer" not in params
+    # The variants of one chain share question and split.
+    by_question = {}
+    for record in records:
+        by_question.setdefault(record.question, set()).add(record.split)
+    assert all(len(splits) == 1 for splits in by_question.values())
+
+
+def test_patches_add_train_and_validation_only(synth_run):
+    patches = read_patches(synth_run / synth.PATCHES_FILE)
+    assert patches and {p.op for p in patches} == {"add"}
+    assert {p.data["record"]["split"] for p in patches} <= {"train", "validation"}
+    results = [json.loads(line) for line in (synth_run / synth.RESULTS_FILE).open()]
+    assert results and all("outcome" in r for r in results)
+
+
+def test_rejected_questions_fall_through(tmp_path, monkeypatch):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+
+    def lazy(messages, temperature=0.0):
+        text = '{"steps": ["?"], "question": "What?"}'
+        return Completion(text, None, text, "", 1, 1, "stop")
+
+    run_dir, _ok = synth.run(config(worlds_count=1), chat=lazy)
+    report = json.loads((run_dir / synth.REPORT_FILE).read_text())
+    assert report["records"] == 0 and report["outcomes"] == {"question_rejected": 2}
+
+
+def test_a_synth_run_is_found_by_dataset_run(synth_run):
+    from ragdoll.dataset_files import locate_dataset
+
+    assert locate_dataset(None, "synth") == synth_run

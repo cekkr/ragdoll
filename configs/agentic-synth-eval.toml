@@ -1,0 +1,21 @@
+# The agentic-synth export on the unchanged agentic-1k-v3 test split, with the baseline's
+# settings (configs/agentic-1k-v3-planning-eval.toml). Compare with the matched control first.
+# Strict grounding: --set grounding.strict=true --set name=agentic-synth-eval-strict
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-synth-eval.toml
+name = "agentic-synth-eval"
+kind = "eval"
+seed = 11
+
+[inference]
+gguf_run = "agentic-synth-export"
+
+[eval]
+dataset_dir = "../datasets/agentic-1k-v3"
+split = "test"
+modes = ["with_context", "planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

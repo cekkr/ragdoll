@@ -1,0 +1,19 @@
+# Warm start from the best adapter of the latest agentic-evidence-train run, then a short pass
+# over agentic-synth-mix at a lower learning rate; validation loss on a fixed 800-example subset.
+# Run: .venv/bin/python -m ragdoll.finetune.train configs/agentic-synth-train.toml
+name = "agentic-synth-train"
+kind = "finetune"
+seed = 17
+
+[train]
+sft_run = "agentic-synth-sft"
+init_run = "agentic-evidence-train"
+device = "cuda"
+load_in_4bit = true
+learning_rate = 5e-5
+max_steps = 360
+warmup_ratio = 0.05
+eval_every = 60
+validation_examples = 800
+early_stopping_patience = 2
+early_stopping_min_delta = 0.002

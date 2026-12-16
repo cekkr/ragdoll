@@ -41,7 +41,8 @@ def locate_dataset(dataset_dir: Path | None, dataset_run: str | None) -> Path:
     if dataset_dir is not None:
         path = dataset_dir
     else:
-        path = latest_run("dataset", dataset_run)
+        # A synth run (``ragdoll.dataset.synth``, kind teacher) is a dataset directory too.
+        path = latest_run("dataset", dataset_run) or latest_run("teacher", dataset_run)
         if path is None:
             raise DatasetError(
                 f"no dataset run named {dataset_run!r}; build it with "

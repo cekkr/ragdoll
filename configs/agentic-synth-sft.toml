@@ -1,0 +1,17 @@
+# Token ids of the replayed agentic-synth-mix traces (the agentic-evidence-sft settings).
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-synth-sft.toml
+name = "agentic-synth-sft"
+kind = "finetune"
+seed = 17
+
+[sft]
+dataset_run = "agentic-synth-mix"
+retrieved_answers = true
+gold_answers = true
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+max_rounds = 5

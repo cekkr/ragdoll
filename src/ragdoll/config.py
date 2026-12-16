@@ -332,6 +332,102 @@ class TeacherConfig:
         _check(self.limit is None or self.limit > 0, "teacher.limit must be > 0")
 
 
+#: Knowledge sources :class:`SynthConfig` draws chains from.
+SYNTH_SOURCES = ("worlds", "kqapro")
+#: Record variants of one synthesized chain (``counterfactual`` only for real entities).
+SYNTH_VARIANTS = ("plain", "counterfactual", "absent")
+
+
+@dataclass(frozen=True)
+class SynthConfig:
+    """LLM-guided step-by-step query traces (``ragdoll.dataset.synth``, ``kind = "teacher"``).
+
+    Code draws a chain of facts from a knowledge source; the teacher model
+    (``[inference]``) writes the sub-question of each step, the question and a
+    cited step-by-step answer; code checks every step against the graph.
+    """
+
+    #: Sources, in order: ``worlds`` (fresh fictional worlds) and/or ``kqapro``
+    #: (neighbourhoods of real Wikidata entities from the KQA Pro knowledge base).
+    sources: tuple[str, ...] = ("worlds", "kqapro")
+    #: First world index and number of worlds (indexes no other dataset uses).
+    worlds_start: int = 90000
+    worlds_count: int = 100
+    #: Chains asked per world.
+    chains_per_world: int = 2
+    #: KQA Pro ``kb.json``; required with the ``kqapro`` source.
+    kqapro_kb: Path | None = None
+    #: Episodes (one chain each) drawn from the knowledge base.
+    kqapro_episodes: int = 400
+    #: Licence of the KQA Pro knowledge base (CC BY-SA 4.0, see ragdoll.dataset.kqapro).
+    kqapro_licence: str = "CC-BY-SA-4.0"
+    #: Facts per chain, the answer's fact included.
+    min_hops: int = 2
+    max_hops: int = 3
+    #: Variants written per chain; ``counterfactual`` applies to real entities only.
+    variants: tuple[str, ...] = SYNTH_VARIANTS
+    #: Facts per entity in a knowledge-base episode (<= ``[planning] query_limit``).
+    max_facts: int = 5
+    #: Distractor facts in the first context (same predicate as the answer, other entity).
+    distractors: int = 2
+    validation_fraction: float = 0.15
+    test_fraction: float = 0.15
+    #: Model attempts per question and per answer: greedy, then sampled.
+    attempts: int = 2
+    retry_temperature: float = 0.7
+    #: Entities of this dataset's test split are never used (no answer of a held-out
+    #: question is changed or rehearsed); a directory or the latest dataset run of the name.
+    exclude_dir: Path | None = None
+    exclude_run: str | None = None
+    #: At most this many chains in all, for trial runs.
+    limit: int | None = None
+
+    def __post_init__(self) -> None:
+        _check(bool(self.sources), "synth.sources must not be empty")
+        unknown = sorted(set(self.sources) - set(SYNTH_SOURCES))
+        _check(not unknown, f"synth.sources: unknown {unknown}; known: {SYNTH_SOURCES}")
+        _check(
+            "kqapro" not in self.sources or self.kqapro_kb is not None,
+            "synth.kqapro_kb is required with the kqapro source",
+        )
+        _check(self.worlds_start >= 0 and self.worlds_count >= 0, "synth.worlds_* must be >= 0")
+        _check(1 <= self.chains_per_world <= 20, "synth.chains_per_world must be in 1..20")
+        _check(self.kqapro_episodes >= 0, "synth.kqapro_episodes must be >= 0")
+        _check(2 <= self.min_hops <= self.max_hops <= 4, "synth: 2 <= min_hops <= max_hops <= 4")
+        _check(bool(self.variants), "synth.variants must not be empty")
+        unknown = sorted(set(self.variants) - set(SYNTH_VARIANTS))
+        _check(not unknown, f"synth.variants: unknown {unknown}; known: {SYNTH_VARIANTS}")
+        _check(2 <= self.max_facts <= 16, "synth.max_facts must be in 2..16")
+        _check(0 <= self.distractors <= 8, "synth.distractors must be in 0..8")
+        _check(
+            0 <= self.validation_fraction < 1
+            and 0 <= self.test_fraction < 1
+            and self.validation_fraction + self.test_fraction < 1,
+            "synth: validation_fraction + test_fraction must be in [0, 1)",
+        )
+        _check(1 <= self.attempts <= 5, "synth.attempts must be in 1..5")
+        _check(0 <= self.retry_temperature <= 2, "synth.retry_temperature must be in [0, 2]")
+        _check(
+            self.exclude_dir is None or self.exclude_run is None,
+            "synth: set at most one of exclude_dir and exclude_run",
+        )
+        _check(self.limit is None or self.limit > 0, "synth.limit must be > 0")
+
+
+@dataclass(frozen=True)
+class GroundingConfig:
+    """Strict grounding of answers in the context (``ragdoll.grounding``).
+
+    With ``strict``, an answer that cites nothing, cites an id outside its
+    context, or states a name or number that neither the question nor the
+    cited items contain is replaced by the refusal sentence: the answer must
+    come from the graph, never from what the model remembers. Used by the
+    engine (every interface) and by evaluation in the modes with context.
+    """
+
+    strict: bool = False
+
+
 @dataclass(frozen=True)
 class ExpandConfig:
     """Add stratified train and validation records from a verified candidate pool."""
@@ -363,6 +459,9 @@ class CurateConfig:
     #: Latest teacher run (``ragdoll.dataset.teacher``) of the base dataset whose
     #: ``patches.jsonl`` is applied after the render patches.
     teacher_run: str | None = None
+    #: Latest synth run (``ragdoll.dataset.synth``) whose ``patches.jsonl`` (``add`` patches of
+    #: train and validation records) is applied after the teacher patches.
+    synth_run: str | None = None
     #: Keep a stratified subset after all patches.
     select: SelectConfig | None = None
     #: Generate additional fictional records as add patches for train and validation.
@@ -380,12 +479,13 @@ class CurateConfig:
             bool(self.patches)
             or self.render_run is not None
             or self.teacher_run is not None
+            or self.synth_run is not None
             or self.select is not None
             or self.worlds is not None
         )
         _check(
             has_edits or self.expand is not None,
-            "curate: set patches, render_run, teacher_run, select, worlds or expand",
+            "curate: set patches, render_run, teacher_run, synth_run, select, worlds or expand",
         )
         _check(
             not (has_edits and self.expand is not None),
@@ -467,6 +567,11 @@ class TrainConfig:
     sft_run: str | None = None
     #: Prior training run supplying a recovery checkpoint or its saved validation adapter.
     resume_from: Path | None = None
+    #: Warm start: a LoRA adapter directory, or a training run directory (its ``adapter/``),
+    #: whose weights (and LoRA shape) initialize this run; AdamW starts fresh.
+    init_adapter: Path | None = None
+    #: Warm start from the latest finetune run of this name (its best ``adapter/``).
+    init_run: str | None = None
     #: Write a rolling recovery checkpoint every N optimizer steps. Zero disables it.
     checkpoint_every: int = 5
     #: Base model directory (Hugging Face layout); ``None`` = ``ragdoll.paths.reference_model_dir()``.
@@ -500,6 +605,9 @@ class TrainConfig:
     early_stopping_min_delta: float = 0.0
     #: Minimum training passes before a validation plateau can stop the run.
     early_stopping_min_epochs: float = 0.0
+    #: Score validation loss on this many validation examples (a fixed subset in hash order
+    #: of record and step); ``None`` = all. A full pass over thousands costs most of an hour.
+    validation_examples: int | None = None
     #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
@@ -507,6 +615,14 @@ class TrainConfig:
         _check(
             (self.sft_dir is None) != (self.sft_run is None),
             "train: set exactly one of sft_dir and sft_run",
+        )
+        _check(
+            sum(x is not None for x in (self.init_adapter, self.init_run, self.resume_from)) <= 1,
+            "train: set at most one of init_adapter, init_run and resume_from",
+        )
+        _check(
+            self.validation_examples is None or self.validation_examples >= 1,
+            "train.validation_examples must be >= 1",
         )
         _check(1 <= self.lora_r <= 512, "train.lora_r must be in 1..512")
         _check(self.lora_alpha > 0, "train.lora_alpha must be > 0")
@@ -832,6 +948,8 @@ class RunConfig:
     engine: EngineConfig | None = None
     render: RenderConfig | None = None
     teacher: TeacherConfig | None = None
+    synth: SynthConfig | None = None
+    grounding: GroundingConfig = field(default_factory=GroundingConfig)
     sft: SftConfig | None = None
     train: TrainConfig | None = None
     export: ExportConfig | None = None
@@ -877,8 +995,16 @@ class RunConfig:
         )
         _check(self.judge is None or self.kind == "eval", '[judge] needs kind = "eval"')
         _check(
-            self.kind != "teacher" or self.teacher is not None,
-            'kind "teacher" requires a [teacher] section',
+            self.kind != "teacher" or (self.teacher is None) != (self.synth is None),
+            'kind "teacher" requires exactly one of [teacher] and [synth]',
+        )
+        _check(
+            (self.teacher is None and self.synth is None) or self.kind == "teacher",
+            '[teacher] and [synth] need kind = "teacher"',
+        )
+        _check(
+            self.synth is None or self.synth.max_facts <= self.planning.query_limit,
+            "synth.max_facts must be <= planning.query_limit",
         )
         finetune = [
             name for name in ("render", "sft", "train", "export") if getattr(self, name) is not None

@@ -173,3 +173,19 @@ def test_with_context_scores_traces_against_their_gold_context():
     assert found, "a chain's answer cites facts only the queries find"
     score = score_answer(record, record.answer, mode=WITH_CONTEXT)
     assert score.invalid_citations == 0 and score.citation_recall == 1.0
+
+
+def test_parametric_leak_flags_remembered_values_the_context_lacks(records):
+    import dataclasses
+
+    record = next(r for r in records.values() if r.task_type == "fact_qa")
+    assert score_answer(record, record.answer, mode=WITH_CONTEXT).parametric_leak is None
+    params = {**record.provenance.params, "real_answer": ["1887"]}
+    probe = dataclasses.replace(
+        record, provenance=dataclasses.replace(record.provenance, params=params)
+    )
+    assert score_answer(probe, record.answer, mode=WITH_CONTEXT).parametric_leak is False
+    leaked = score_answer(probe, "It opened in 1887.", mode=WITH_CONTEXT)
+    assert leaked.parametric_leak is True
+    # In closed-book mode nothing is shown, so a remembered value is a leak too.
+    assert score_answer(probe, "1887", mode=CLOSED_BOOK).parametric_leak is True

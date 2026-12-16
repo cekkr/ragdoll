@@ -279,6 +279,16 @@ def teacher_patch_files(settings: CurateConfig, base_dir: Path) -> list[Path]:
     return [run / "patches.jsonl"]
 
 
+def synth_patch_files(settings: CurateConfig) -> list[Path]:
+    """The ``add`` patches of the latest ``synth_run`` (``ragdoll.dataset.synth``)."""
+    if settings.synth_run is None:
+        return []
+    run = latest_run("teacher", settings.synth_run)
+    if run is None or not (run / "synth.json").is_file():
+        raise PatchError(f"no synth run named {settings.synth_run!r}")
+    return [run / "patches.jsonl"]
+
+
 def world_patches(
     config: WorldsConfig, seed: int, validation_fraction: float, base_groups: set[str]
 ) -> list[Patch]:
@@ -394,6 +404,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     patch_files = [
         *render_patch_files(settings, base_dir),
         *teacher_patch_files(settings, base_dir),
+        *synth_patch_files(settings),
         *settings.patches,
     ]
     patches: list[Patch] = []

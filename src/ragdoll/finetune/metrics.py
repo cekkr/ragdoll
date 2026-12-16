@@ -21,6 +21,11 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
     context_recall     retrieved and planned modes: share of required citations
                        the final context contains (a retrieval miss caps the
                        answer, whatever the model does)
+    parametric_leak    records whose graph changed or withheld a real-world
+                       fact (``provenance.params.real_answer``, written by
+                       ``ragdoll.dataset.synth``): the answer states the real
+                       value although the context shown does not; the model
+                       answered from memory instead of the graph (lower is better)
 
 Planned mode only (``score_plan``; the model ran the planner on a trace graph):
 
@@ -52,7 +57,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle, extract_citations
+from ragdoll.context import (
+    DO_NOT_KNOW,
+    NOT_IN_CONTEXT,
+    ContextBundle,
+    extract_citations,
+    serialize_context,
+)
 from ragdoll.knowledge import Procedure
 from ragdoll.records import Record
 
@@ -95,6 +106,7 @@ class Score:
     query_errors: int | None = None
     extra_rounds: int | None = None
     found_expected: float | None = None
+    parametric_leak: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -156,9 +168,11 @@ def score_answer(
     answer_correct = None
     if record.answerable and record.answer_keys:
         answer_correct = not refused and all(key_found(k, norm) for k in record.answer_keys)
+    leak = parametric_leak(record, norm, bundle)
 
     if bundle is None:
         return Score(
+            parametric_leak=leak,
             answer_correct=answer_correct,
             refused=refused,
             refusal_correct=None,
@@ -205,7 +219,17 @@ def score_answer(
         step_recall=step_recall,
         step_order=step_order,
         context_recall=context_recall,
+        parametric_leak=leak,
     )
+
+
+def parametric_leak(record: Record, norm: str, bundle: ContextBundle | None) -> bool | None:
+    """Whether a normalized answer states a real value the shown context does not hold."""
+    real = record.provenance.params.get("real_answer")
+    if not real or not isinstance(real, list):
+        return None
+    shown = normalize(serialize_context(bundle)) if bundle is not None else ""
+    return any(key_found(str(k), norm) and normalize(str(k)) not in shown for k in real)
 
 
 def score_plan(record: Record, rounds: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -243,6 +267,7 @@ METRIC_FIELDS = (
     "query_errors",
     "extra_rounds",
     "found_expected",
+    "parametric_leak",
 )
 
 

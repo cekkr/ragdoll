@@ -56,6 +56,7 @@ from ragdoll.engine.retrieval import Retrieval, Retriever, estimate_tokens
 from ragdoll.engine.session import open_store
 from ragdoll.engine.store import GraphStoreError, MemoryGraphStore, kg_info
 from ragdoll.finetune.metrics import (
+    CLOSED_BOOK,
     PLANNED,
     RETRIEVED,
     WITH_CONTEXT,
@@ -63,6 +64,7 @@ from ragdoll.finetune.metrics import (
     score_answer,
     score_plan,
 )
+from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.paths import REPO_ROOT
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, write_json
@@ -111,6 +113,7 @@ def evaluate_records(
     trace_retrieve: PlanFn | None = None,
     plan: PlanFn | None = None,
     on_prediction: Callable[[dict[str, Any]], None] | None = None,
+    strict_grounding: bool = False,
 ) -> dict[str, Any]:
     """Run and score every record in every mode; returns the aggregate metrics.
 
@@ -122,7 +125,11 @@ def evaluate_records(
     retrieval finds it); ``not_in_graph`` records stay, the model must refuse
     from what retrieval found. ``plan`` (``trace_planner``) runs ``planned`` mode, which
     takes only ``query_trace`` records and groups metrics by trace pattern. Each
-    prediction is passed to ``on_prediction`` as it is made.
+    prediction is passed to ``on_prediction`` as it is made. With
+    ``strict_grounding`` (``[grounding] strict``) an answer that is not grounded
+    in the context it was shown becomes the refusal (``ragdoll.grounding``)
+    before scoring, in every mode with a context; the model's own answer is kept
+    as ``original_answer``.
     """
     if RETRIEVED in modes and retrieve is None and trace_retrieve is None:
         raise ValueError("retrieved mode needs a retrieve function")
@@ -161,7 +168,11 @@ def evaluate_records(
             started = time.perf_counter()
             completion = chat(messages)
             seconds = time.perf_counter() - started
-            score = score_answer(record, completion.text, mode=mode, context=context)
+            answer, problems = completion.text, None
+            if strict_grounding and mode != CLOSED_BOOK:
+                shown = record.gold_context() if mode == WITH_CONTEXT else context
+                answer, problems = enforce(completion.text, shown, record.question)
+            score = score_answer(record, answer, mode=mode, context=context)
             if mode == PLANNED:
                 assert retrieval is not None
                 score = dataclasses.replace(score, **score_plan(record, retrieval.rounds))
@@ -171,7 +182,7 @@ def evaluate_records(
                     "record_id": record.id,
                     "mode": mode,
                     "task_type": record.task_type,
-                    "answer": completion.text,
+                    "answer": answer,
                     "reasoning": completion.reasoning,
                     "finish_reason": completion.finish_reason,
                     "prompt_sha256": hashlib.sha256(completion.prompt.encode()).hexdigest(),
@@ -182,6 +193,10 @@ def evaluate_records(
                     "seconds": round(seconds, 3),
                     "score": score.to_dict(),
                 }
+                if problems is not None:
+                    prediction["grounding"] = {"version": GROUNDING_VERSION, "problems": problems}
+                    if problems:
+                        prediction["original_answer"] = completion.text
                 if context is not None:
                     prediction["context_items"] = list(context.items)
                 if retrieval is not None:
@@ -259,6 +274,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 trace_retrieve=trace_retrieve,
                 plan=plan,
                 on_prediction=save,
+                strict_grounding=config.grounding.strict,
             )
     write_json(
         run_dir / METRICS_FILE,
@@ -272,6 +288,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
             },
             "modes": list(settings.modes),
             "trace_retrieval": settings.trace_retrieval,
+            "grounding": {"strict": config.grounding.strict, "version": GROUNDING_VERSION},
             "graph": None if kg is None else kg_info(kg).to_dict(),
             "metrics": metrics,
         },
@@ -297,6 +314,7 @@ def format_table(metrics: dict[str, dict[str, dict[str, Any]]]) -> str:
         "query_errors",
         "extra_rounds",
         "found_expected",
+        "parametric_leak",
     )
     header = f"{'mode':<13}{'task':<14}" + "".join(f"{c[:12]:>13}" for c in columns)
     lines = [header]

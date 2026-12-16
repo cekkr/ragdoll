@@ -37,6 +37,8 @@ Exit status: 0 done, 1 tokenizer mismatch, 2 config, data or model error.
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -86,6 +88,8 @@ class TrainError(RuntimeError):
 class Example:
     prompt_ids: list[int]
     completion_ids: list[int]
+    #: ``<record>:<step>`` of the SFT row (orders the validation subset).
+    key: str = ""
 
     @property
     def tokens(self) -> int:
@@ -115,11 +119,20 @@ def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
         with (sft_dir / sft_file(split)).open(encoding="utf-8") as lines:
             for line in lines:
                 row = json.loads(line)
-                examples.append(Example(row["prompt_ids"], row["completion_ids"]))
+                key = f"{row.get('record', '')}:{row.get('step', '')}"
+                examples.append(Example(row["prompt_ids"], row["completion_ids"], key))
         splits[split] = examples
     if not splits.get("train"):
         raise TrainError(f"{sft_dir}: no train examples")
     return report, splits
+
+
+def validation_subset(examples: list[Example], limit: int | None) -> list[Example]:
+    """The first ``limit`` validation examples in ``sha256(key)`` order (all without one)."""
+    if limit is None or limit >= len(examples):
+        return examples
+    ordered = sorted(examples, key=lambda e: hashlib.sha256(e.key.encode()).hexdigest())
+    return ordered[:limit]
 
 
 def lr_factor(step: int, total: int, warmup: int) -> float:
@@ -319,6 +332,23 @@ def lora_targets(model: Any, pattern: str) -> list[str]:
     ]
 
 
+def initial_adapter(settings: TrainConfig) -> Path | None:
+    """The adapter directory ``[train] init_adapter`` names (a run directory: its ``adapter/``)."""
+    if settings.init_run is not None:
+        run = latest_run("finetune", settings.init_run)
+        if run is None:
+            raise TrainError(f"train.init_run: no finetune run named {settings.init_run!r}")
+        settings = dataclasses.replace(settings, init_adapter=run, init_run=None)
+    if settings.init_adapter is None:
+        return None
+    path = settings.init_adapter
+    if not (path / "adapter_config.json").is_file() and (path / ADAPTER_DIR).is_dir():
+        path = path / ADAPTER_DIR
+    if not (path / "adapter_config.json").is_file():
+        raise TrainError(f"train.init_adapter {settings.init_adapter} holds no LoRA adapter")
+    return path
+
+
 def add_lora(
     model: Any, settings: TrainConfig, seed: int, adapter_dir: Path | None = None
 ) -> tuple[Any, list[str]]:
@@ -434,7 +464,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     sft_dir = locate_sft(settings)
     report, splits = load_sft(sft_dir)
     train = splits["train"]
-    validation = splits.get("validation", [])
+    validation = validation_subset(splits.get("validation", []), settings.validation_examples)
     accumulation = settings.grad_accumulation
     steps_per_epoch = math.ceil(len(train) / accumulation)
     total_steps = settings.max_steps or max(1, math.ceil(settings.epochs * steps_per_epoch))
@@ -497,11 +527,15 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if checkpoint is not None and checkpoint["identity"] != identity:
         raise TrainError("checkpoint dataset, base model, or device differs from this run")
 
+    init_adapter = initial_adapter(settings)
+    if init_adapter is not None:
+        common["init_adapter"] = str(init_adapter)
     model = load_base(base_dir, settings, device)
-    model, targets = add_lora(model, settings, config.seed, legacy_adapter)
+    model, targets = add_lora(model, settings, config.seed, legacy_adapter or init_adapter)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total_params = sum(p.numel() for p in model.parameters())
     common["lora"] = {"modules": len(targets), "first": targets[:8], "trainable": trainable}
+    common["validation_examples"] = len(validation)
     common["parameters"] = total_params
     common["load_seconds"] = round(time.time() - started, 1)
 

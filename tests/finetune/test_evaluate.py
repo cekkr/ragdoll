@@ -278,3 +278,23 @@ def _configs():
     from ragdoll.config import PlanningConfig, RetrievalConfig
 
     return RetrievalConfig(), PlanningConfig(max_rounds=2)
+
+
+def test_strict_grounding_replaces_ungrounded_answers(dataset_dir):
+    records = [r for r in read_records(split_path(dataset_dir, "test")) if r.answerable]
+    answers = {r.prompt_messages()[1]["content"]: r.answer for r in records}
+
+    def embellishing(messages):
+        reference = answers.get(messages[1]["content"], DO_NOT_KNOW)
+        text = f"{reference} Source: Atlas of Europe, 1987."
+        return Completion(text, None, text, messages[1]["content"], 10, 5, "stop")
+
+    rows = []
+    metrics = evaluate.evaluate_records(
+        records, ["with_context"], embellishing, on_prediction=rows.append, strict_grounding=True
+    )
+    assert metrics["with_context"]["all"]["refused"] == 1.0
+    assert all(row["answer"].startswith("The context does not contain") for row in rows)
+    assert all("Atlas" in row["original_answer"] and row["grounding"] for row in rows)
+    loose = evaluate.evaluate_records(records, ["with_context"], embellishing)
+    assert loose["with_context"]["all"]["refused"] == 0.0

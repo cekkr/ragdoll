@@ -209,7 +209,10 @@ def open_service(
             }
         store = stack.enter_context(open_store(config.engine, kg, workdir=run_dir))
         engine = Engine(
-            Retriever(store, config.retrieval, count_tokens=count_tokens), chat, config.planning
+            Retriever(store, config.retrieval, count_tokens=count_tokens),
+            chat,
+            config.planning,
+            config.grounding,
         )
         service = EngineService(
             engine,

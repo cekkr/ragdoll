@@ -1,0 +1,21 @@
+# LLM-guided step-by-step query traces (ragdoll.dataset.synth; rules: docs/REASONING.md).
+# The teacher is the [inference] GGUF (default: the reference model). Fresh fictional worlds
+# (90000...) and neighbourhoods of real Wikidata entities from the KQA Pro knowledge base, with
+# counterfactual and absent variants that teach answering from the graph, not from memory.
+# Entities of the agentic-1k-v3 test split are never used. Needs thirds/datasets/kqapro/kb.json.
+# Run: .venv/bin/python -m ragdoll.dataset.synth configs/agentic-synth.toml
+name = "agentic-synth"
+kind = "teacher"
+seed = 17
+
+[synth]
+sources = ["worlds", "kqapro"]
+worlds_start = 90000
+worlds_count = 150
+chains_per_world = 2
+kqapro_kb = "../thirds/datasets/kqapro/kb.json"
+kqapro_episodes = 900
+min_hops = 2
+max_hops = 3
+distractors = 3
+exclude_dir = "../datasets/agentic-1k-v3"

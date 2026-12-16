@@ -63,6 +63,19 @@ def test_same_records_edges_and_info(stores):
     assert canonical(ch.subgraph(items)) == canonical(memory.subgraph(items))
 
 
+@pytest.mark.cheetah
+def test_nodes_batched_and_one_by_one_agree(stores):
+    """``GRAPH_NODE_GET ids=…`` (one call per 256 ids) and the per-id fallback agree."""
+    kg, memory, ch = stores
+    ids = [n.id for n in (*kg.entities, *kg.facts)] * 2 + ["absent-node"]
+    ids += [f"absent-{i}" for i in range(300)]
+    batched = ch.nodes(ids)
+    assert batched == memory.nodes(ids)
+    assert ch._batched
+    ch._batched = False
+    assert ch.nodes(ids) == batched
+
+
 def canonical(graph):
     """Graph dict with every section sorted by id (stores may order nodes differently)."""
     data = graph.to_dict()

@@ -88,6 +88,8 @@ REFUSAL_TASK_TYPES = ("unanswerable", "not_in_graph")
 #:   decomposed  search with sub-questions, each built from the previous answer
 #:   evidence_ready/query/missing  matched questions with complete evidence, a first
 #:               context that needs queries, or a graph that lacks the final fact
+#:   counterfactual  a chain over real entities whose answer fact holds another real
+#:               value than the world's: the answer must follow the graph, not memory
 TRACE_PATTERNS = (
     "known",
     "chain",
@@ -101,6 +103,7 @@ TRACE_PATTERNS = (
     "evidence_ready",
     "evidence_query",
     "evidence_missing",
+    "counterfactual",
 )
 
 SPLITS = ("train", "validation", "test")
