@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepare the ragdoll development environment and fetch the reference model.
+# Prepare the RAGdoll development environment and fetch model weights.
 #
 #   1. Find a Python >= 3.11 and create a virtualenv (default: .venv).
 #   2. Install the project in editable mode with the requested extras.
@@ -7,6 +7,7 @@
 #      downloading only the selected quantization file.
 #   4. Optionally (--with-base) clone the full BF16 base model, which is what
 #      fine-tuning needs: GGUF files are inference-only.
+#      --with-pretrained downloads the fine-tuned GGUF for inference.
 #   5. Check out the cheetah submodule (graph database) in thirds/cheetah if it
 #      is not checked out yet (--update also fast-forwards an existing one),
 #      build its server (thirds/cheetah/cheetah-server, needs Go >= 1.24) when
@@ -23,10 +24,17 @@ MODEL_ID="Qwen/Qwen3.5-9B"
 GGUF_REPO="unsloth/Qwen3.5-9B-GGUF"
 GGUF_QUANT="Q4_K_M"
 
+# Published inference artifact, independent of the reference quantization option.
+PRETRAINED_REPO="rikicecchi/ragdoll"
+PRETRAINED_REVISION="81c864310a7a933d7ac40b1b41117b64743fa515"
+PRETRAINED_FILE="best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-3x-Q4_K_M.gguf"
+PRETRAINED_SHA256="879355856eee76b9208f613fa793dc0486eb1c6196d5ea5048f9da24417b4d1d"
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${REPO_ROOT}/.venv"
 GGUF_DIR="${REPO_ROOT}/thirds/${GGUF_REPO#*/}"
 BASE_DIR="${REPO_ROOT}/thirds/${MODEL_ID#*/}"
+PRETRAINED_DIR="${REPO_ROOT}/thirds/${PRETRAINED_REPO#*/}"
 CHEETAH_DIR="${REPO_ROOT}/thirds/cheetah"
 CHEETAH_SERVER="${CHEETAH_DIR}/cheetah-server"
 LLAMA_CPP_DIR="${REPO_ROOT}/thirds/llama.cpp"
@@ -39,6 +47,7 @@ PYTHON_BIN=""
 DO_VENV=1
 DO_GGUF=1
 DO_BASE=0
+DO_PRETRAINED=0
 DO_UPDATE=0
 DO_CHEETAH=1
 DO_CHEETAH_BUILD=1
@@ -64,6 +73,10 @@ Quantized model (default, from ${GGUF_REPO}):
   --gguf-dest DIR   Checkout directory (default: thirds/${GGUF_REPO#*/})
   --skip-gguf       Do not clone or update the quantized model
 
+Fine-tuned model (inference GGUF from ${PRETRAINED_REPO}):
+  --with-pretrained Download the evaluated 3× model (~5.7 GB, requires hf).
+                    Use --skip-gguf to skip the reference GGUF.
+
 Full-precision base model (${MODEL_ID}, needed for fine-tuning):
   --with-base       Also clone the BF16 base model (~19.3 GB)
   --base-dest DIR   Checkout directory (default: thirds/${MODEL_ID#*/})
@@ -79,7 +92,7 @@ Fine-tuning export (llama.cpp, for ragdoll.finetune.export):
                     build llama-quantize (cmake) and install its gguf-py into the venv
 
 Other:
-  --skip-model      Same as --skip-gguf and no --with-base
+  --skip-model      Skip reference, BF16 base and fine-tuned model downloads
   --update          Fast-forward existing clones (models and cheetah)
   -h, --help        Show this help
 
@@ -113,7 +126,8 @@ while [[ $# -gt 0 ]]; do
     --skip-gguf) DO_GGUF=0; shift ;;
     --with-base) DO_BASE=1; shift ;;
     --base-dest) BASE_DIR="$(abspath "${2:?--base-dest needs a value}")"; shift 2 ;;
-    --skip-model) DO_GGUF=0; DO_BASE=0; shift ;;
+    --with-pretrained) DO_PRETRAINED=1; shift ;;
+    --skip-model) DO_GGUF=0; DO_BASE=0; DO_PRETRAINED=0; shift ;;
     --skip-cheetah) DO_CHEETAH=0; shift ;;
     --skip-cheetah-build) DO_CHEETAH_BUILD=0; shift ;;
     --update) DO_UPDATE=1; shift ;;
@@ -259,6 +273,25 @@ fetch_base() {
   fi
 }
 
+fetch_pretrained() {
+  local file="${PRETRAINED_DIR}/${PRETRAINED_FILE}" digest
+  if [[ ! -e "$file" ]]; then
+    command -v hf >/dev/null 2>&1 || die "--with-pretrained requires the Hugging Face hf CLI"
+    log "Downloading ${PRETRAINED_FILE} from ${PRETRAINED_REPO}"
+    hf download "$PRETRAINED_REPO" "$PRETRAINED_FILE" \
+      --revision "$PRETRAINED_REVISION" --local-dir "$PRETRAINED_DIR"
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest="$(sha256sum < "$file")"
+  else
+    digest="$(shasum -a 256 < "$file")"
+  fi
+  [[ "${digest%% *}" == "$PRETRAINED_SHA256" ]] \
+    || die "checksum mismatch for ${file}; move the file aside and retry"
+  log "Verified fine-tuned GGUF at ${file}"
+  printf '    export RAGDOLL_REFERENCE_GGUF=%q\n' "$file"
+}
+
 # --- cheetah (git submodule) -------------------------------------------------
 #
 # The recorded commit lives in ragdoll's index; .gitmodules tracks branch main.
@@ -354,5 +387,6 @@ fi
 if [[ "$DO_GGUF" -eq 1 || "$DO_BASE" -eq 1 ]]; then require_git_lfs; fi
 if [[ "$DO_GGUF" -eq 1 ]]; then fetch_gguf; fi
 if [[ "$DO_BASE" -eq 1 ]]; then fetch_base; fi
+if [[ "$DO_PRETRAINED" -eq 1 ]]; then fetch_pretrained; fi
 if [[ "$DO_LLAMA_CPP" -eq 1 ]]; then setup_llama_cpp; fi
 log "Done"
