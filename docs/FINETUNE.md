@@ -174,10 +174,10 @@ following comparison to reproduce the lexical-depth diagnosis:
     --grid retrieval.search_limit=16,24,32 --grid retrieval.top_k=16,24,32
 ```
 
-The paired model benchmark uses the existing 16 / 16 settings. Evaluate the
-24 / 24 settings end to end to measure their effect on answer correctness,
-citations and latency before using them as defaults. The residual MuSiQue
-misses at 24 / 24 make multi-hop query decomposition a further candidate.
+The first paired model benchmark used 16 / 16. The
+[follow-up ROCm run](#rocm-results-2026-12-16) measured both settings end to
+end, including latency. The residual MuSiQue misses at 24 / 24 motivate
+improving multi-hop query decomposition.
 
 ### ROCm results (2026-12-14)
 
@@ -261,6 +261,105 @@ planning) and `total_seconds` (including answer generation). The existing
 `seconds` field measures answer generation. Run the existing v3 test config
 against the candidate and apply the gate against the 3× model and the matched
 control.
+
+### ROCm results (2026-12-16)
+
+Dataset `f5a387ed6fa2a18b` added 774 training and 126 validation records to
+`379eb5163edc5d5f`, for totals of 3,576 train and 696 validation records.
+The 200 v3 test records remained byte-identical (SHA-256
+`35eb51b0dc88502e5127c8a4f1f7fdafbcc2d241bc7888dcf28d467a27a36d77`).
+SFT run `20261214T221527Z-agentic-evidence-sft` exported 18,477 train and
+2,434 validation steps with zero skips.
+
+NF4 QLoRA on the RX 7600 XT began at `e2b4379`. After the host crashed,
+`20261215T234204Z-agentic-evidence-train` resumed at `c7ce196` from the saved
+step-700 adapter in `20261214T222102Z-agentic-evidence-train`. It picked up
+the data and learning-rate schedule at step 701 with fresh AdamW and Torch RNG
+state. The resumed job saved rolling checkpoints every five optimizer steps
+and around validation. It finished at step 1,200 of 1,560 planned steps, its
+first validation check after a full pass at step 1,155. Validation loss was
+0.07842 at the stop after six consecutive checks without improvement.
+Export used step 700, the best observed checkpoint at 0.06995, which came
+from before the crash.
+
+Export `20261216T121656Z-agentic-evidence-export` passed all 24 tokenizer
+parity checks. Its GGUF SHA-256 is
+`0e0f85a72bb19692a230505f21ae0a3cdd7d57ce026f2c79b9e9b96d74cf45e3`.
+The recorded control used the same base commit (`c2022362`), llama.cpp
+converter commit (`62e9a6c`), chat template and plain Q4_K_M quantization.
+The reference repack commit was `3885219b`.
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned citation precision | Planned citation recall | Candidate regression gate |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Matched control | 59.69% | 44.02% | 97.34% | 41.12% | Fail |
+| Reference GGUF | 61.78% | 47.83% | 91.41% | 51.54% | Pass |
+| Prior 3× fine-tune | 85.86% | 72.83% | 93.90% | 88.86% | Fail |
+| Evidence fine-tune (`20261216T161751Z-agentic-evidence-test`) | 83.25% | 74.46% | 91.40% | 87.68% | — |
+
+The candidate answered 137 of 184 answerable planned traces correctly,
+compared with 134 for the 3× model and 81 for the matched control. Planned
+citation precision fell 5.94 percentage points below the matched control.
+Against the prior 3× model, planned citation precision fell 2.50 points and
+gold-context answer correctness fell 2.61 points. All three drops exceeded
+the 2-point gate tolerance. On `known` traces, correct first actions rose
+from 3/9 to 9/9, and on `missing` traces correct refusals rose from 7/9 to
+9/9. Inverse and decomposed traces lost citation precision, and one
+decomposed answer contained two invalid citation IDs. The 3× model remains
+the stronger candidate under the regression criteria.
+
+#### Matched evidence validation
+
+The prior and candidate runs (`20261216T122132Z-agentic-evidence-prior-planned-validation`
+and `20261216T142054Z-agentic-evidence-candidate-planned-validation`) scored
+669 traces, including 126 matched evidence cases from 42 validation
+questions. Each question supplies all three evidence conditions.
+
+| Behavior | Prior 3× | Evidence fine-tune |
+| --- | ---: | ---: |
+| Answer immediately with complete evidence | 8/42 | 42/42 |
+| Answer correctly after querying for recoverable evidence | 21/42 | 42/42 |
+| Refuse correctly when the graph lacks the requested evidence | 28/42 | 42/42 |
+| All three cases pass first-action, answer or refusal, and applicable citation checks for the same question | 6/42 | 42/42 |
+| Overall answer correctness (596 answerable traces) | 84.23% | 87.58% |
+| Overall citation precision | 96.20% | 95.86% |
+
+The candidate gave identical answer correctness on the 42 complete-context
+cases and avoided their unnecessary queries. On the 512 answerable traces
+outside the matched set, the prior model answered 439 correctly and the
+candidate answered 438. The overall planned validation gain came from the
+new evidence cases.
+
+#### Retrieval validation
+
+These runs scored the same 543 traces (512 answerable) from the parent
+3× validation split. The pairs are lexical candidate and context item limits,
+with a fixed one-hop expansion and a 4,096-token context budget.
+
+| Model and limits | Answer correctness | Citation precision | Citation recall | Context evidence recall | MuSiQue correct | MuSiQue median total time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior 3×, 16 / 16 | 86.52% | 96.27% | 93.85% | 95.98% | 100/169 | 5.75 s |
+| Prior 3×, 24 / 24 | 88.48% | 97.77% | 95.71% | 97.97% | 110/169 | 6.32 s |
+| Evidence fine-tune, 16 / 16 | 85.55% | 96.58% | 93.80% | 96.18% | 98/169 | 5.89 s |
+| Evidence fine-tune, 24 / 24 | 86.13% | 97.46% | 95.21% | 98.16% | 101/169 | 6.39 s |
+
+For both models, the higher limits improved evidence recall and added about
+half a second to median end-to-end time on MuSiQue. Median time across all 543
+records changed from 2.90 to 2.91 seconds for the prior model and was 2.62
+seconds at both limits for the candidate. The candidate passed the retrieved
+regression gate at 16 / 16. At 24 / 24 its answer correctness fell 2.35 points
+below the prior model, exceeding the 2-point gate tolerance. The extra evidence
+recovered at 24 / 24 yielded fewer additional correct answers for the
+candidate.
+
+The next experiment should pair the evidence cases with citation-focused
+examples on separately generated and imported training traces, teaching
+which context items support each claim and which are distractors. Compare
+checkpoints using planned citation precision and correctness on validation
+alongside completion loss. Keep the 24 / 24 retrieval setting as a separate
+validation configuration to measure how much multi-hop search contributes
+to the remaining errors. Reserve v3 test for the final comparison.
+The run reports and predictions are under `runs/rocm-evidence/` and
+`runs/eval/` on the ROCm host.
 
 ## 1. Set up the machine
 
