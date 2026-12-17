@@ -1,6 +1,6 @@
 # Token ids of the replayed agentic-synth-mix traces (the agentic-evidence-sft settings), plus
-# refusals with no or an empty context for 15% of train questions (since 2026-12-17; the first
-# synth run, at 7d328c6, had none).
+# closed-book refusals for 15% of train questions. History: the first synth run (7d328c6) had no
+# refusals; the second (877c19c) also had empty-retrieval refusals, which cost planned answers.
 # Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-synth-sft.toml
 name = "agentic-synth-sft"
 kind = "finetune"
@@ -11,6 +11,7 @@ dataset_run = "agentic-synth-mix"
 retrieved_answers = true
 gold_answers = true
 empty_context_share = 0.15
+empty_context_kinds = ["closed_book"]
 
 [retrieval]
 top_k = 16

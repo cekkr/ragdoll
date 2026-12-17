@@ -524,6 +524,10 @@ class RenderConfig:
         _check(self.limit is None or self.limit > 0, "render.limit must be > 0")
 
 
+#: Refusal steps ``[sft] empty_context_kinds`` may add.
+EMPTY_CONTEXT_KINDS = ("closed_book", "empty_retrieval")
+
+
 @dataclass(frozen=True)
 class SftConfig:
     """Token-exact supervised training data (``ragdoll.finetune.sft``, ``kind = "finetune"``).
@@ -546,6 +550,9 @@ class SftConfig:
     gold_answers: bool = False
     #: Share of train questions (by id hash) that also get refusals with no or empty context.
     empty_context_share: float = 0.0
+    #: Which of those refusals: ``closed_book`` (no context, ``I do not know.``) and/or
+    #: ``empty_retrieval`` (an empty context, the not-in-context sentence).
+    empty_context_kinds: tuple[str, ...] = EMPTY_CONTEXT_KINDS
 
     def __post_init__(self) -> None:
         _check(
@@ -559,6 +566,12 @@ class SftConfig:
         _check(256 <= self.max_tokens <= 262144, "sft.max_tokens must be in 256..262144")
         _check(0 <= self.parity_samples <= 1000, "sft.parity_samples must be in 0..1000")
         _check(0 <= self.empty_context_share <= 1, "sft.empty_context_share must be in 0..1")
+        _check(bool(self.empty_context_kinds), "sft.empty_context_kinds must not be empty")
+        unknown_kinds = sorted(set(self.empty_context_kinds) - set(EMPTY_CONTEXT_KINDS))
+        _check(
+            not unknown_kinds,
+            f"sft.empty_context_kinds: unknown {unknown_kinds}; known: {EMPTY_CONTEXT_KINDS}",
+        )
 
 
 @dataclass(frozen=True)

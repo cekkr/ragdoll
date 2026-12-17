@@ -24,9 +24,9 @@ Writes ``sft-<split>.jsonl`` (one step a line: ``record``, ``split``, ``step``,
 ``kind``, ``prompt_ids``, ``completion_ids``), ``sft.json`` (dataset version,
 settings, tokenizer identity, counts, length statistics, left-out steps,
 parity samples) and ``chat_template.jinja`` to ``runs/finetune/<UTC>-<name>/``.
-With ``empty_context_share`` a hashed share of train questions also gets two
-``refusal`` steps: closed book → ``I do not know.`` and an empty retrieval →
-the not-in-context sentence. A step longer than ``max_tokens`` or a trace that no longer replays is left
+With ``empty_context_share`` a hashed share of train questions also gets
+``refusal`` steps (``empty_context_kinds``): closed book → ``I do not know.``
+and an empty retrieval → the not-in-context sentence. A step longer than ``max_tokens`` or a trace that no longer replays is left
 out and listed. Exit status: 0 every step written, 1 some left out (files are
 still written), 2 config, dataset or model error.
 """
@@ -46,6 +46,7 @@ from typing import Any, Protocol
 
 from ragdoll.backends.gguf import BackendUnavailableError, GGUFModel, ModelLoadError
 from ragdoll.config import (
+    EMPTY_CONTEXT_KINDS,
     ConfigError,
     PlanningConfig,
     RetrievalConfig,
@@ -160,28 +161,28 @@ def gold_answer(record: Record) -> dict[str, Any] | None:
 EMPTY_CONTEXT = ContextBundle(KnowledgeGraph(id="empty", version="1"), ())
 
 
-def empty_context_steps(record: Record, share: float) -> list[dict[str, Any]]:
+def empty_context_steps(
+    record: Record, share: float, kinds: Sequence[str] = EMPTY_CONTEXT_KINDS
+) -> list[dict[str, Any]]:
     """Refusals from memory for a ``share`` of train records, picked by id hash.
 
-    The question alone (closed book) gets :data:`DO_NOT_KNOW`; the question with
-    an empty retrieval gets :data:`NOT_IN_CONTEXT`. Both teach that an answer
-    needs graph evidence, whatever the model remembers.
+    ``closed_book``: the question alone gets :data:`DO_NOT_KNOW`;
+    ``empty_retrieval``: the question with an empty context gets
+    :data:`NOT_IN_CONTEXT`. Both teach that an answer needs graph evidence,
+    whatever the model remembers.
     """
     if record.split != "train" or share <= 0:
         return []
     if int(hashlib.sha256(record.id.encode()).hexdigest()[:8], 16) / 2**32 >= share:
         return []
+    steps = {
+        "closed_book": (build_messages(record.question, None), DO_NOT_KNOW),
+        "empty_retrieval": (build_messages(record.question, EMPTY_CONTEXT), NOT_IN_CONTEXT),
+    }
     return [
-        {
-            "kind": "refusal",
-            "messages": build_messages(record.question, None),
-            "target": DO_NOT_KNOW,
-        },
-        {
-            "kind": "refusal",
-            "messages": build_messages(record.question, EMPTY_CONTEXT),
-            "target": NOT_IN_CONTEXT,
-        },
+        {"kind": "refusal", "messages": steps[kind][0], "target": steps[kind][1]}
+        for kind in EMPTY_CONTEXT_KINDS
+        if kind in kinds
     ]
 
 
@@ -217,7 +218,9 @@ def export_steps(
             if alternative is not None and all(alternative != step for step, _ in steps):
                 steps.append((alternative, source))
         if record.question not in refused:
-            extra = empty_context_steps(record, settings.empty_context_share)
+            extra = empty_context_steps(
+                record, settings.empty_context_share, settings.empty_context_kinds
+            )
             if extra:
                 refused.add(record.question)
             steps += [(step, "empty_context") for step in extra]
@@ -333,6 +336,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "retrieved_answers": settings.retrieved_answers,
             "gold_answers": settings.gold_answers,
             "empty_context_share": settings.empty_context_share,
+            "empty_context_kinds": list(settings.empty_context_kinds),
             "retrieval": config_to_dict(config)["retrieval"],
             "planning": config_to_dict(config)["planning"],
             "formats": {

@@ -206,3 +206,29 @@ def test_empty_context_refusals_cover_a_hashed_share_of_train_questions(monkeypa
         refusals = [line for line in map(json.loads, stream) if line["kind"] == "refusal"]
     prompts = [tuple(line["prompt_ids"]) for line in refusals]
     assert len(set(prompts)) == len(prompts)
+
+
+def test_empty_context_kinds_pick_the_refusals(monkeypatch, tmp_path):
+    import pytest
+
+    from ragdoll.config import ConfigError
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    record = read_records(split_path(dataset_dir, "train"))[0]
+    (closed,) = sft.empty_context_steps(record, 1.0, ("closed_book",))
+    assert closed["target"] == DO_NOT_KNOW
+    (empty,) = sft.empty_context_steps(record, 1.0, ("empty_retrieval",))
+    assert empty["target"] == NOT_IN_CONTEXT
+    with pytest.raises(ConfigError):
+        SftConfig(dataset_run="x", empty_context_kinds=("open_book",))
+    with pytest.raises(ConfigError):
+        SftConfig(dataset_run="x", empty_context_kinds=())
+
+    run_dir, _ = sft.run(
+        sft_config(dataset_dir, empty_context_share=0.5, empty_context_kinds=["closed_book"]),
+        tokenizer=CharTokenizer(),
+    )
+    report = json.loads((run_dir / sft.SFT_REPORT).read_text())
+    assert report["empty_context_kinds"] == ["closed_book"]
+    assert report["counts"]["train:refusal"] > 0
