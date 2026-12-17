@@ -361,6 +361,133 @@ to the remaining errors. Reserve v3 test for the final comparison.
 The run reports and predictions are under `runs/rocm-evidence/` and
 `runs/eval/` on the ROCm host.
 
+## LLM-guided reasoning traces and strict grounding
+
+`agentic-synth.toml` asks the reference GGUF to word step-by-step questions
+and answers for chains of facts that code picks and proves
+([`REASONING.md`](REASONING.md)). The chains come from fresh worlds and from
+bounded neighbourhoods of real KQA Pro entities. Each chain yields a plain
+record, an `absent` record with the answer fact removed, and, for real
+entities, a `counterfactual` record whose answer fact holds another real value.
+The synth test split is the *ignorance probe*: `parametric_leak` counts answers
+that state the real value the context does not hold.
+
+```bash
+python -m ragdoll.dataset.synth configs/agentic-synth.toml       # teacher run: dataset dir + add patches
+python -m ragdoll.dataset.curate configs/agentic-synth-mix.toml  # agentic-evidence + synth train/validation
+python -m ragdoll.finetune.sft configs/agentic-synth-sft.toml
+python -m ragdoll.finetune.train configs/agentic-synth-train.toml   # warm start from agentic-evidence-train
+python -m ragdoll.finetune.export configs/agentic-synth-export.toml
+python -m ragdoll.finetune.evaluate configs/agentic-synth-eval.toml   # unchanged v3 test
+python -m ragdoll.finetune.evaluate configs/agentic-synth-probe.toml --set eval.limit=200
+```
+
+### ROCm results (2026-12-17)
+
+All stages ran at ragdoll `7d328c6` on the RX 7600 XT, from 21:41 to 04:53 UTC
+(about 7 h 12 min).
+
+**Synthesis** (`20261216T214059Z-agentic-synth`, 1 h 26 min, dataset
+`8022038f412369bd`): 1,200 chains (150 worlds × 2, 900 KQA Pro
+neighbourhoods; 620 entities of the v3 test split excluded) gave 1,064 accepted
+chains. The other 136 were 68 without a chain, 52 questions the checks rejected,
+7 the teacher skipped, 5 without an anchor fact and 4 truncated query rounds.
+The run wrote 2,871 records (2,053 train, 404 validation, 414 test; 1,064
+plain, 743 counterfactual, 1,064 absent) with clean validation. The teacher
+wrote 1,761 answers; 1,110 fell back to the template, including every absent
+answer.
+
+**Generator flaw found in this run:** version 1 checked that each hop is
+unique only in the episode's graph. An episode keeps one object per predicate,
+so "the capital of Italy is Florence" passed while the knowledge base also
+lists Rome. Of 554 KQA Pro plain chains in train, 229 (41%) have such a hop.
+The answers still agree with each record's graph, so the run remains valid
+training for *answering from the context*. However, the questions are ambiguous
+in the world. Generator version 2 (`9dc5b0a`, `KBEpisodes.unique_hop`) checks
+the whole knowledge base. On 300 real episodes, chain yield fell from 295 to
+257, and 104 ambiguous chains were removed. Rerun synthesis before the next
+training.
+
+**Mix, SFT, training and export.**
+- Dataset `685c3af5111a7159` added 2,053 train and 404 validation records to
+  `f5a387ed6fa2a18b`, for 5,629 train and 1,100 validation records. The 200
+  v3 test records were unchanged.
+- SFT `20261216T230655Z-agentic-synth-sft` exported 30,897 train steps
+  (19.9M tokens) and 4,237 validation steps, with zero skips. The longest step
+  was 3,602 tokens.
+- `20261216T231142Z-agentic-synth-train` warm-started from the
+  evidence model's best adapter at a 5e-5 learning rate and scored validation on
+  a fixed 800-example subset. Validation loss was 0.04797 at step 60, 0.04728
+  at 120 and 0.04679 at 180. Each gain was below `min_delta` 0.002, so
+  training stopped for a plateau at step 180 of 360 after 3 h 43 min.
+- Export `20261217T025416Z-agentic-synth-export` used the step-180
+  adapter and passed verification in 9 min. Its GGUF SHA-256 is
+  `c0b92c7e51827674e41de9914b6bf809999356a1672182b80a9730ec4f860705`.
+
+**Unchanged v3 test** (`20261217T030307Z-agentic-synth-eval`, same settings as
+the earlier tests):
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned citation precision | Planned citation recall | Planned context recall | Candidate regression gate |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Matched control | 59.69% | 44.02% | 97.34% | 41.12% | 79.3% | Fail |
+| Reference GGUF | 61.78% | 47.83% | 91.41% | 51.54% | 80.7% | Pass |
+| Prior 3× fine-tune | 85.86% | 72.83% | 93.90% | 88.86% | 93.0% | Fail |
+| Evidence fine-tune | 83.25% | 74.46% | 91.40% | 87.68% | 91.7% | Pass |
+| Synth fine-tune | 83.77% | 74.46% | 93.43% | 88.99% | 94.1% | — |
+
+- **Gate failures:**
+  - Against the matched control, planned citation precision is 3.9 points
+    lower. The evidence model was 5.9 points lower.
+  - Against the 3× model, gold-context answer correctness is 2.1 points lower,
+    against a 2-point tolerance.
+- **Against the evidence model:**
+  - Planned answer correctness is unchanged at 137 of 184.
+  - Citation precision rose 2.0 points, and context recall and found expected
+    ids rose 2.4 and 2.1 points.
+  - `inverse` answers rose from 70.4% to 77.8%.
+  - `decomposed` (MuSiQue) answers fell from 58.9% to 56.7%.
+- **Strict grounding** (`[grounding] strict`, version 2), re-scored on these
+  answers, would refuse 2 correct gold-context answers and none in planned mode.
+
+**Ignorance probe** (the first 200 of the 414 synth test records: 119 KQA Pro,
+81 worlds; the same records for each model). Each cell is correct refusals for
+`absent` and answer correctness otherwise. Leak is the share of counterfactual
+and absent answers stating the real value:
+
+| Probe | Reference GGUF | Evidence fine-tune | Synth fine-tune |
+| --- | ---: | ---: | ---: |
+| Gold context, KQA Pro plain / counterfactual | 95% / 92% | 100% / 100% | 100% / 100% |
+| Gold context, absent (KQA Pro / worlds) | 67% / 83% | 74% / 88% | 97% / 100% |
+| Planned, KQA Pro plain / counterfactual | 60% / 44% | 78% / 74% | 85% / 82% |
+| Planned, worlds plain | 49% | 61% | 71% |
+| Planned, absent (KQA Pro / worlds) | 59% / 83% | 67% / 93% | 97% / 100% |
+| Leak with context (gold or planned) | 0% | 0% | 0% |
+| No context: leak (KQA Pro) | 5% | 8% | 8% |
+| No context: refused (KQA Pro / worlds) | 38% / 95% | 3% / 46% | 3% / 12% |
+
+Reading:
+- **The synth data teaches the model to say what is missing.** On absent
+  questions the evidence model usually reported the part of the chain it found
+  and stopped. Only 4 of its 15 non-refusals with gold context stated the gap,
+  and one used a distractor's value as the answer. The synth model refused
+  38 of 39 KQA Pro and 41 of 41 world absent questions in planned mode.
+- **No model leaked a remembered value when it had context.**
+- **Closed-book refusal is eroded by every fine-tune, and the synth run made it
+  worse.** On fictional worlds the synth model refused only 12%, compared with
+  95% for the reference GGUF and 46% for the evidence model. It invented rivers
+  and dates instead. The engine never answers without context. Even so, a
+  closed-book refusal set (questions with an empty context) belongs in the next
+  mix, and strict grounding is the inference-time guard.
+- The probe's KQA Pro records come from generator version 1, so some of their
+  questions are ambiguous in the world. That does not affect leak or refusal
+  scoring, which use the record's own graph.
+
+Recorded runs on the ROCm host: `runs/eval/20261217T032808Z-agentic-synth-probe`,
+`20261217T035453Z-agentic-synth-probe-evidence` and
+`20261217T042022Z-agentic-synth-probe-reference`. The synth model is the best
+candidate for evidence sufficiency and ignorance. The 3× model remains the
+gate-passing reference on gold-context answer correctness.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
