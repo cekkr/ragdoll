@@ -488,6 +488,111 @@ Recorded runs on the ROCm host: `runs/eval/20261217T032808Z-agentic-synth-probe`
 candidate for evidence sufficiency and ignorance. The 3× model remains the
 gate-passing reference on gold-context answer correctness.
 
+### Second synth run with empty-context refusals (2026-12-17)
+
+The same configs ran at ragdoll `877c19c`, from 12:58 to 21:31 UTC (8 h 33 min).
+Two things changed:
+- synthesis used generator version 2, so every hop is unique in the whole knowledge base;
+- `[sft] empty_context_share = 0.15` added two `refusal` steps for 15% of train
+  questions, picked by id hash: the closed-book prompt answered `I do not know.`,
+  and an empty retrieval (`(no context)`) answered with the not-in-context sentence.
+
+The run again warm-started from the evidence model.
+
+**Synthesis** (`20261217T125811Z-agentic-synth`, 1 h 12 min, dataset
+`b8b2cafb251ee41e`, generator version 2):
+- The same 1,200 starts gave 917 accepted chains, down from 1,064. 219 found no
+  unambiguous chain (68 in version 1), 49 questions were rejected, 8 were
+  skipped by the teacher, 4 were truncated and 3 had no anchor.
+- The run wrote 2,431 records: 1,750 train, 342 validation and 339 test.
+  By variant: 917 plain, 597 counterfactual, 917 absent. The teacher wrote
+  1,482 answers.
+
+**Mix, SFT, training and export.**
+- Dataset `201303db296667c6` has 5,326 train, 1,038 validation and the
+  200 unchanged v3 test records. 2,092 patches were applied and 0 rejected.
+- SFT `20261217T141025Z-agentic-synth-sft` wrote 30,525 train steps and 3,957
+  validation steps, with none left out. 1,520 of the train steps are refusals
+  (760 questions).
+- `20261217T141501Z-agentic-synth-train` reached validation loss 0.05490 at
+  step 60, 0.05165 at 120, 0.05350 at 180 and 0.05213 at 240. It stopped on a
+  plateau at step 240 of 360 after 4 h 52 min and kept the step-120 adapter.
+  The validation set changed, so these losses are not comparable with the first
+  synth run's.
+- Export `20261217T190700Z-agentic-synth-export` was verified. Its GGUF SHA-256
+  is `6b813a53b10c8068a314252a9e184142cf4eb15b14df8e9b269f8597d87b485d`.
+
+**Unchanged v3 test** (`20261217T191936Z-agentic-synth-eval`):
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned refusal correctness | Planned citation precision | Planned citation recall | Planned context recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 44.02% | 52.33% | 97.34% | 41.12% | 79.3% |
+| Prior 3× fine-tune | 85.86% | 72.83% | 96.37% | 93.90% | 88.86% | 93.0% |
+| Evidence fine-tune | 83.25% | 74.46% | 96.89% | 91.40% | 87.68% | 91.7% |
+| Synth fine-tune (first) | 83.77% | 74.46% | 95.85% | 93.43% | 88.99% | 94.1% |
+| Synth fine-tune (second) | 82.72% | 71.74% | 92.75% | 93.96% | 88.72% | 93.1% |
+
+- **Gates:**
+  - Passes against the reference GGUF.
+  - Fails against the matched control: planned citation precision is 3.4 points
+    lower, against 3.9 for the first synth model.
+  - Fails against the 3× model: planned refusal correctness −3.6 points,
+    gold-context answer correctness −3.1 and gold-context refusal correctness −2.5.
+  - Fails against the evidence model and the first synth model: planned answer
+    correctness −2.7 points and planned refusal correctness −4.1 / −3.1.
+- **What changed against the first synth model:**
+  - In planned mode the model refused 11.9% of questions, up from 8.8%.
+  - It got 14 planned records wrong that the first synth model got right, and
+    9 right that it got wrong. 11 of the 14 losses are MuSiQue questions, and 5
+    of the 14 are new refusals.
+  - Some new refusals follow partial evidence, for example "The context does
+    not contain the answer. The Acting Company was founded by Edgar Lansbury
+    [c19], …". The refusal steps make the model somewhat more cautious on
+    multi-hop questions.
+- **Strict grounding,** re-scored on these answers, would refuse 2 correct
+  answers in each mode and flag 3 (gold context) and 4 (planned) wrong ones.
+
+**Ignorance probe** on the first 200 of the 339 new synth test records (118
+KQA Pro, 82 worlds; generator version 2, so these questions have one answer in
+the world). All four models ran on the same records. Cells as in the first run;
+"no context: answered" is answer correctness without context, which can come
+only from memory:
+
+| Probe (version 2 test records) | Reference GGUF | Evidence fine-tune | Synth (first) | Synth (second) |
+| --- | ---: | ---: | ---: | ---: |
+| Gold context, KQA Pro plain / counterfactual | 95% / 92% | 95% / 97% | 97% / 97% | 97% / 97% |
+| Gold context, absent (KQA Pro / worlds) | 72% / 83% | 77% / 88% | 97% / 100% | 97% / 98% |
+| Planned, KQA Pro plain / counterfactual | 55% / 51% | 80% / 85% | 82% / 82% | 80% / 79% |
+| Planned, worlds plain | 49% | 61% | 71% | 78% |
+| Planned, absent (KQA Pro / worlds) | 67% / 83% | 72% / 93% | 95% / 100% | 95% / 100% |
+| Leak with context, KQA Pro absent (gold / planned) | 5% / 0% | 3% / 3% | 0% / 0% | 0% / 0% |
+| No context: refused (KQA Pro / worlds) | 33% / 95% | 5% / 46% | 3% / 12% | 97% / 100% |
+| No context: answered from memory (KQA Pro plain) | 7% | 12% | 10% | 3% |
+| No context: leak (KQA Pro counterfactual) | 8% | 13% | 10% | 3% |
+
+Reading:
+- **Empty-context refusal training works.** About 5% of training steps
+  restored closed-book refusal from 3% / 12% to 97% / 100%. Answers from memory
+  without context fell to 3%, below the reference GGUF. With context, absent
+  refusal and leak stay as good as in the first synth model, and planned
+  answers on fictional worlds rose from 71% to 78%.
+- **The cost is on the v3 test:** planned answer correctness fell 2.7 points,
+  mostly on MuSiQue, through more refusals after partial evidence. The next
+  attempt should keep the empty-context steps but add answerable contrast
+  (the same question with its evidence, already in the data through
+  `gold_answers`), or lower the share, and choose the checkpoint on planned
+  validation answers as well as loss.
+- No model leaked with planned context except the evidence model (1 of 39).
+
+Recorded runs on the ROCm host: `runs/eval/20261217T194358Z-agentic-synth-probe`,
+`20261217T200754Z-agentic-synth-probe-synth1`,
+`20261217T203402Z-agentic-synth-probe-evidence` and
+`20261217T205900Z-agentic-synth-probe-reference`. The first synth model's GGUF
+was probed from `runs/finetune/20261217T025416Z-agentic-synth-export/model.gguf`.
+The second synth model is the best candidate for LLM ignorance (refusal with no,
+empty or insufficient context, and no leaks). The first synth model remains the
+stronger v3 planner.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
