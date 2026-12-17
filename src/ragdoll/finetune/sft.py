@@ -24,7 +24,9 @@ Writes ``sft-<split>.jsonl`` (one step a line: ``record``, ``split``, ``step``,
 ``kind``, ``prompt_ids``, ``completion_ids``), ``sft.json`` (dataset version,
 settings, tokenizer identity, counts, length statistics, left-out steps,
 parity samples) and ``chat_template.jinja`` to ``runs/finetune/<UTC>-<name>/``.
-A step longer than ``max_tokens`` or a trace that no longer replays is left
+With ``empty_context_share`` a hashed share of train questions also gets two
+``refusal`` steps: closed book → ``I do not know.`` and an empty retrieval →
+the not-in-context sentence. A step longer than ``max_tokens`` or a trace that no longer replays is left
 out and listed. Exit status: 0 every step written, 1 some left out (files are
 still written), 2 config, dataset or model error.
 """
@@ -55,7 +57,10 @@ from ragdoll.config import (
 )
 from ragdoll.context import (
     CONTEXT_FORMAT_VERSION,
+    DO_NOT_KNOW,
+    NOT_IN_CONTEXT,
     PROMPT_FORMAT_VERSION,
+    ContextBundle,
     build_messages,
     extract_citations,
 )
@@ -63,6 +68,7 @@ from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, loc
 from ragdoll.engine.retrieval import Retriever
 from ragdoll.engine.store import MemoryGraphStore
 from ragdoll.finetune.traces import replay_record
+from ragdoll.knowledge import KnowledgeGraph
 from ragdoll.planning import PLANNING_FORMAT_VERSION
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, model_state, write_json
@@ -150,6 +156,35 @@ def gold_answer(record: Record) -> dict[str, Any] | None:
     }
 
 
+#: The context of an empty retrieval: renders as ``(no context)``.
+EMPTY_CONTEXT = ContextBundle(KnowledgeGraph(id="empty", version="1"), ())
+
+
+def empty_context_steps(record: Record, share: float) -> list[dict[str, Any]]:
+    """Refusals from memory for a ``share`` of train records, picked by id hash.
+
+    The question alone (closed book) gets :data:`DO_NOT_KNOW`; the question with
+    an empty retrieval gets :data:`NOT_IN_CONTEXT`. Both teach that an answer
+    needs graph evidence, whatever the model remembers.
+    """
+    if record.split != "train" or share <= 0:
+        return []
+    if int(hashlib.sha256(record.id.encode()).hexdigest()[:8], 16) / 2**32 >= share:
+        return []
+    return [
+        {
+            "kind": "refusal",
+            "messages": build_messages(record.question, None),
+            "target": DO_NOT_KNOW,
+        },
+        {
+            "kind": "refusal",
+            "messages": build_messages(record.question, EMPTY_CONTEXT),
+            "target": NOT_IN_CONTEXT,
+        },
+    ]
+
+
 def export_steps(
     records: Iterable[Record],
     tokenizer: Tokenizer,
@@ -164,6 +199,7 @@ def export_steps(
     completion_lengths: list[int] = []
     left_out: list[dict[str, Any]] = []
     samples: list[dict[str, Any]] = []
+    refused: set[str] = set()
     for record in records:
         replay = replay_record(record, retrieval, planning, count_tokens=tokenizer.count_tokens)
         if not replay.ok:
@@ -180,6 +216,11 @@ def export_steps(
         for source, alternative in alternatives.items():
             if alternative is not None and all(alternative != step for step, _ in steps):
                 steps.append((alternative, source))
+        if record.question not in refused:
+            extra = empty_context_steps(record, settings.empty_context_share)
+            if extra:
+                refused.add(record.question)
+            steps += [(step, "empty_context") for step in extra]
         for number, (step, source) in enumerate(steps):
             ids = tokenize_step(step, tokenizer)
             total = len(ids.prompt_ids) + len(ids.completion_ids)
@@ -291,6 +332,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "max_tokens": settings.max_tokens,
             "retrieved_answers": settings.retrieved_answers,
             "gold_answers": settings.gold_answers,
+            "empty_context_share": settings.empty_context_share,
             "retrieval": config_to_dict(config)["retrieval"],
             "planning": config_to_dict(config)["planning"],
             "formats": {

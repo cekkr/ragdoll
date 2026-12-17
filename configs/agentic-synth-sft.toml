@@ -1,4 +1,6 @@
-# Token ids of the replayed agentic-synth-mix traces (the agentic-evidence-sft settings).
+# Token ids of the replayed agentic-synth-mix traces (the agentic-evidence-sft settings), plus
+# refusals with no or an empty context for 15% of train questions (since 2026-12-17; the first
+# synth run, at 7d328c6, had none).
 # Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-synth-sft.toml
 name = "agentic-synth-sft"
 kind = "finetune"
@@ -8,6 +10,7 @@ seed = 17
 dataset_run = "agentic-synth-mix"
 retrieved_answers = true
 gold_answers = true
+empty_context_share = 0.15
 
 [retrieval]
 top_k = 16

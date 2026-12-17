@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from ragdoll import paths
 from ragdoll.config import RetrievalConfig, SftConfig, run_config_from_dict
-from ragdoll.context import cite
+from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, build_messages, cite
 from ragdoll.dataset import build
 from ragdoll.finetune import sft
 from ragdoll.records import read_records, split_path
@@ -179,3 +179,30 @@ def test_gold_answers_add_only_distinct_train_prompts(monkeypatch, tmp_path):
     with (run_dir / sft.sft_file("train")).open() as stream:
         answers = [line for line in map(json.loads, stream) if line["kind"] == "answer"]
     assert len({(line["record"], tuple(line["prompt_ids"])) for line in answers}) == len(answers)
+
+
+def test_empty_context_refusals_cover_a_hashed_share_of_train_questions(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    record = read_records(split_path(dataset_dir, "train"))[0]
+    closed, empty = sft.empty_context_steps(record, 1.0)
+    assert closed["messages"] == build_messages(record.question, None)
+    assert closed["target"] == DO_NOT_KNOW
+    assert "(no context)" in empty["messages"][-1]["content"]
+    assert empty["target"] == NOT_IN_CONTEXT
+    assert sft.empty_context_steps(record, 0.0) == []
+    assert sft.empty_context_steps(replace(record, split="validation"), 1.0) == []
+
+    run_dir, complete = sft.run(
+        sft_config(dataset_dir, empty_context_share=0.5), tokenizer=CharTokenizer()
+    )
+    assert complete
+    report = json.loads((run_dir / sft.SFT_REPORT).read_text())
+    counts = report["counts"]
+    assert report["empty_context_share"] == 0.5
+    assert counts["train:refusal"] == counts["train:empty_context"] > 0
+    assert counts.get("validation:refusal", 0) == 0
+    with (run_dir / sft.sft_file("train")).open() as stream:
+        refusals = [line for line in map(json.loads, stream) if line["kind"] == "refusal"]
+    prompts = [tuple(line["prompt_ids"]) for line in refusals]
+    assert len(set(prompts)) == len(prompts)

@@ -544,6 +544,8 @@ class SftConfig:
     retrieved_answers: bool = False
     #: Add distinct answers with the complete expected evidence of train traces.
     gold_answers: bool = False
+    #: Share of train questions (by id hash) that also get refusals with no or empty context.
+    empty_context_share: float = 0.0
 
     def __post_init__(self) -> None:
         _check(
@@ -556,6 +558,7 @@ class SftConfig:
         _check(not unknown, f"sft.splits: unknown {unknown}; known: {SPLITS}")
         _check(256 <= self.max_tokens <= 262144, "sft.max_tokens must be in 256..262144")
         _check(0 <= self.parity_samples <= 1000, "sft.parity_samples must be in 0..1000")
+        _check(0 <= self.empty_context_share <= 1, "sft.empty_context_share must be in 0..1")
 
 
 @dataclass(frozen=True)
