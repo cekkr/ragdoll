@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import replace
 
 from ragdoll import paths
@@ -232,3 +233,57 @@ def test_empty_context_kinds_pick_the_refusals(monkeypatch, tmp_path):
     report = json.loads((run_dir / sft.SFT_REPORT).read_text())
     assert report["empty_context_kinds"] == ["closed_book"]
     assert report["counts"]["train:refusal"] > 0
+
+
+def test_unrelated_context_refusals_keep_only_facts_about_other_entities(monkeypatch, tmp_path):
+    from ragdoll.context import extract_citations
+    from ragdoll.knowledge import Fact
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    records = read_records(split_path(dataset_dir, "train"))
+    found = 0
+    for record in records:
+        bundle = sft.unrelated_context(record)
+        if bundle is None:
+            continue
+        found += 1
+        assert set(bundle.items) <= set(record.context.items)
+        assert not set(bundle.items) & set(record.citations)
+        gold = record.gold_context()
+        cited_entities = {
+            e
+            for c in record.citations
+            if c in gold.graph and isinstance(gold.graph.node(c), Fact)
+            for e in (gold.graph.node(c).subject, gold.graph.node(c).object)
+        } - {None}
+        for item in bundle.items:
+            fact = bundle.graph.node(item)
+            assert not {fact.subject, fact.object} & cited_entities
+        (step,) = sft.empty_context_steps(record, 1.0, ("unrelated_context",))
+        assert step["target"] == NOT_IN_CONTEXT
+        assert extract_citations(step["target"]) == []
+        assert step["messages"] == build_messages(record.question, bundle)
+    assert found > 0
+
+    run_dir, _ = sft.run(
+        sft_config(
+            dataset_dir,
+            empty_context_share=1.0,
+            empty_context_kinds=["closed_book", "unrelated_context"],
+        ),
+        tokenizer=CharTokenizer(),
+    )
+    report = json.loads((run_dir / sft.SFT_REPORT).read_text())
+    assert report["empty_context_kinds"] == ["closed_book", "unrelated_context"]
+    with (run_dir / sft.sft_file("train")).open() as stream:
+        refusals = [line for line in map(json.loads, stream) if line["kind"] == "refusal"]
+    targets = Counter(decode(line["completion_ids"]).split("<")[0] for line in refusals)
+    assert targets[DO_NOT_KNOW] > 0 and targets[NOT_IN_CONTEXT] > 0
+
+
+def test_unrelated_context_skips_contexts_of_excerpts(tmp_path):
+    dataset_dir = build_dataset(tmp_path, imports=True)
+    musique = [r for r in read_records(split_path(dataset_dir, "train")) if r.id.startswith("mq.")]
+    assert musique
+    assert all(sft.unrelated_context(r) is None for r in musique)

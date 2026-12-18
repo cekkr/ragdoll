@@ -25,8 +25,10 @@ Writes ``sft-<split>.jsonl`` (one step a line: ``record``, ``split``, ``step``,
 settings, tokenizer identity, counts, length statistics, left-out steps,
 parity samples) and ``chat_template.jinja`` to ``runs/finetune/<UTC>-<name>/``.
 With ``empty_context_share`` a hashed share of train questions also gets
-``refusal`` steps (``empty_context_kinds``): closed book → ``I do not know.``
-and an empty retrieval → the not-in-context sentence. A step longer than ``max_tokens`` or a trace that no longer replays is left
+``refusal`` steps (``empty_context_kinds``): closed book → ``I do not know.``,
+an empty retrieval → the not-in-context sentence, and a context of only facts
+about other entities (``unrelated_context``) → the not-in-context sentence with
+no citation. A step longer than ``max_tokens`` or a trace that no longer replays is left
 out and listed. Exit status: 0 every step written, 1 some left out (files are
 still written), 2 config, dataset or model error.
 """
@@ -46,6 +48,7 @@ from typing import Any, Protocol
 
 from ragdoll.backends.gguf import BackendUnavailableError, GGUFModel, ModelLoadError
 from ragdoll.config import (
+    DEFAULT_EMPTY_CONTEXT_KINDS,
     EMPTY_CONTEXT_KINDS,
     ConfigError,
     PlanningConfig,
@@ -68,8 +71,10 @@ from ragdoll.context import (
 from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, locate_dataset
 from ragdoll.engine.retrieval import Retriever
 from ragdoll.engine.store import MemoryGraphStore
+from ragdoll.finetune.metrics import key_found, normalize
 from ragdoll.finetune.traces import replay_record
-from ragdoll.knowledge import KnowledgeGraph
+from ragdoll.grounding import item_texts
+from ragdoll.knowledge import Fact, KnowledgeGraph
 from ragdoll.planning import PLANNING_FORMAT_VERSION
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, model_state, write_json
@@ -161,15 +166,55 @@ def gold_answer(record: Record) -> dict[str, Any] | None:
 EMPTY_CONTEXT = ContextBundle(KnowledgeGraph(id="empty", version="1"), ())
 
 
+def unrelated_context(record: Record) -> ContextBundle | None:
+    """The record's first-context facts that say nothing about its question.
+
+    A fact is kept when it is neither cited nor expected by a trace round, none
+    of its entities is an entity of such a fact or named in the question, and no
+    answer key occurs in its text. ``None`` when no fact is left (chunk contexts,
+    for instance, are never used: an excerpt can mention anything).
+    """
+    gold = record.gold_context()
+    if record.context is None or gold is None:
+        return None
+    needed = set(record.citations)
+    if record.trace is not None:
+        for step in record.trace.rounds:
+            needed.update(step.expect)
+    question = normalize(record.question)
+    related = {e.id for e in gold.graph.entities if normalize(e.name) in question}
+    for node_id in needed:
+        if node_id in gold.graph:
+            node = gold.graph.node(node_id)
+            if isinstance(node, Fact):
+                related.update(e for e in (node.subject, node.object) if e is not None)
+    first = record.context
+    kept = []
+    for item in first.items:
+        node = first.graph.node(item)
+        if not isinstance(node, Fact) or item in needed:
+            continue
+        if {node.subject, node.object} & related:
+            continue
+        text = normalize(" ".join(item_texts(first, [item])))
+        if any(key_found(key, text) for key in record.answer_keys):
+            continue
+        kept.append(item)
+    return ContextBundle.from_graph(first.graph, kept) if kept else None
+
+
 def empty_context_steps(
-    record: Record, share: float, kinds: Sequence[str] = EMPTY_CONTEXT_KINDS
+    record: Record, share: float, kinds: Sequence[str] = DEFAULT_EMPTY_CONTEXT_KINDS
 ) -> list[dict[str, Any]]:
-    """Refusals from memory for a ``share`` of train records, picked by id hash.
+    """Refusals without evidence for a ``share`` of train records, picked by id hash.
 
     ``closed_book``: the question alone gets :data:`DO_NOT_KNOW`;
     ``empty_retrieval``: the question with an empty context gets
-    :data:`NOT_IN_CONTEXT`. Both teach that an answer needs graph evidence,
-    whatever the model remembers.
+    :data:`NOT_IN_CONTEXT`; ``unrelated_context``: the question with only
+    first-context facts about other entities (:func:`unrelated_context`; skipped
+    when there are none) gets :data:`NOT_IN_CONTEXT`, citing nothing. They teach
+    that an answer needs graph evidence, whatever the model remembers, and that
+    a refusal does not cite facts unrelated to the question.
     """
     if record.split != "train" or share <= 0:
         return []
@@ -179,10 +224,17 @@ def empty_context_steps(
         "closed_book": (build_messages(record.question, None), DO_NOT_KNOW),
         "empty_retrieval": (build_messages(record.question, EMPTY_CONTEXT), NOT_IN_CONTEXT),
     }
+    if "unrelated_context" in kinds:
+        unrelated = unrelated_context(record)
+        if unrelated is not None:
+            steps["unrelated_context"] = (
+                build_messages(record.question, unrelated),
+                NOT_IN_CONTEXT,
+            )
     return [
         {"kind": "refusal", "messages": steps[kind][0], "target": steps[kind][1]}
         for kind in EMPTY_CONTEXT_KINDS
-        if kind in kinds
+        if kind in kinds and kind in steps
     ]
 
 

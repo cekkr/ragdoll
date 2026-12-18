@@ -548,7 +548,9 @@ class RenderConfig:
 
 
 #: Refusal steps ``[sft] empty_context_kinds`` may add.
-EMPTY_CONTEXT_KINDS = ("closed_book", "empty_retrieval")
+EMPTY_CONTEXT_KINDS = ("closed_book", "empty_retrieval", "unrelated_context")
+#: The refusals added when ``empty_context_kinds`` is not set.
+DEFAULT_EMPTY_CONTEXT_KINDS = ("closed_book", "empty_retrieval")
 
 
 @dataclass(frozen=True)
@@ -573,9 +575,11 @@ class SftConfig:
     gold_answers: bool = False
     #: Share of train questions (by id hash) that also get refusals with no or empty context.
     empty_context_share: float = 0.0
-    #: Which of those refusals: ``closed_book`` (no context, ``I do not know.``) and/or
-    #: ``empty_retrieval`` (an empty context, the not-in-context sentence).
-    empty_context_kinds: tuple[str, ...] = EMPTY_CONTEXT_KINDS
+    #: Which of those refusals: ``closed_book`` (no context, ``I do not know.``),
+    #: ``empty_retrieval`` (an empty context, the not-in-context sentence) and
+    #: ``unrelated_context`` (only first-context facts about other entities, the
+    #: not-in-context sentence with no citation).
+    empty_context_kinds: tuple[str, ...] = DEFAULT_EMPTY_CONTEXT_KINDS
 
     def __post_init__(self) -> None:
         _check(

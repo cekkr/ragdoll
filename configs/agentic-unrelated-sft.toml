@@ -1,0 +1,23 @@
+# Token ids of the replayed agentic-balanced traces (the fifth synth run's settings), plus, for 15%
+# of train questions, a closed-book refusal and a refusal with only first-context facts about other
+# entities (`unrelated_context`): the not-in-context sentence, citing nothing. The fifth model lost
+# most planned citation precision on refusals that cited such facts. The run keeps the name
+# agentic-synth-sft, so configs/agentic-synth-train.toml (sft_run) trains on it.
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-unrelated-sft.toml
+name = "agentic-synth-sft"
+kind = "finetune"
+seed = 17
+
+[sft]
+dataset_run = "agentic-balanced"
+retrieved_answers = true
+gold_answers = true
+empty_context_share = 0.15
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+max_rounds = 5
