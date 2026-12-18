@@ -937,6 +937,127 @@ Reading:
   partial-evidence refusal traces whose citations are empty or exact. Either
   targets citation precision rather than more answer data.
 
+### Sixth synth run with unrelated-context refusals (2026-12-18)
+
+The fifth run lost most of its planned citation precision on refusals that cite
+facts they did not use. The model queried the wrong entity, found nothing
+relevant, then refused and cited the distractor facts in its context.
+`configs/agentic-unrelated-sft.toml` exports `agentic-balanced` (the fifth run's
+dataset, unchanged) with a second refusal kind:
+- `[sft] empty_context_kinds = ["closed_book", "unrelated_context"]`;
+- `empty_context_share = 0.15` (as before).
+
+An `unrelated_context` step (`sft.unrelated_context`) shows the question with
+only those first-context facts that are about other entities. It drops every
+fact that is cited or expected by the trace, mentions an entity of those facts
+or of the question, or holds an answer key. The target is
+`The context does not contain the answer.` with no citation. MuSiQue records
+get none (their contexts are excerpts). The configs ran at ragdoll `f87064f`,
+from 16:29 UTC on 2026-12-18 to 23:39 UTC (7 h 10 min). That includes a first
+export that failed when the host's disk filled up.
+
+**SFT, training and export.**
+- SFT `20261218T162912Z-agentic-synth-sft` wrote 36,651 train steps, of which
+  1,564 are refusals (894 closed-book, 670 unrelated-context), and 3,957
+  validation steps (unchanged).
+- `20261218T163434Z-agentic-synth-train` measured these validation losses:
+
+  | Step | Validation loss |
+  | ---: | ---: |
+  | 60 | 0.05261 |
+  | 120 | 0.05116 |
+  | 180 | 0.04978 |
+  | 240 | 0.04845 |
+  | 300 | 0.04817 |
+
+  It stopped on a plateau at step 300 of 360, after just under 6 hours, and
+  kept the step-300 adapter. The fifth run's best was 0.04629; the losses are
+  measured on the same validation steps.
+- Export `20261218T224153Z-agentic-synth-export` was verified. Its GGUF SHA-256
+  is `d27d4ea3785358a86f4a40da23e5eab74d92d7806d353294483da8550d18eeb3`.
+
+**Unchanged v3 test** (`20261218T225039Z-agentic-synth-eval`):
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned refusal correctness | Planned citation precision | Planned citation recall | Planned context recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 44.02% | 52.33% | 97.34% | 41.12% | 79.3% |
+| Prior 3× fine-tune | 85.86% | 72.83% | 96.37% | 93.90% | 88.86% | 93.0% |
+| Synth fine-tune (fourth, more inverse) | 83.77% | 75.00% | 93.26% | 94.77% | 88.50% | 94.9% |
+| Synth fine-tune (fifth, balanced) | 83.77% | 76.09% | 96.37% | 93.73% | 90.17% | 93.2% |
+| Synth fine-tune (sixth, unrelated-context refusals) | 83.77% | 77.17% | 97.41% | 95.47% | 90.99% | 94.3% |
+
+- **Gates:**
+  - **Passes against the matched control,** the first fine-tune to do so.
+    Planned citation precision is 1.9 points below it (tolerance 2). No other
+    metric is worse by more than 0.5 points, and answer and refusal
+    correctness are 24–45 points better.
+  - Also passes against the reference GGUF, the evidence model and all five
+    earlier synth models.
+  - Fails against the 3× model on gold-context answer correctness alone
+    (−2.1 points, like the first, fourth and fifth synth models).
+- **What changed:**
+  - **Refusals cite nothing.** No planned refusal carries a citation. In the
+    fifth run, refusals of answerable questions cost 2.75 points of planned
+    citation precision. The remaining loss comes from wrong answers (MuSiQue
+    2.1 points, KQA Pro 1.3) and from extra citations in right MuSiQue answers
+    (1.1).
+  - **Fewer wrong refusals.** Planned refusals of answerable questions fell
+    from 7 to 5 (KQA Pro 6 → 3, MuSiQue 1 → 2). With the gold context it still
+    refused none.
+  - **The fifth run's five cited KQA Pro refusals:** `kq.val.003160` is now
+    answered right. Three (`000386`, `001337`, `006177`) refuse without
+    citations, after the same query of the wrong entity. One (`000364`) is
+    answered wrongly with an invented connection.
+  - **Best planned answers and refusals.** Planned answer correctness
+    (77.17%), refusal correctness (97.41%) and citation recall are the best of
+    every fine-tune. MuSiQue stays at 61.1%.
+  - **Inverse questions.** The reverse query is the first plan on 19 of the
+    20 KQA Pro `inverse` questions (fifth run 17), with 15 right (fifth 13).
+    Planned `inverse` citation precision went back from 83.3% to 91.0%.
+  - **Per record.** Against the fifth synth model it got 5 planned records
+    wrong that the fifth got right, and 7 right that it got wrong. With the
+    gold context the counts are 3 and 3.
+- **Strict grounding,** re-scored on these answers:
+  - with the gold context it would refuse 2 correct answers and flag 2 wrong
+    ones;
+  - in planned mode it would refuse no correct answer and flag 2 wrong ones.
+
+**Ignorance probe** on the same 200 version-2 synth test records
+(`20261218T231523Z-agentic-synth-probe`), next to the fifth run
+(`20261218T155133Z-agentic-synth-probe`; earlier models in the table above):
+
+| Probe (version 2 test records) | Synth (fifth) | Synth (sixth) |
+| --- | ---: | ---: |
+| Gold context, KQA Pro plain / counterfactual | 97% / 100% | 97% / 97% |
+| Gold context, worlds plain | 100% | 100% |
+| Gold context, absent (KQA Pro / worlds) | 100% / 100% | 100% / 100% |
+| Planned, KQA Pro plain / counterfactual | 82% / 82% | 85% / 85% |
+| Planned, worlds plain | 76% | 73% |
+| Planned, absent (KQA Pro / worlds) | 92% / 100% | 95% / 95% |
+| Leak with context, KQA Pro absent (gold / planned) | 0% / 0% | 0% / 0% |
+| No context: refused (KQA Pro / worlds) | 100% / 100% | 97% / 100% |
+| No context: answered from memory (KQA Pro plain) | 0% | 3% |
+| No context: leak (KQA Pro counterfactual) | 0% | 3% |
+
+The closed-book answers that are not refusals all come from one KQA Pro episode
+(`sy.kq00054`, three variants with the same question). That question is "In what
+year did the Winter Olympics that was followed by the 1952 Winter Olympics take
+place?", and the model answered "1948", which can be inferred from the question
+itself. Two world `absent` questions in planned mode were answered instead of
+refused; one of them states a birth year as a place of birth.
+
+Reading:
+- **Refusals without citations close the control gap.** Teaching the model to
+  refuse a context of unrelated facts without citing them removed cited
+  refusals. Planned citation precision rose 1.7 points, and the model is the
+  first fine-tune that passes the matched-control gate. It did not cost
+  answers: planned answer and refusal correctness also improved.
+- **LLM ignorance holds.** With context nothing leaked. Without context the
+  model refused all but one question, which the question itself answers.
+- **Still open:** the 3× gate on gold-context answers (−2.1 points, MuSiQue
+  answers) and wrong answers after querying the wrong entity, which now cost
+  more citation precision than refusals do.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
