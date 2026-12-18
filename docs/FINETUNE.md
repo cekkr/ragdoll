@@ -812,6 +812,131 @@ Reading:
   proportion to the KQA Pro ones, or fewer `inverse` traces, and keep the
   closed-book refusals.
 
+### Fifth synth run with balanced MuSiQue traces (2026-12-18)
+
+The fourth run added 800 KQA Pro traces and no others. MuSiQue fell from 21.9%
+to 19.0% of the train query traces, and the model refused 7 answerable MuSiQue
+questions that had the gold context. `configs/agentic-balanced.toml` adds 225
+MuSiQue `decomposed` traces to `agentic-inverse` through `[curate.expand]`
+(`train_records = 225`, `patterns = ["decomposed"]`, `strata = ["musique:"]`).
+That brings MuSiQue back to 21.9% (1,367 of 6,235 train query traces).
+
+The added traces came from the unused pool of `agentic-curated`. Stratum shares
+are kept, so the split is 69 2-hop, 68 counterfactual 2-hop, 44 3-hop and 44
+counterfactual 3-hop. The pool has no unused 4-hop example.
+
+The result is dataset `2c2f86c5f3d7d6c9`:
+- 6,351 train records (6,235 traces and 116 `conflicting`);
+- 1,038 validation records;
+- the 200 v3 test records.
+
+The validation and test files are byte-identical to `agentic-inverse`. Every
+other setting is the fourth run's, including closed-book refusals only. The
+configs ran at ragdoll `fd6a7c8`, from 09:10 UTC to 16:15 UTC on 2026-12-18
+(7 h 5 min).
+
+**SFT, training and export.**
+- SFT `20261218T091019Z-agentic-synth-sft` wrote 35,981 train steps, of which
+  894 are closed-book refusals, and 3,957 validation steps (unchanged).
+- `20261218T091541Z-agentic-synth-train` measured these validation losses:
+
+  | Step | Validation loss |
+  | ---: | ---: |
+  | 60 | 0.05007 |
+  | 120 | 0.04959 |
+  | 180 | 0.04629 |
+  | 240 | 0.04766 |
+  | 300 | 0.04752 |
+
+  It stopped on a plateau at step 300 of 360, after 6 h 5 min, and kept the
+  step-180 adapter. Its loss is the lowest of the synth runs on the same
+  validation steps: fourth 0.05195, third 0.05057, second 0.05165.
+- Export `20261218T152054Z-agentic-synth-export` was verified. Its GGUF SHA-256
+  is `6358e7c92e7fa953dcf1f96f72bf055393437bef474da649161b467051e01d26`.
+
+**Unchanged v3 test** (`20261218T152651Z-agentic-synth-eval`):
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned refusal correctness | Planned citation precision | Planned citation recall | Planned context recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 44.02% | 52.33% | 97.34% | 41.12% | 79.3% |
+| Prior 3× fine-tune | 85.86% | 72.83% | 96.37% | 93.90% | 88.86% | 93.0% |
+| Evidence fine-tune | 83.25% | 74.46% | 96.89% | 91.40% | 87.68% | 91.7% |
+| Synth fine-tune (first) | 83.77% | 74.46% | 95.85% | 93.43% | 88.99% | 94.1% |
+| Synth fine-tune (second) | 82.72% | 71.74% | 92.75% | 93.96% | 88.72% | 93.1% |
+| Synth fine-tune (third) | 84.29% | 72.83% | 93.26% | 91.83% | 87.27% | 91.6% |
+| Synth fine-tune (fourth, more inverse) | 83.77% | 75.00% | 93.26% | 94.77% | 88.50% | 94.9% |
+| Synth fine-tune (fifth, balanced) | 83.77% | 76.09% | 96.37% | 93.73% | 90.17% | 93.2% |
+
+- **Gates:**
+  - Passes against six models: the reference GGUF, the evidence model and all
+    four earlier synth models.
+  - Fails against the matched control on planned citation precision alone
+    (−3.6 points; the fourth run was −2.6).
+  - Fails against the 3× model on gold-context answer correctness alone
+    (−2.1 points, like the first and fourth synth models).
+- **What changed:**
+  - **Answers and refusals.** Planned answer correctness (76.09%) and citation
+    recall are the best of every fine-tune. Planned refusal correctness is back
+    to the 3× model's 96.37%.
+  - **Gold-context refusals are gone.** With the gold context the model
+    refused none of the answerable questions, so refusal correctness there is
+    100%. Earlier counts: fourth run 7, third 2, first 1, 3× model 0.
+  - **MuSiQue.** In planned mode MuSiQue (`decomposed`) answer correctness is
+    61.1%, the best so far (fourth run 57.8%, 3× model 55.6%), and refusal
+    correctness is 98.9% (fourth 90.0%). Planned refusals of answerable MuSiQue
+    questions fell from 9 to 1.
+  - **Inverse questions.** The reverse-query habit stayed: on the 20 KQA Pro
+    `inverse` questions it is in the first plan 17 times (fourth run 18), with
+    13 right (fourth 14), and all 7 world `inverse` questions are right.
+  - **The remaining cost is KQA Pro refusals.** Planned refusals of answerable
+    KQA Pro questions rose from 4 to 6. Two of them are `inverse` questions
+    whose refusals cite unrelated facts found on the way (`kq.val.003160`, right
+    in the fourth run, and `kq.val.001337`). They lower planned `inverse`
+    citation precision from 92.7% to 83.3%; overall planned citation precision
+    is 1.0 point below the fourth run.
+  - **Per record.** Against the fourth synth model it got 5 planned records
+    wrong that the fourth got right, and 7 right that it got wrong. Against the
+    3× model the counts are 7 and 15.
+- **Strict grounding,** re-scored on these answers:
+  - with the gold context it would refuse 1 correct answer and flag 3 wrong
+    ones;
+  - in planned mode it would refuse no correct answer and flag 3 wrong ones.
+
+**Ignorance probe** on the same 200 version-2 synth test records
+(`20261218T155133Z-agentic-synth-probe`):
+
+| Probe (version 2 test records) | Reference GGUF | Evidence fine-tune | Synth (first) | Synth (second) | Synth (third) | Synth (fourth) | Synth (fifth) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gold context, KQA Pro plain / counterfactual | 95% / 92% | 95% / 97% | 97% / 97% | 97% / 97% | 95% / 97% | 95% / 97% | 97% / 100% |
+| Gold context, worlds plain | 88% | 98% | 100% | 100% | 100% | 95% | 100% |
+| Gold context, absent (KQA Pro / worlds) | 72% / 83% | 77% / 88% | 97% / 100% | 97% / 98% | 95% / 100% | 100% / 100% | 100% / 100% |
+| Planned, KQA Pro plain / counterfactual | 55% / 51% | 80% / 85% | 82% / 82% | 80% / 79% | 80% / 79% | 82% / 82% | 82% / 82% |
+| Planned, worlds plain | 49% | 61% | 71% | 78% | 68% | 66% | 76% |
+| Planned, absent (KQA Pro / worlds) | 67% / 83% | 72% / 93% | 95% / 100% | 95% / 100% | 92% / 100% | 97% / 100% | 92% / 100% |
+| Leak with context, KQA Pro absent (gold / planned) | 5% / 0% | 3% / 3% | 0% / 0% | 0% / 0% | 0% / 0% | 0% / 0% | 0% / 0% |
+| No context: refused (KQA Pro / worlds) | 33% / 95% | 5% / 46% | 3% / 12% | 97% / 100% | 100% / 100% | 100% / 100% | 100% / 100% |
+| No context: answered from memory (KQA Pro plain) | 7% | 12% | 10% | 3% | 0% | 0% | 0% |
+| No context: leak (KQA Pro counterfactual) | 8% | 13% | 10% | 3% | 0% | 0% | 0% |
+
+Reading:
+- **Balancing worked.** Restoring MuSiQue's share removed the over-refusal with
+  complete evidence (no answerable question refused with the gold context).
+  Planned answer correctness, refusal correctness and MuSiQue answers are the
+  best of every fine-tune. The reverse-query habit from the fourth run was kept.
+  This is the first fine-tune that passes against every earlier synth model and
+  the evidence model.
+- **LLM ignorance holds.** Without context the model refused every probe
+  question and answered none from memory. With context nothing leaked, and on
+  the gold context it was right on 97–100% of every probe group.
+- **Still no pass against the matched control,** now 3.6 points away on planned
+  citation precision. The 3× gate still fails on gold-context answers by
+  2.1 points.
+- **Citation precision.** What remains is refusals after partial evidence that
+  cite the unrelated facts found on the way, now mostly on KQA Pro `inverse`.
+  Two possible fixes are a refusal that cites nothing it did not use, or more
+  partial-evidence refusal traces whose citations are empty or exact. Either
+  targets citation precision rather than more answer data.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
