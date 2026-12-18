@@ -1,0 +1,22 @@
+# The latest agentic-inverse dataset plus 225 MuSiQue decomposed traces for training, from the
+# same validated pool. agentic-inverse added only KQA Pro traces, so MuSiQue fell from 21.9% to
+# 19.0% of the train query traces, and the fourth synth model refused 7 answerable MuSiQue
+# questions with the gold context. 225 more restore the 21.9% share (1,367 of 6,235). The pool
+# has no 4-hop MuSiQue example left, so the additions are 2- and 3-hop. Validation and the v3
+# test split stay byte-identical, so validation losses stay comparable with the synth runs.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-balanced.toml
+# Then: configs/agentic-synth-sft.toml --set sft.dataset_run=agentic-balanced
+name = "agentic-balanced"
+kind = "dataset"
+seed = 23
+
+[curate]
+base_run = "agentic-inverse"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+
+[curate.expand]
+pool_dir = "../runs/dataset/20261212T122000Z-agentic-curated"
+pool_version = "709c4e4dd98e51ad"
+train_records = 225
+patterns = ["decomposed"]
+strata = ["musique:"]
