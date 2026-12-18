@@ -593,6 +593,109 @@ The second synth model is the best candidate for LLM ignorance (refusal with no,
 empty or insufficient context, and no leaks). The first synth model remains the
 stronger v3 planner.
 
+### Third synth run with closed-book refusals only (2026-12-18)
+
+The third run kept the second run's mix dataset (`201303db296667c6`) and its
+refusal share, and changed one setting. `[sft] empty_context_kinds =
+["closed_book"]` adds only the closed-book refusal (`I do not know.`) for 15% of
+train questions. The empty-retrieval refusal (`(no context)` answered with the
+not-in-context sentence) is left out. The aim was to keep refusal without
+context while losing less planned accuracy. The second run's multi-hop losses
+looked like refusals after partial evidence, and the empty-retrieval step is
+the one closest to that case.
+
+The configs ran at ragdoll `e37980d`, from 21:49 UTC on 2026-12-17 to 03:45 UTC
+(5 h 56 min), warm-started from the evidence model as before.
+
+**SFT, training and export.**
+- SFT `20261217T214927Z-agentic-synth-sft` wrote 29,765 train steps, of which
+  760 are refusals (closed book only), and 3,957 validation steps.
+- `20261217T215403Z-agentic-synth-train` reached validation loss 0.05600 at
+  step 60, 0.05204 at 120, 0.05057 at 180 and 0.05209 at 240. It stopped on a
+  plateau at step 240 of 360 after 4 h 55 min and kept the step-180 adapter.
+  The validation steps are the second run's, so the losses are comparable:
+  0.05057 against 0.05165.
+- Export `20261218T024916Z-agentic-synth-export` was verified. Its GGUF SHA-256
+  is `74831da9ace5c3e52a33f851f5ac8da1cd6c3f17eea37b0b98af142e1df63a32`.
+
+**Unchanged v3 test** (`20261218T025711Z-agentic-synth-eval`):
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned refusal correctness | Planned citation precision | Planned citation recall | Planned context recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 44.02% | 52.33% | 97.34% | 41.12% | 79.3% |
+| Prior 3× fine-tune | 85.86% | 72.83% | 96.37% | 93.90% | 88.86% | 93.0% |
+| Evidence fine-tune | 83.25% | 74.46% | 96.89% | 91.40% | 87.68% | 91.7% |
+| Synth fine-tune (first) | 83.77% | 74.46% | 95.85% | 93.43% | 88.99% | 94.1% |
+| Synth fine-tune (second) | 82.72% | 71.74% | 92.75% | 93.96% | 88.72% | 93.1% |
+| Synth fine-tune (third) | 84.29% | 72.83% | 93.26% | 91.83% | 87.27% | 91.6% |
+
+- **Gates:**
+  - Passes against the reference GGUF.
+  - Fails against the matched control: planned citation precision is 5.5
+    points lower.
+  - Fails against the second synth model on planned citation precision alone
+    (−2.1 points).
+  - Fails against the 3× model: planned refusal correctness −3.1 points and
+    planned citation precision −2.1.
+  - Fails against the evidence model: planned refusal correctness −3.6 points.
+  - Fails against the first synth model: planned refusal correctness −2.6
+    points and found expected ids −2.4.
+- **What changed:**
+  - Gold-context answer correctness is the best of the three synth models.
+  - Planned answer correctness recovered 1.1 points of the second run's 2.7-point
+    loss. In planned mode the model refused 11.4% of questions (second run
+    11.9%, first 8.8%).
+  - Against the second synth model, it got 10 planned records wrong that the
+    second model got right, and 12 right that it got wrong. 10 of the 12 gains
+    are MuSiQue questions; MuSiQue (`decomposed`) planned answers are at 57.8%,
+    the best of the three (56.7% and 53.3%).
+  - Against the first synth model, it got 11 planned records wrong that the
+    first model got right (6 of them new refusals), and 8 right that it got
+    wrong.
+  - Planned citation precision fell most on `inverse` (81.2%, against 92.0%):
+    refusals after partial evidence that cite the unrelated facts found on the
+    way, for example "The context does not contain the answer. The official
+    website of 1992 Summer Olympics is … [f-q8488-official-website], and the
+    isni of Jeremy Piven is …". `inverse` has 27 records, so this is a few
+    answers.
+- **Strict grounding,** re-scored on these answers, would refuse 1 correct
+  answer in each mode and flag 3 (gold context) and 6 (planned) wrong ones.
+
+**Ignorance probe** on the same 200 version-2 synth test records
+(`20261218T032138Z-agentic-synth-probe`):
+
+| Probe (version 2 test records) | Reference GGUF | Evidence fine-tune | Synth (first) | Synth (second) | Synth (third) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gold context, KQA Pro plain / counterfactual | 95% / 92% | 95% / 97% | 97% / 97% | 97% / 97% | 95% / 97% |
+| Gold context, absent (KQA Pro / worlds) | 72% / 83% | 77% / 88% | 97% / 100% | 97% / 98% | 95% / 100% |
+| Planned, KQA Pro plain / counterfactual | 55% / 51% | 80% / 85% | 82% / 82% | 80% / 79% | 80% / 79% |
+| Planned, worlds plain | 49% | 61% | 71% | 78% | 68% |
+| Planned, absent (KQA Pro / worlds) | 67% / 83% | 72% / 93% | 95% / 100% | 95% / 100% | 92% / 100% |
+| Leak with context, KQA Pro absent (gold / planned) | 5% / 0% | 3% / 3% | 0% / 0% | 0% / 0% | 0% / 0% |
+| No context: refused (KQA Pro / worlds) | 33% / 95% | 5% / 46% | 3% / 12% | 97% / 100% | 100% / 100% |
+| No context: answered from memory (KQA Pro plain) | 7% | 12% | 10% | 3% | 0% |
+| No context: leak (KQA Pro counterfactual) | 8% | 13% | 10% | 3% | 0% |
+
+Reading:
+- **The closed-book refusal alone is enough.** Without the empty-retrieval step
+  the model refused every probe question without context and answered none from
+  memory. Absent refusal with context and the leak rate stay at the second
+  run's level.
+- **The planning cost shrank but did not go.** Planned v3 answers are 1.6 points
+  below the first synth model, against 2.7 for the second. The MuSiQue
+  questions came back. The new losses are KQA Pro and world `inverse` refusals
+  after partial evidence, and planned worlds answers on the probe fell from 78%
+  to 68%. Several of these differences are a few records.
+- **No synth model passes the matched-control gate** on planned citation
+  precision, and this one is further from it (−5.5 points). Refusals that cite
+  what they found count against precision. A model that refuses after partial
+  evidence should cite nothing, or only what it found about the question's
+  entity; the next step is to train that case explicitly, not to tune the
+  refusal share again.
+- The third synth model is the strongest for LLM ignorance (refusal with no
+  context: 100%, no answers from memory, no leaks) and the best with gold
+  context. The first synth model remains the strongest v3 planner.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
