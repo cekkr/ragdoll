@@ -1,0 +1,17 @@
+# The 36-hour run's mix, step 3: plus MuSiQue decomposed train traces from the validated pool,
+# so MuSiQue keeps its share of the train query traces (as configs/agentic-balanced.toml did).
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-long.toml
+name = "agentic-long"
+kind = "dataset"
+seed = 23
+
+[curate]
+base_run = "agentic-long-inverse"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+
+[curate.expand]
+pool_dir = "../runs/dataset/20261212T122000Z-agentic-curated"
+pool_version = "709c4e4dd98e51ad"
+train_records = 225
+patterns = ["decomposed"]
+strata = ["musique:"]

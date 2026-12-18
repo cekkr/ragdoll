@@ -5,6 +5,7 @@ Skipped unless torch, transformers (with qwen3_5) and peft are installed (the ``
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from pathlib import Path
@@ -331,6 +332,24 @@ def test_validation_plateau_stops_and_keeps_lowest_loss(
     assert report["steps_planned"] == 8 and report["best_validation_loss"] == 0.77
     assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()
     assert (run_dir / train.LAST_ADAPTER_DIR / "adapter_config.json").is_file()
+
+
+def test_time_budget_validates_and_stops(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    losses = iter((0.8, 0.7))
+    monkeypatch.setattr(train, "evaluate_loss", lambda *args: next(losses))
+    clock = itertools.count(0, 1000)
+    monkeypatch.setattr(train.time, "time", lambda: float(next(clock)))
+    run_dir, ok = train.run(
+        config(tmp_path, sft_dir, base, max_steps=8, eval_every=0, max_hours=0.5)
+    )
+    report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
+    rows = [json.loads(line) for line in (run_dir / train.TRAIN_LOG).read_text().splitlines()]
+    assert ok and report["stop_reason"] == "time_limit"
+    assert report["steps"] < 8 and report["best_step"] == report["steps"]
+    assert rows[-1]["stop_reason"] == "time_limit" and rows[-1]["validation_loss"] == 0.8
+    assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()
 
 
 @pytest.mark.parametrize(("configured", "expected"), [(None, "0"), ("1", "1")])

@@ -629,8 +629,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         del checkpoint
 
     step = resume_step
-    if previous_rows:
-        stop_reason = previous_rows[-1].get("stop_reason", stop_reason)
+    if previous_rows and previous_rows[-1].get("stop_reason") == "validation_plateau":
+        # A plateau ends the run for good; a time limit only ends that process.
+        stop_reason = "validation_plateau"
     batches = islice(training_batches(train, accumulation, config.seed), resume_step, total_steps)
     if stop_reason == "validation_plateau":
         batches = iter(())
@@ -647,7 +648,16 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 "lr": scheduler.get_last_lr()[0],
                 "elapsed_s": round(time.time() - started, 1),
             }
-            if (settings.eval_every and step % settings.eval_every == 0) or step == total_steps:
+            out_of_time = (
+                settings.max_hours is not None
+                and time.time() - started >= settings.max_hours * 3600
+                and step < total_steps
+            )
+            if (
+                (settings.eval_every and step % settings.eval_every == 0)
+                or step == total_steps
+                or out_of_time
+            ):
                 validation_loss = evaluate_loss(model, validation, device)
                 if validation_loss is not None and not math.isfinite(validation_loss):
                     raise TrainError(f"non-finite validation loss at step {step}")
@@ -673,6 +683,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     ):
                         stop_reason = "validation_plateau"
                         entry["stop_reason"] = stop_reason
+            if out_of_time and stop_reason != "validation_plateau":
+                stop_reason = "time_limit"
+                entry["stop_reason"] = stop_reason
             log.write(json.dumps(entry) + "\n")
             log.flush()
             next_is_validation = step + 1 == total_steps or (
@@ -697,7 +710,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     device,
                 )
             print(json.dumps(entry), flush=True)
-            if stop_reason == "validation_plateau":
+            if stop_reason in ("validation_plateau", "time_limit"):
                 break
     model.save_pretrained(str(run_dir / LAST_ADAPTER_DIR))
     write_json(

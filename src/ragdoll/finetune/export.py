@@ -271,6 +271,49 @@ def verify_gguf(
     }
 
 
+#: Size of a Q4_K_M file relative to the BF16 weights, rounded up (5.7 of 19.3 GB).
+QUANT_SHARE = 0.32
+#: Free space kept beyond the estimate.
+DISK_MARGIN = 1.05
+
+
+def _existing(path: Path) -> Path:
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def disk_needs(
+    weights_bytes: int, runs_root: Path, *, control: bool, scratch_dir: Path | None
+) -> dict[Path, int]:
+    """Bytes the export writes per filesystem (keyed by an existing directory on it).
+
+    The merged model (none for a control: links to the base) and the BF16 GGUF are each
+    about the size of the base's weights; the quantized GGUF about :data:`QUANT_SHARE` of it.
+    """
+    runs = _existing(runs_root)
+    needs = {runs: (0 if control else weights_bytes) + int(weights_bytes * QUANT_SHARE)}
+    bf16_on = runs if scratch_dir is None else _existing(scratch_dir)
+    for place in list(needs):
+        if place.stat().st_dev == bf16_on.stat().st_dev:
+            bf16_on = place
+    needs[bf16_on] = needs.get(bf16_on, 0) + weights_bytes
+    return needs
+
+
+def check_disk(needs: dict[Path, int]) -> None:
+    """Refuse to start an export that would fill a disk halfway through (exit 2)."""
+    for place, needed in needs.items():
+        free = shutil.disk_usage(place).free
+        if free < needed * DISK_MARGIN:
+            raise ExportError(
+                f"not enough free space on the filesystem of {place}: "
+                f"{free / 1e9:.1f} GB free, the export needs about {needed / 1e9:.1f} GB "
+                "(merged model, BF16 GGUF and quantized GGUF); free space or set "
+                "[export] bf16_scratch_dir"
+            )
+
+
 def run(config: RunConfig) -> tuple[Path, bool]:
     """Merge, convert, quantize and verify; returns (run dir, verified)."""
     if config.export is None:
@@ -295,6 +338,15 @@ def run(config: RunConfig) -> tuple[Path, bool]:
     llama_cpp_dir = settings.llama_cpp_dir or paths.LLAMA_CPP_DIR
     convert, quantize = llama_tools(llama_cpp_dir)
     imatrix_bin = imatrix_tool(llama_cpp_dir) if settings.imatrix else None
+    weights = sum(f.stat().st_size for f in base_dir.glob("*.safetensors"))
+    check_disk(
+        disk_needs(
+            weights,
+            paths.runs_dir() / config.kind,
+            control=settings.control,
+            scratch_dir=settings.bf16_scratch_dir,
+        )
+    )
 
     run_dir = create_run_dir(config)
     if settings.control:

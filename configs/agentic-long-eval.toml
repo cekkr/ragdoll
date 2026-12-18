@@ -1,0 +1,20 @@
+# The agentic-long export on the unchanged agentic-1k-v3 test split, with the baseline's
+# settings (configs/agentic-1k-v3-planning-eval.toml). Compare with the matched control first.
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-long-eval.toml
+name = "agentic-long-eval"
+kind = "eval"
+seed = 11
+
+[inference]
+gguf_run = "agentic-long-export"
+
+[eval]
+dataset_dir = "../datasets/agentic-1k-v3"
+split = "test"
+modes = ["with_context", "planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

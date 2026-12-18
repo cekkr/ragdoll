@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import dataclasses
+import itertools
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -248,7 +251,7 @@ def test_expand_config_checks(expand, message):
         ExpandConfig(pool_dir=Path("pool"), pool_version="v", **expand)
 
 
-def test_synth_run_patches_are_added(dataset_dir):
+def test_synth_run_patches_are_added(dataset_dir, monkeypatch):
     from ragdoll.backends.gguf import Completion
     from ragdoll.dataset import synth
 
@@ -291,6 +294,29 @@ def test_synth_run_patches_are_added(dataset_dir):
     assert curate.synth_patch_files(config.curate) == [synth_dir / synth.PATCHES_FILE]
     run_dir, ok = curate.curate(config)
     assert ok and len(records_of(run_dir)) == len(records_of(dataset_dir))  # nothing passed
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    (use,) = [s for s in manifest["sources"] if s["kind"] == "synth"]
+    assert use["used_by"] == ["c"] and use["max_uses"] == curate.SYNTH_MAX_USES
+
+    def named(name):
+        return dataclasses.replace(config, name=name)
+
+    seconds = itertools.count(1)  # several runs of one name within a second
+    real_create = curate.create_run_dir
+    monkeypatch.setattr(
+        curate,
+        "create_run_dir",
+        lambda cfg: real_create(
+            cfg, now=datetime(2030, 1, 1, tzinfo=UTC) + timedelta(seconds=next(seconds))
+        ),
+    )
+
+    curate.curate(config)  # the same dataset again is not a new use
+    curate.curate(named("d"))
+    assert sorted(curate.synth_uses(synth_dir / synth.PATCHES_FILE)) == ["c", "d"]
+    with pytest.raises(PatchError, match="already applied by datasets"):
+        curate.curate(named("e"))
+    curate.curate(named("d"))  # an earlier user may still rebuild
     with pytest.raises(PatchError, match="no synth run"):
         curate.synth_patch_files(
             run_config_from_dict(

@@ -31,6 +31,13 @@ still apply. Exit status: 0 every patch applied and the result is valid, 1
 some patch was rejected or validation failed (files are still written), 2
 config or input error.
 
+A synth batch (the ``add`` patches of one ``[curate] synth_run``) is model-written
+data that costs hours to make; it is kept and may be applied by datasets of at
+most :data:`SYNTH_MAX_USES` different names (the training it was made for and
+one other). A third is refused: make a new batch (``ragdoll.dataset.synth``).
+Uses are found by the batch's SHA-256 in the ``patches.json`` of the dataset
+runs; datasets built on top of a curated one are not new uses.
+
 Rules for agents (see docs/DATASETS.md): never derive new records from
 evaluation failures on the test split (only ``edit``/``drop`` real defects
 there); keep facts in the graph — a patch may rephrase questions and answers,
@@ -49,6 +56,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ragdoll import paths
 from ragdoll.config import (
     ConfigError,
     CurateConfig,
@@ -81,6 +89,8 @@ from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
 GENERATOR_VERSION = "2"
+#: Dataset names that may apply one synth batch (see the module docstring).
+SYNTH_MAX_USES = 2
 VALIDATION_FILE = "validation.json"
 PATCHES_FILE = "patches.json"
 
@@ -289,6 +299,47 @@ def synth_patch_files(settings: CurateConfig) -> list[Path]:
     return [run / "patches.jsonl"]
 
 
+def synth_uses(patches_file: Path, *, root: Path | None = None) -> dict[str, list[str]]:
+    """Dataset runs that applied this synth batch, by dataset name (matched by SHA-256)."""
+    digest = file_sha256(patches_file)
+    root = root if root is not None else paths.runs_dir()
+    uses: dict[str, list[str]] = {}
+    for report in sorted((root / "dataset").glob(f"*/{PATCHES_FILE}")):
+        try:
+            files = json.loads(report.read_text(encoding="utf-8"))["files"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if any(isinstance(f, dict) and f.get("sha256") == digest for f in files):
+            uses.setdefault(report.parent.name[17:], []).append(report.parent.name)
+    return uses
+
+
+def synth_use(settings: CurateConfig, name: str) -> dict[str, Any] | None:
+    """Check that dataset ``name`` may apply the synth batch; describe the use for the manifest.
+
+    Raises :class:`PatchError` when datasets of :data:`SYNTH_MAX_USES` other names
+    already applied it (re-running a dataset of the same name is not a new use).
+    """
+    files = synth_patch_files(settings)
+    if not files:
+        return None
+    uses = synth_uses(files[0])
+    names = sorted(set(uses) | {name})
+    if len(names) > SYNTH_MAX_USES:
+        others = sorted(set(uses) - {name})
+        raise PatchError(
+            f"synth batch {files[0].parent.name} was already applied by datasets {others}; "
+            f"a batch serves at most {SYNTH_MAX_USES} different datasets: make a new one"
+        )
+    return {
+        "kind": "synth",
+        "run": str(files[0].parent),
+        "patches_sha256": file_sha256(files[0]),
+        "max_uses": SYNTH_MAX_USES,
+        "used_by": names,
+    }
+
+
 def world_patches(
     config: WorldsConfig, seed: int, validation_fraction: float, base_groups: set[str]
 ) -> list[Patch]:
@@ -410,6 +461,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     settings: CurateConfig = config.curate
     base_dir = locate_dataset(settings.base_dir, settings.base_run)
     base_manifest = load_manifest(base_dir)
+    synth = synth_use(settings, config.name)
     records: list[Record] = []
     for split in SPLITS:
         records += read_records(split_path(base_dir, split))
@@ -466,6 +518,8 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             **({"expand": expansion} if expansion is not None else {}),
         },
     ]
+    if synth is not None:
+        sources.append(synth)
     if settings.worlds is not None:
         sources.append(
             {

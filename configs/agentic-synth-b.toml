@@ -1,0 +1,23 @@
+# A second LLM-guided synth batch (generator version 2) for the 36-hour run: fresh worlds
+# (90150...) and new KQA Pro neighbourhoods (seed 29), about twice the chains of the first two
+# batches. Entities of the agentic-1k-v3 test split and of the test split of the latest
+# agentic-synth batch (the ignorance probe of the six synth runs) are never used, so that probe
+# stays comparable. Its test split is a new probe (configs/agentic-long-probe.toml).
+# A batch serves at most two different datasets ([curate] synth_run, ragdoll.dataset.curate).
+# Run: .venv/bin/python -m ragdoll.dataset.synth configs/agentic-synth-b.toml
+name = "agentic-synth-b"
+kind = "teacher"
+seed = 29
+
+[synth]
+sources = ["worlds", "kqapro"]
+worlds_start = 90150
+worlds_count = 300
+chains_per_world = 2
+kqapro_kb = "../thirds/datasets/kqapro/kb.json"
+kqapro_episodes = 1800
+min_hops = 2
+max_hops = 3
+distractors = 3
+exclude_dir = "../datasets/agentic-1k-v3"
+exclude_runs = ["agentic-synth"]

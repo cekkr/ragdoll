@@ -1,0 +1,20 @@
+# Token ids of the replayed agentic-long traces with the sixth synth run's settings
+# (configs/agentic-unrelated-sft.toml): closed-book and unrelated-context refusals.
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-long-sft.toml
+name = "agentic-long-sft"
+kind = "finetune"
+seed = 17
+
+[sft]
+dataset_run = "agentic-long"
+retrieved_answers = true
+gold_answers = true
+empty_context_share = 0.15
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+max_rounds = 5

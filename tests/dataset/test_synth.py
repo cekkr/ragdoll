@@ -204,3 +204,22 @@ def test_a_synth_run_is_found_by_dataset_run(synth_run):
     from ragdoll.dataset_files import locate_dataset
 
     assert locate_dataset(None, "synth") == synth_run
+
+
+def test_test_entities_of_earlier_batches_are_excluded(tmp_path, monkeypatch):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    probe = run_config_from_dict(
+        {
+            "name": "probe",
+            "kind": "teacher",
+            "seed": 3,
+            "synth": {"sources": ["worlds"], "worlds_count": 3, "test_fraction": 0.8},
+        }
+    )
+    run_dir, _ = synth.run(probe, chat=standin)
+    held_out = set()
+    for record in load_dataset(run_dir, "test")[1]:
+        held_out.update(e.id for e in record.trace.graph.entities)
+    settings = config(exclude_runs=["probe"]).synth
+    assert held_out and synth.excluded_entities(settings) == held_out
+    assert synth.excluded_entities(config().synth) == set()

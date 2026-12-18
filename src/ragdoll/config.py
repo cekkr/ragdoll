@@ -379,6 +379,9 @@ class SynthConfig:
     #: question is changed or rehearsed); a directory or the latest dataset run of the name.
     exclude_dir: Path | None = None
     exclude_run: str | None = None
+    #: More held-out sets whose test-split entities are never used: the latest dataset
+    #: or synth run of each name (e.g. an earlier synth batch, whose test split is a probe).
+    exclude_runs: tuple[str, ...] = ()
     #: At most this many chains in all, for trial runs.
     limit: int | None = None
 
@@ -648,6 +651,10 @@ class TrainConfig:
     early_stopping_min_delta: float = 0.0
     #: Minimum training passes before a validation plateau can stop the run.
     early_stopping_min_epochs: float = 0.0
+    #: Wall-clock budget in hours for this process (``None`` = none): the step that crosses
+    #: it is validated and training stops (``stop_reason`` ``time_limit``); the best adapter
+    #: is kept as usual. Set ``max_steps`` near the budget so the learning rate decays in time.
+    max_hours: float | None = None
     #: Score validation loss on this many validation examples (a fixed subset in hash order
     #: of record and step); ``None`` = all. A full pass over thousands costs most of an hour.
     validation_examples: int | None = None
@@ -673,6 +680,10 @@ class TrainConfig:
         _check(0 < self.learning_rate < 1, "train.learning_rate must be in (0, 1)")
         _check(self.epochs > 0, "train.epochs must be > 0")
         _check(self.max_steps is None or self.max_steps > 0, "train.max_steps must be > 0")
+        _check(
+            self.max_hours is None or 0 < self.max_hours < float("inf"),
+            "train.max_hours must be finite and > 0",
+        )
         _check(self.grad_accumulation >= 1, "train.grad_accumulation must be >= 1")
         _check(0 <= self.warmup_ratio < 1, "train.warmup_ratio must be in [0, 1)")
         _check(self.weight_decay >= 0, "train.weight_decay must be >= 0")

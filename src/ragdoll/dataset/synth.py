@@ -1125,14 +1125,15 @@ def _with_value(chain: Chain, variant: Variant) -> Chain:
 
 
 def excluded_entities(settings: SynthConfig) -> set[str]:
-    """Entity ids of the test split of ``exclude_dir``/``exclude_run`` (none without one)."""
-    if settings.exclude_dir is None and settings.exclude_run is None:
-        return set()
-    directory = locate_dataset(settings.exclude_dir, settings.exclude_run)
+    """Entity ids of the test splits of ``exclude_dir``/``exclude_run`` and ``exclude_runs``."""
+    directories = [locate_dataset(None, name) for name in settings.exclude_runs]
+    if settings.exclude_dir is not None or settings.exclude_run is not None:
+        directories.insert(0, locate_dataset(settings.exclude_dir, settings.exclude_run))
     ids: set[str] = set()
-    for record in load_dataset(directory, "test")[1]:
-        graph = record.trace.graph if record.trace is not None else record.context.graph
-        ids.update(e.id for e in graph.entities)
+    for directory in directories:
+        for record in load_dataset(directory, "test")[1]:
+            graph = record.trace.graph if record.trace is not None else record.context.graph
+            ids.update(e.id for e in graph.entities)
     return ids
 
 

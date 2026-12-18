@@ -1,0 +1,21 @@
+# Ignorance probe on the test split of the agentic-synth-b batch (held out from agentic-long).
+# The six synth runs' probe: configs/agentic-synth-probe.toml
+#   --set inference.gguf_run=agentic-long-export --set name=agentic-long-probe-old
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-long-probe.toml
+name = "agentic-long-probe"
+kind = "eval"
+seed = 11
+
+[inference]
+gguf_run = "agentic-long-export"
+
+[eval]
+dataset_run = "agentic-synth-b"
+split = "test"
+modes = ["closed_book", "with_context", "planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

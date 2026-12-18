@@ -1,0 +1,11 @@
+# The 36-hour run's mix, step 1: the agentic-evidence dataset plus the train/validation records
+# of the agentic-synth-b batch (its first use). The v3 test split stays byte-identical.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-long-mix.toml
+name = "agentic-long-mix"
+kind = "dataset"
+seed = 29
+
+[curate]
+base_run = "agentic-evidence"
+synth_run = "agentic-synth-b"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]

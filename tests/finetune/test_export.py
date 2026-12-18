@@ -218,3 +218,23 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
         hashes.append(report["gguf_sha256"])
     assert len(set(hashes)) == 3
     assert (base / "chat_template.jinja").read_text() == (real / "chat_template.jinja").read_text()
+
+
+def test_disk_needs_and_check(tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    from ragdoll.finetune import export
+
+    gb = 10**9
+    runs = tmp_path / "runs" / "finetune"  # need not exist yet
+    assert export.disk_needs(20 * gb, runs, control=False, scratch_dir=None) == {
+        tmp_path: 46_400_000_000
+    }
+    assert export.disk_needs(20 * gb, runs, control=True, scratch_dir=tmp_path) == {
+        tmp_path: 26_400_000_000
+    }
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(export.shutil, "disk_usage", lambda p: usage(0, 0, 40 * gb))
+    with pytest.raises(export.ExportError, match="40.0 GB free.*46.4 GB"):
+        export.check_disk({tmp_path: 46_400_000_000})
+    export.check_disk({tmp_path: 30 * gb})

@@ -1,0 +1,17 @@
+# The 36-hour run's mix, step 2: plus 800 KQA Pro inverse train traces from the validated pool
+# (as configs/agentic-inverse.toml did for the sixth synth run).
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-long-inverse.toml
+name = "agentic-long-inverse"
+kind = "dataset"
+seed = 19
+
+[curate]
+base_run = "agentic-long-mix"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+
+[curate.expand]
+pool_dir = "../runs/dataset/20261212T122000Z-agentic-curated"
+pool_version = "709c4e4dd98e51ad"
+train_records = 800
+patterns = ["inverse"]
+strata = ["kqapro:"]
