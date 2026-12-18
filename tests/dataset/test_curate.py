@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -194,10 +195,57 @@ def test_curate_expansion_preserves_base_and_verifies_pool(dataset_dir):
             r.provenance.lineage[-1]["file"] == "[curate.expand]" for r in expanded[len(base) :]
         )
 
+    targeted = run_config_from_dict(
+        {
+            "name": "targeted",
+            "kind": "dataset",
+            "seed": 2,
+            "curate": {
+                **settings,
+                "expand": {
+                    "pool_dir": str(pool),
+                    "pool_version": version,
+                    "train_records": 3,
+                    "patterns": ["inverse"],
+                    "strata": ["worlds:"],
+                },
+            },
+        }
+    )
+    out, ok = curate.curate(targeted)
+    assert ok
+    assert read_records(split_path(out, "validation")) == read_records(
+        split_path(dataset_dir, "validation")
+    )
+    base = read_records(split_path(dataset_dir, "train"))
+    added = read_records(split_path(out, "train"))[len(base) :]
+    assert len(added) == 3
+    assert {r.trace.pattern for r in added} == {"inverse"}
+    sources = json.loads((out / "manifest.json").read_text())["sources"]
+    summary = next(s["expand"] for s in sources if "expand" in s)
+    assert summary["split_counts"] == {"train": 3, "validation": 0}
+    assert summary["patterns"] == ["inverse"]
+
     with split_path(pool, "validation").open("a") as stream:
         stream.write("\n")
     with pytest.raises(PatchError, match="SHA-256 mismatch"):
         curate.curate(config)
+
+
+@pytest.mark.parametrize(
+    ("expand", "message"),
+    [
+        ({"train_records": 0}, "adds no records"),
+        ({"validation_records": -1}, "must be >= 0"),
+        ({"patterns": ["sideways"]}, "unknown"),
+        ({"strata": [""]}, "empty strings"),
+    ],
+)
+def test_expand_config_checks(expand, message):
+    from ragdoll.config import ConfigError, ExpandConfig
+
+    with pytest.raises(ConfigError, match=message):
+        ExpandConfig(pool_dir=Path("pool"), pool_version="v", **expand)
 
 
 def test_synth_run_patches_are_added(dataset_dir):

@@ -1,0 +1,21 @@
+# The latest agentic-synth-mix dataset plus 800 KQA Pro inverse traces for training, from the
+# validated pool agentic-3x drew on. The synth models answered `about` the named entity
+# instead of `about` with `relation: object` on inverse questions, found nothing new and
+# refused; the mix had 189 KQA Pro inverse traces in train. Validation and the v3 test split
+# stay byte-identical, so validation losses stay comparable with the synth runs.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-inverse.toml
+# Then: configs/agentic-synth-sft.toml --set sft.dataset_run=agentic-inverse
+name = "agentic-inverse"
+kind = "dataset"
+seed = 19
+
+[curate]
+base_run = "agentic-synth-mix"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+
+[curate.expand]
+pool_dir = "../runs/dataset/20261212T122000Z-agentic-curated"
+pool_version = "709c4e4dd98e51ad"
+train_records = 800
+patterns = ["inverse"]
+strata = ["kqapro:"]

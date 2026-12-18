@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import paths
-from ragdoll.records import SPLITS
+from ragdoll.records import SPLITS, TRACE_PATTERNS
 
 #: Version of the configuration format. Bump it on incompatible changes.
 CONFIG_SCHEMA_VERSION = 1
@@ -435,10 +435,33 @@ class ExpandConfig:
     pool_dir: Path
     pool_version: str
     multiplier: int = 3
+    #: Add this many records to each split instead of ``multiplier`` (set either or both;
+    #: an unset one adds none).
+    train_records: int | None = None
+    validation_records: int | None = None
+    #: Only pool records whose query-trace pattern is listed (records without a trace never).
+    patterns: tuple[str, ...] = ()
+    #: Only pool records whose selection stratum (``ragdoll.dataset.select.stratum``) starts
+    #: with one of these, e.g. ``"kqapro:"``.
+    strata: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _check(bool(self.pool_version), "curate.expand.pool_version must not be empty")
         _check(self.multiplier >= 2, "curate.expand.multiplier must be >= 2")
+        for key in ("train_records", "validation_records"):
+            value = getattr(self, key)
+            _check(value is None or value >= 0, f"curate.expand.{key} must be >= 0")
+        counts = self.split_counts()
+        _check(counts is None or any(counts.values()), "curate.expand adds no records")
+        unknown = sorted(set(self.patterns) - set(TRACE_PATTERNS))
+        _check(not unknown, f"curate.expand.patterns: unknown {unknown}")
+        _check(all(self.strata), "curate.expand.strata must not contain empty strings")
+
+    def split_counts(self) -> dict[str, int] | None:
+        """Fixed additions per split, or None when ``multiplier`` applies."""
+        if self.train_records is None and self.validation_records is None:
+            return None
+        return {"train": self.train_records or 0, "validation": self.validation_records or 0}
 
 
 @dataclass(frozen=True)

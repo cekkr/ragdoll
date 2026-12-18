@@ -62,7 +62,7 @@ from ragdoll.config import (
 )
 from ragdoll.dataset import worlds
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
-from ragdoll.dataset.select import diversity_key, select_records
+from ragdoll.dataset.select import diversity_key, select_records, stratum
 from ragdoll.dataset.synthetic import assign_split
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
@@ -315,6 +315,13 @@ def world_patches(
     return patches
 
 
+def _wanted(record: Record, config: ExpandConfig) -> bool:
+    """Whether a pool record passes the ``patterns`` and ``strata`` filters."""
+    if config.patterns and (record.trace is None or record.trace.pattern not in config.patterns):
+        return False
+    return not config.strata or stratum(record).startswith(config.strata)
+
+
 def expand_patches(
     records: Sequence[Record], config: ExpandConfig, seed: int
 ) -> tuple[list[Patch], dict[str, Any]]:
@@ -333,8 +340,9 @@ def expand_patches(
     used_questions = {" ".join(record.question.casefold().split()) for record in records}
     patches = []
     selections = {}
+    fixed = config.split_counts()
     for split in ("train", "validation"):
-        count = counts[split] * (config.multiplier - 1)
+        count = fixed[split] if fixed is not None else counts[split] * (config.multiplier - 1)
         if not count:
             continue
         path = split_path(pool, split)
@@ -350,6 +358,7 @@ def expand_patches(
             and group_split.get(record.group, split) == split
             and diversity_key(record) not in used_twins
             and " ".join(record.question.casefold().split()) not in used_questions
+            and _wanted(record, config)
         ]
         selected, summary = select_records(
             candidates,
@@ -386,7 +395,10 @@ def expand_patches(
     return patches, {
         "pool_version": config.pool_version,
         "pool_splits": {split: manifest["files"][split]["sha256"] for split in selections},
-        "multiplier": config.multiplier,
+        "multiplier": config.multiplier if fixed is None else None,
+        "split_counts": fixed,
+        "patterns": list(config.patterns),
+        "strata": list(config.strata),
         "selections": selections,
     }
 
