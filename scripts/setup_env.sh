@@ -26,9 +26,9 @@ GGUF_QUANT="Q4_K_M"
 
 # Published inference artifact, independent of the reference quantization option.
 PRETRAINED_REPO="rikicecchi/ragdoll"
-PRETRAINED_REVISION="81c864310a7a933d7ac40b1b41117b64743fa515"
-PRETRAINED_FILE="best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-3x-Q4_K_M.gguf"
-PRETRAINED_SHA256="879355856eee76b9208f613fa793dc0486eb1c6196d5ea5048f9da24417b4d1d"
+PRETRAINED_REVISION="c865d075e32352e9af9247be9850f011076f3f58"
+PRETRAINED_FILE="best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-Q4_K_M.gguf"
+PRETRAINED_SHA256="ac13907dbf87fd5df613780d2a9377da97e5ecbd42930dbb801f3984155e1b50"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${REPO_ROOT}/.venv"
@@ -74,8 +74,9 @@ Quantized model (default, from ${GGUF_REPO}):
   --skip-gguf       Do not clone or update the quantized model
 
 Fine-tuned model (inference GGUF from ${PRETRAINED_REPO}):
-  --with-pretrained Download the evaluated 3× model (~5.7 GB, requires hf).
-                    Use --skip-gguf to skip the reference GGUF.
+  --with-pretrained Download the evaluated fine-tuned model (~5.7 GB, requires hf).
+                    Use --skip-gguf to skip the reference GGUF; with --update,
+                    a file left by an earlier release is downloaded again.
 
 Full-precision base model (${MODEL_ID}, needed for fine-tuning):
   --with-base       Also clone the BF16 base model (~19.3 GB)
@@ -273,21 +274,35 @@ fetch_base() {
   fi
 }
 
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1"
+  else
+    shasum -a 256 < "$1"
+  fi
+}
+
+# The file name is stable across releases: a new release changes only
+# PRETRAINED_REVISION and PRETRAINED_SHA256, so a file from an earlier release
+# fails the checksum and is downloaded again with --update.
 fetch_pretrained() {
   local file="${PRETRAINED_DIR}/${PRETRAINED_FILE}" digest
+  if [[ -e "$file" && "$DO_UPDATE" -eq 1 ]]; then
+    digest="$(sha256_of "$file")"
+    if [[ "${digest%% *}" != "$PRETRAINED_SHA256" ]]; then
+      log "Replacing ${file} (an earlier release) with revision ${PRETRAINED_REVISION:0:12}"
+      rm -f -- "$file"
+    fi
+  fi
   if [[ ! -e "$file" ]]; then
     command -v hf >/dev/null 2>&1 || die "--with-pretrained requires the Hugging Face hf CLI"
     log "Downloading ${PRETRAINED_FILE} from ${PRETRAINED_REPO}"
     hf download "$PRETRAINED_REPO" "$PRETRAINED_FILE" \
       --revision "$PRETRAINED_REVISION" --local-dir "$PRETRAINED_DIR"
   fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    digest="$(sha256sum < "$file")"
-  else
-    digest="$(shasum -a 256 < "$file")"
-  fi
+  digest="$(sha256_of "$file")"
   [[ "${digest%% *}" == "$PRETRAINED_SHA256" ]] \
-    || die "checksum mismatch for ${file}; move the file aside and retry"
+    || die "checksum mismatch for ${file} (an earlier release?); rerun with --update"
   log "Verified fine-tuned GGUF at ${file}"
   printf '    export RAGDOLL_REFERENCE_GGUF=%q\n' "$file"
 }

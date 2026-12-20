@@ -28,24 +28,24 @@ loss. See the [roadmap](ROADMAP.md) and [contributor reference](AGENTS.md).
 
 ## Latest ROCm results
 
-The threefold fine-tune is the current choice for local inference. On the v3
-held-out split it beat the quantization-matched control on answer correctness
-and citation recall. Its planned citation precision still missed the control's
-regression gate.
+The 36-hour fine-tune is the current choice for local inference. On the v3
+held-out split it is the first fine-tune that passes the regression gate
+against every earlier model, the quantization-matched control included
+(planned citation precision 1.3 points below it, tolerance 2).
 
 | Model on the v3 test split | Gold-context answer correctness | Planned answer correctness | Planned citation precision | Planned citation recall |
 | --- | ---: | ---: | ---: | ---: |
 | Quantization-matched control | 59.69% | 44.02% | 97.34% | 41.12% |
 | Reference GGUF | 61.78% | 47.83% | 91.41% | 51.54% |
 | Threefold fine-tune | 85.86% | 72.83% | 93.90% | 88.86% |
-| Evidence-sufficiency fine-tune | 83.25% | 74.46% | 91.40% | 87.68% |
+| Sixth synth fine-tune | 83.77% | 77.17% | 95.47% | 90.99% |
+| 36-hour fine-tune | 86.91% | 80.43% | 96.07% | 92.30% |
 
-The evidence-sufficiency fine-tune chose the right behavior across all three
-evidence conditions on 42 of 42 matched validation questions, up from 6 of 42.
-It missed the prior model's held-out citation precision and gold-context
-answer correctness gates. The threefold model also led retrieval validation at
-88.48% answer correctness with the 24-item limit.
-[Training and evaluation details](docs/FINETUNE.md#rocm-results-2026-12-16)
+It was trained from the base model on LLM-guided step-by-step traces over
+fictional worlds and KQA Pro facts, MuSiQue and KQA Pro query traces, and
+refusals without context. Asked without context about the held-out entities of
+its own synth batch, it refused all 200 questions.
+[Training and evaluation details](docs/FINETUNE.md#36-hour-run-from-the-base-model-2026-12-20)
 
 ## Quick start
 
@@ -62,15 +62,15 @@ To see what this checkout can run and how to add what is missing: `.venv/bin/pyt
 ### Use the fine-tuned model
 
 Install the Hugging Face `hf` CLI, then run the following from the repository
-root. The optional download fetches the threefold fine-tune (~5.7 GB) from
+root. The optional download fetches the 36-hour fine-tune (~5.7 GB) from
 `rikicecchi/ragdoll` at a pinned revision and checks its SHA-256. The example
 uses the in-memory graph store.
-[Model files](https://huggingface.co/rikicecchi/ragdoll/tree/81c864310a7a933d7ac40b1b41117b64743fa515/best-qwen-3.5-fine-tuned) ·
+[Model files](https://huggingface.co/rikicecchi/ragdoll/tree/c865d075e32352e9af9247be9850f011076f3f58/best-qwen-3.5-fine-tuned) ·
 [Hugging Face CLI installation](https://huggingface.co/docs/huggingface_hub/en/guides/cli#installation)
 
 ```bash
 scripts/setup_env.sh --extras dev,gguf --with-pretrained --skip-gguf --skip-cheetah
-RAGDOLL_REFERENCE_GGUF="$PWD/thirds/ragdoll/best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-3x-Q4_K_M.gguf" \
+RAGDOLL_REFERENCE_GGUF="$PWD/thirds/ragdoll/best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-Q4_K_M.gguf" \
   .venv/bin/python -m ragdoll.engine.chat configs/toy-engine.toml
 ```
 

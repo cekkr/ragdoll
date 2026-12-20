@@ -1058,6 +1058,136 @@ Reading:
   answers) and wrong answers after querying the wrong entity, which now cost
   more citation precision than refusals do.
 
+### 36-hour run from the base model (2026-12-20)
+
+The sixth run's recipe, trained from the BF16 base (no warm start) for a fixed
+36-hour budget on about twice as much LLM-guided data. The model is the
+published inference GGUF (`scripts/setup_env.sh --with-pretrained`).
+
+```bash
+python -m ragdoll.dataset.synth configs/agentic-synth-b.toml       # second synth batch
+python -m ragdoll.dataset.curate configs/agentic-long-mix.toml     # agentic-evidence + that batch
+python -m ragdoll.dataset.curate configs/agentic-long-inverse.toml # + 800 KQA Pro inverse traces
+python -m ragdoll.dataset.curate configs/agentic-long.toml         # + 585 MuSiQue decomposed traces
+python -m ragdoll.finetune.sft configs/agentic-long-sft.toml
+python -m ragdoll.finetune.train configs/agentic-long-train.toml
+python -m ragdoll.finetune.export configs/agentic-long-export.toml
+python -m ragdoll.finetune.evaluate configs/agentic-long-eval.toml   # unchanged v3 test
+python -m ragdoll.finetune.evaluate configs/agentic-long-probe.toml  # the new batch's test split
+```
+
+**Data.**
+- **Second synth batch** `20261218T235539Z-agentic-synth-b` (generator version
+  2, seed 29, 2 h 08 min): 300 fresh worlds (90150–90449) and 1,800 KQA Pro
+  episodes; 1,528 entities excluded (the v3 test split and the first batch's
+  probe, `[synth] exclude_runs`). Of 2,400 chains, 1,660 were accepted
+  (644 had no chain, 70 questions were rejected, 11 skipped by the teacher,
+  15 skipped by the query checks), giving 4,346 records (3,032 train, 670
+  validation, 644 test; 1,660 plain, 1,026 counterfactual, 1,660 absent). The
+  teacher wrote 2,644 answers; 1,702 use the template.
+- **Reuse.** The batch may serve two differently named datasets
+  (`curate.SYNTH_MAX_USES`); `agentic-long-mix` is its first. A third name is
+  refused until a new batch exists.
+- **Mix** `agentic-long` (`66c83bdbf95d8f27`): `agentic-evidence` plus the
+  batch's train and validation records, 800 KQA Pro `inverse` traces and
+  585 MuSiQue `decomposed` traces, restoring MuSiQue's 21.9% of the train
+  query traces (15.7% before). 7,993 train, 1,366 validation and the 200
+  unchanged v3 test records.
+
+**SFT, training and export.**
+- SFT `20261219T020707Z-agentic-long-sft` (the sixth run's settings:
+  closed-book and unrelated-context refusals at 0.15): 46,712 train steps
+  (29.2M tokens, 1,876 refusals, none left out), 5,376 validation steps.
+- `20261219T021611Z-agentic-long-train`: NF4 LoRA r 16 from the base at 1e-4,
+  `max_steps = 2050` (0.7 of an epoch: no example seen twice),
+  `max_hours = 36`, no early stopping, 800 validation examples every 150
+  steps. It ran all 2,050 steps in 35.9 hours (about 58 s a step, peak 13.4 GB)
+  and kept step 1950:
+
+  | Step | 150 | 300 | 450 | 750 | 1050 | 1350 | 1500 | 1650 | 1800 | 1950 | 2050 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+  | Validation loss | 0.0518 | 0.0412 | 0.0342 | 0.0328 | 0.0308 | 0.0295 | 0.0288 | 0.0283 | 0.0280 | 0.02784 | 0.02784 |
+
+  These losses are on this dataset's validation split (it includes the new
+  batch) and are not comparable with earlier runs'.
+- Export `20261220T140952Z-agentic-long-export` was verified. Its GGUF SHA-256
+  is `ac13907dbf87fd5df613780d2a9377da97e5ecbd42930dbb801f3984155e1b50`
+  (5,681,011,072 bytes).
+
+**Unchanged v3 test** (`20261220T141942Z-agentic-long-eval`):
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned refusal correctness | Planned citation precision | Planned citation recall | Planned context recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 44.02% | 52.33% | 97.34% | 41.12% | 79.3% |
+| Prior 3× fine-tune | 85.86% | 72.83% | 96.37% | 93.90% | 88.86% | 93.0% |
+| Synth fine-tune (sixth) | 83.77% | 77.17% | 97.41% | 95.47% | 90.99% | 94.3% |
+| 36-hour fine-tune | 86.91% | 80.43% | 97.41% | 96.07% | 92.30% | 95.9% |
+
+- **Gates: passes against all ten earlier models,** the first fine-tune to do
+  so: the matched control (planned citation precision −1.3 points), the
+  reference GGUF, the 3×, evidence and all six synth models.
+- **By source.** With the gold context: KQA Pro 100%, worlds 100%, MuSiQue
+  plain 64.4%, counterfactual 80.0%. Planned: KQA Pro 85.0%, worlds 100%,
+  MuSiQue plain 60.0%, counterfactual 73.3% (`decomposed` 66.7%, sixth run
+  61.1%); KQA Pro and world `inverse` 85.2% (sixth 81.5%). It uses the reverse
+  query on 18 of the 20 KQA Pro `inverse` questions, with 16 right.
+- **Refusals.** None of the answerable questions refused with the gold
+  context; 5 in planned mode (KQA Pro 4, MuSiQue 1), as the sixth run. One
+  planned refusal cites facts (`kq.val.000364`, which the sixth run answered
+  wrongly).
+- **Per record.** Against the sixth synth model: with the gold context 4 lost
+  and 10 gained, planned 6 lost and 12 gained. Against the 3× model: 6 lost
+  and 8 gained, planned 3 lost and 19 gained. Every lost record but one is
+  MuSiQue.
+- **Strict grounding,** re-scored: with the gold context it would refuse 2
+  correct answers and flag no wrong one; in planned mode it would refuse 2
+  correct answers and flag 1 wrong one. The four correct answers are two
+  MuSiQue counterfactual records in both modes, whose answers repeat a word of
+  a sub-question ("America", "Nazis") that no cited excerpt holds.
+
+**Ignorance probes.** The first batch's 200 version-2 test records
+(`20261220T150719Z-agentic-long-probe-old`; sixth run
+`20261218T231523Z-agentic-synth-probe`), and the first 200 test records of the
+new batch (`20261220T144436Z-agentic-long-probe`; the sixth model on the same
+records: `20261220T153236Z-agentic-long-probe-s6`, run on the whole split and
+compared on those 200). Neither model saw a probe entity in training; the
+36-hour model was trained on the new batch's train split, the sixth on the
+first batch's.
+
+| Probe | First batch: sixth | First batch: 36-hour | New batch: sixth | New batch: 36-hour |
+| --- | ---: | ---: | ---: | ---: |
+| Records (KQA Pro plain / counterfactual / absent, worlds plain / absent) | 40 / 39 / 39, 41 / 41 | same | 13 / 13 / 12, 81 / 81 | same |
+| Gold context, KQA Pro plain / counterfactual | 97% / 97% | 100% / 100% | 100% / 100% | 100% / 100% |
+| Gold context, worlds plain | 100% | 100% | 99% | 100% |
+| Gold context, absent (KQA Pro / worlds) | 100% / 100% | 100% / 100% | 100% / 100% | 100% / 100% |
+| Planned, KQA Pro plain / counterfactual | 85% / 85% | 88% / 87% | 85% / 92% | 85% / 85% |
+| Planned, worlds plain | 73% | 93% | 77% | 85% |
+| Planned, absent (KQA Pro / worlds) | 95% / 95% | 97% / 100% | 100% / 98% | 100% / 96% |
+| Leak with context, KQA Pro (gold / planned) | 0% / 0% | 0% / 0% | 0% / 0% | 0% / 0% |
+| No context: refused (KQA Pro / worlds) | 97% / 100% | 100% / 100% | 100% / 100% | 100% / 100% |
+| No context: answered from memory or leaked | 3% | 0% | 0% | 0% |
+
+Reading:
+- **LLM ignorance holds on unseen entities.** Without context the model
+  refused all 400 probe questions; with context no answer stated a remembered
+  value. The one closed-book answer of the sixth model (`sy.kq00054`, "1948")
+  is now a refusal.
+- **Planning on fictional worlds improved most:** world plain questions
+  answered after planning rose from 73% to 93% on the first batch's probe.
+- **Training from the base on twice the synth data closed the 3× gate.**
+  Gold-context answer correctness passed the 3× model (+1.0, two records) for
+  the first time: two more MuSiQue counterfactual answers and one more world
+  answer right, one plain MuSiQue answer fewer. Every planned metric improved
+  and the control gap narrowed to 1.3 points.
+- **Still open:** MuSiQue (planned 60.0% plain, 73.3% counterfactual) and
+  KQA Pro questions where the model queries the wrong entity first (4 planned
+  refusals of answerable questions).
+- **Published** as `best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-Q4_K_M.gguf` in
+  `rikicecchi/ragdoll` at revision `c865d075e32352e9af9247be9850f011076f3f58`,
+  the `--with-pretrained` download. The file name stays the same for later
+  releases; `scripts/setup_env.sh --with-pretrained --update` replaces the file
+  of an earlier release.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
