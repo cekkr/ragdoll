@@ -311,6 +311,34 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
     assert not (resumed / train.CHECKPOINT).with_suffix(".tmp").exists()
 
 
+def test_time_based_checkpoint_without_step_interval(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    clock = iter((0, 60, 120, 185, 210, 230))
+    monkeypatch.setattr(train, "monotonic", lambda: next(clock))
+    saved = []
+    save = train.save_checkpoint
+
+    def record(path, state, device):
+        saved.append(state["step"])
+        save(path, state, device)
+
+    monkeypatch.setattr(train, "save_checkpoint", record)
+    _, ok = train.run(
+        config(
+            tmp_path,
+            sft_dir,
+            base,
+            max_steps=5,
+            eval_every=0,
+            checkpoint_every=0,
+            checkpoint_interval_seconds=180,
+        )
+    )
+    assert ok
+    assert saved == [3, 4, 5]
+
+
 def test_check_refuses_nonfinite_losses(setup, tmp_path, monkeypatch):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)

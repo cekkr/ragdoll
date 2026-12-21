@@ -61,6 +61,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from ragdoll import paths
@@ -201,7 +202,7 @@ def recovery_rows(
     prior["train"].setdefault("cheetah_port", None)
     current = config_to_dict(config)
     train_settings = current["train"]
-    recovery_settings = {"resume_from", "checkpoint_every"}
+    recovery_settings = {"resume_from", "checkpoint_every", "checkpoint_interval_seconds"}
     if prior["seed"] != current["seed"] or {
         key: value for key, value in train_settings.items() if key not in recovery_settings
     } != {key: value for key, value in prior["train"].items() if key not in recovery_settings}:
@@ -591,6 +592,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
 
     run_dir = create_run_dir(config)
     started = time.time()
+    checkpoint_interval = settings.checkpoint_interval_seconds
+    checkpoint_enabled = bool(settings.checkpoint_every or checkpoint_interval)
+    next_checkpoint = monotonic() + checkpoint_interval
     tokenizer = AutoTokenizer.from_pretrained(str(base_dir))
     mismatches = parity_problems(tokenizer, report.get("parity_samples", []))
     common: dict[str, Any] = {
@@ -751,7 +755,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             patience_best = history[-stale_checks - 1]["validation_loss"]
     if legacy_adapter is not None:
         shutil.copytree(legacy_adapter, run_dir / ADAPTER_DIR)
-        if settings.checkpoint_every:
+        if checkpoint_enabled:
             best_weights = adapter_weights(model)
         common["resume"] = {"checkpoint_step": resume_step, "optimizer": "reinitialized"}
         print(f"Loaded saved adapter from step {resume_step}", flush=True)
@@ -822,7 +826,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     best_key = key
                     best, best_step = validation_loss, step
                     model.save_pretrained(str(run_dir / ADAPTER_DIR))
-                    if settings.checkpoint_every:
+                    if checkpoint_enabled:
                         best_weights = adapter_weights(model)
                 if settings.early_stopping_patience and validation_loss is not None:
                     if (
@@ -847,8 +851,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             next_is_validation = step + 1 == total_steps or (
                 settings.eval_every and (step + 1) % settings.eval_every == 0
             )
-            if settings.checkpoint_every and (
-                step % settings.checkpoint_every == 0
+            now = monotonic()
+            interval_due = checkpoint_interval and now >= next_checkpoint
+            if checkpoint_enabled and (
+                interval_due
+                or (settings.checkpoint_every and step % settings.checkpoint_every == 0)
                 or "validation_loss" in entry
                 or next_is_validation
             ):
@@ -866,6 +873,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     },
                     device,
                 )
+                if interval_due:
+                    next_checkpoint += (int((now - next_checkpoint) // checkpoint_interval) + 1) * (
+                        checkpoint_interval
+                    )
             print(json.dumps(entry), flush=True)
             if stop_reason in ("validation_plateau", "time_limit"):
                 break

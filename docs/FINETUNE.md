@@ -1935,8 +1935,29 @@ replaces its rolling `checkpoint.pt` every five optimizer steps by default.
 It also saves just before and after validation. That checkpoint holds the
 latest adapter, AdamW state, learning-rate scheduler, PyTorch random state and
 the best validation adapter. The new run restores that state and resumes the
-seeded batch order. Set `train.checkpoint_every` to change the interval, or
-set it to zero to disable rolling checkpoints.
+seeded batch order. `train.checkpoint_every` controls the step interval.
+`train.checkpoint_interval_seconds` adds a wall-clock interval, with the
+checkpoint written at the next optimizer boundary. The trainer also
+checkpoints around validation whenever either interval is enabled.
+Set both intervals to zero to disable rolling checkpoints.
+
+To run the long recipe for up to 72 hours with a 30-minute rolling checkpoint
+and early stopping, use the existing `agentic-long-sft` output:
+
+```bash
+python -m ragdoll.finetune.train configs/agentic-long-train.toml \
+  --set name=agentic-72h-train --set train.max_steps=4200 --set train.max_hours=72 \
+  --set train.checkpoint_every=0 --set train.checkpoint_interval_seconds=1800 \
+  --set train.early_stopping_patience=4 --set train.early_stopping_min_delta=0.0005 \
+  --set train.early_stopping_min_epochs=0.7
+```
+
+The trainer checks validation loss every 150 optimizer steps on the same
+800 examples. After 0.7 epochs, four checks without a reduction greater
+than 0.0005 nats per token trigger early stopping. The lowest observed
+validation loss selects the export adapter. Compare the export with the
+matched control, the reference GGUF and the published model on v3, and
+with the published model on both held-out synth probes.
 
 Runs created before rolling checkpoints use `adapter/` at the best logged
 validation step. They initialize AdamW and PyTorch's random state again. In

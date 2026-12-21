@@ -671,8 +671,10 @@ class TrainConfig:
     init_adapter: Path | None = None
     #: Warm start from the latest finetune run of this name (its best ``adapter/``).
     init_run: str | None = None
-    #: Write a rolling recovery checkpoint every N optimizer steps. Zero disables it.
+    #: Write a rolling recovery checkpoint every N optimizer steps. Zero disables this trigger.
     checkpoint_every: int = 5
+    #: Also write a rolling checkpoint at the next safe step boundary after each interval.
+    checkpoint_interval_seconds: int = 0
     #: Base model directory (Hugging Face layout); ``None`` = ``ragdoll.paths.reference_model_dir()``.
     base_model_dir: Path | None = None
     #: Regex (full match) of module names that get LoRA adapters.
@@ -743,10 +745,10 @@ class TrainConfig:
             _check(
                 self.mixed_batches
                 and self.evaluate_before
-                and self.checkpoint_every > 0
+                and (self.checkpoint_every > 0 or self.checkpoint_interval_seconds > 0)
                 and self.validation_examples is None
                 and not self.early_stopping_patience,
-                "train.guarded_selection requires mixed_batches, evaluate_before, checkpoint_every "
+                "train.guarded_selection requires mixed_batches, evaluate_before, checkpoints "
                 "and full validation without loss-based early stopping",
             )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
@@ -771,6 +773,9 @@ class TrainConfig:
         _check(self.device in ("auto", "cuda", "mps", "cpu"), "train.device: auto|cuda|mps|cpu")
         _check(self.eval_every >= 0, "train.eval_every must be >= 0")
         _check(self.checkpoint_every >= 0, "train.checkpoint_every must be >= 0")
+        _check(
+            self.checkpoint_interval_seconds >= 0, "train.checkpoint_interval_seconds must be >= 0"
+        )
         _check(self.early_stopping_patience >= 0, "train.early_stopping_patience must be >= 0")
         _check(
             0 <= self.early_stopping_min_delta < float("inf"),
