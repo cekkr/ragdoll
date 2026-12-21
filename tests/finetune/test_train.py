@@ -177,7 +177,9 @@ def test_lora_targets_cover_both_attention_kinds(setup):
 def test_train_reduces_loss_saves_adapter_and_merges(setup, tmp_path):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
-    run_dir, ok = train.run(config(tmp_path, sft_dir, base, max_steps=30, eval_every=10))
+    run_dir, ok = train.run(
+        config(tmp_path, sft_dir, base, max_steps=30, eval_every=10, evaluate_before=True)
+    )
     assert ok
     report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
     log = [json.loads(line) for line in (run_dir / train.TRAIN_LOG).read_text().splitlines()]
@@ -187,6 +189,7 @@ def test_train_reduces_loss_saves_adapter_and_merges(setup, tmp_path):
     assert last < first - 0.4  # random tiny base, frozen except rank-4 adapters
     history = [h["validation_loss"] for h in report["validation_history"]]
     assert history[-1] < history[0]
+    assert history[-1] < report["initial_validation_loss"]
     assert report["parity"]["mismatches"] == [] and report["lora"]["modules"] > 0
     assert report["parity"]["template"] == {"compared": 0, "differ": []}  # no messages kept
     assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()

@@ -1,0 +1,6 @@
+name = "history-export"
+kind = "finetune"
+seed = 31
+
+[export]
+train_run = "history-train"

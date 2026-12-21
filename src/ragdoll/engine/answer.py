@@ -11,6 +11,9 @@ training) and returns the model's answer with its citations checked against
 what the model was shown and resolved to their sources. The model is any
 ``chat`` callable returning a :class:`~ragdoll.backends.gguf.Completion`.
 
+With an evidence decision, the engine uses the complete scoped context and
+only serves a model report that agrees exactly with the evidence policy.
+
 The CLI takes a ``kind = "engine"`` config, loads the ``[inference]`` GGUF
 (:func:`ragdoll.engine.service.open_service`), writes nothing to ``runs/`` and
 prints the answer with its sources (or, with ``--json``, the whole result
@@ -25,15 +28,16 @@ import json
 import sys
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import Completion
 from ragdoll.config import GroundingConfig, PlanningConfig
-from ragdoll.context import ContextBundle, build_messages, extract_citations
+from ragdoll.context import ContextBundle, build_messages, extract_citations, serialize_context
 from ragdoll.engine.planner import Planner
 from ragdoll.engine.retrieval import Retrieval, Retriever
+from ragdoll.evidence import POLICY_VERSION, Decision
 from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.knowledge import Chunk, Fact, Procedure
 
@@ -93,6 +97,7 @@ class EngineAnswer:
     #: With ``[grounding] strict``: ``version``, ``problems`` and, when the model's
     #: answer was replaced by the refusal, its ``original`` text.
     grounding: dict[str, Any] | None = None
+    evidence: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,6 +114,7 @@ class EngineAnswer:
             "min_logprob": self.completion.min_logprob,
             "timings": dict(self.timings),
             "grounding": self.grounding,
+            **({"evidence": self.evidence} if self.evidence is not None else {}),
             "retrieval": self.retrieval.to_dict(),
         }
 
@@ -133,18 +139,53 @@ class Engine:
             return Planner(self.retriever, self.chat, self.planning).retrieve(question)
         return self.retriever.retrieve(question)
 
-    def answer(self, question: str) -> EngineAnswer:
+    def answer(
+        self, question: str, *, decision: Decision | None = None, prompt_budget: int | None = None
+    ) -> EngineAnswer:
         question = question.strip()
         if not question:
             raise ValueError("empty question")
         started = time.perf_counter()
-        retrieval = self.retrieve(question)
-        retrieved = time.perf_counter()
-        completion = self.chat(build_messages(question, retrieval.bundle))
-        finished = time.perf_counter()
-        text = completion.text
+        evidence = None
         grounding = None
-        if self.grounding.strict:
+        if decision is None:
+            retrieval = self.retrieve(question)
+            retrieved = time.perf_counter()
+            completion = self.chat(build_messages(question, retrieval.bundle))
+            text = completion.text
+        else:
+            # Compare the complete set. Never let a top-k or token cutoff hide a conflict.
+            bundle = decision.bundle
+            count = self.retriever.count_tokens
+            size = count(serialize_context(bundle))
+            retrieval = Retrieval(question, bundle, (), (), size, ())
+            messages = build_messages(decision.question, bundle)
+            fits = size <= self.retriever.settings.token_budget and (
+                prompt_budget is None
+                or sum(count(m["content"]) for m in messages) + 128 <= prompt_budget
+            )
+            retrieved = time.perf_counter()
+            text = decision.answer
+            completion = self.chat(messages) if fits else None
+            matched = completion is not None and completion.text.strip() == text
+            if not matched:
+                # An incorrect generation (including forged citations) is never served or logged.
+                completion = Completion(text, None, text, "", 0, 0, "policy")
+            else:
+                completion = replace(completion, reasoning=None, raw_text=text)
+            evidence = {
+                "policy": POLICY_VERSION,
+                "reason": decision.reason,
+                "status": decision.status,
+                "preferred": decision.preferred,
+                "basis": list(decision.basis),
+                "active": list(decision.active),
+                "claims": [asdict(c) for c in decision.evidence],
+                "selection": decision.question,
+                "generation": "matched" if matched else "replaced" if fits else "over_budget",
+            }
+        finished = time.perf_counter()
+        if self.grounding.strict and decision is None:
             text, problems = enforce(completion.text, retrieval.bundle, question)
             grounding = {
                 "version": GROUNDING_VERSION,
@@ -167,12 +208,15 @@ class Engine:
                 "total_s": round(finished - started, 3),
             },
             grounding=grounding,
+            evidence=evidence,
         )
 
 
 def format_answer(result: EngineAnswer) -> str:
     """Human-readable answer: text, sources, context and citation problems."""
     lines = [result.text, ""]
+    if result.evidence:
+        lines.append(result.evidence["reason"])
     for source in result.sources:
         where = f" <{source['uri']}>" if source.get("uri") else ""
         lines.append(f"[{', '.join(source['cited_by'])}] {source['title']}{where}")

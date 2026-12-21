@@ -101,6 +101,8 @@ def read_log(path: Path) -> Iterator[dict[str, Any]]:
                     entry = json.loads(line)
                 except ValueError as exc:
                     raise RequestLogError(f"{path}:{number}: invalid JSON: {exc}") from exc
+                if isinstance(entry, dict) and entry.get("redacted") is True:
+                    continue  # Learning sessions never supply material for curation.
                 if not isinstance(entry, dict) or "question" not in entry:
                     raise RequestLogError(f"{path}:{number}: not a request entry")
                 yield entry

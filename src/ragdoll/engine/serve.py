@@ -28,6 +28,10 @@ Endpoints (request and response bodies are JSON, UTF-8):
     "context_items", "context_tokens", "planning_rounds", "prompt_tokens",
     "completion_tokens", "finish_reason", "timings"}``; with ``"trace": true``
     also ``reasoning`` and ``retrieval`` (queries, ranking, planning rounds).
+With ``[learning]``, bearer credentials select a user and ``POST /v1/learn``
+accepts a statement or structured claim. ``/v1/answer`` also accepts an
+``evidence`` filter. Learning logs omit question and answer content.
+
 ``POST /v1/query`` with ``{"queries": [{"op": "search", "text": "..."}, ...]}``
     Runs up to 16 graph queries (``ragdoll.engine.query`` JSON form: ``search``,
     ``about``, ``neighbors``, ``get``, ``path``, ``branch``) under one budget:
@@ -55,11 +59,12 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import __version__
+from ragdoll.config import MIN_TOKEN_CHARS, ConfigError, ServeConfig, serve_token
 from ragdoll.engine.query import QueryError
 from ragdoll.engine.service import EngineService
 
 #: Keys accepted in a ``/v1/answer`` body.
-ANSWER_KEYS = frozenset({"question", "trace"})
+ANSWER_KEYS = frozenset({"question", "trace", "evidence"})
 
 
 class ApiError(Exception):
@@ -85,6 +90,7 @@ class EngineHandler(BaseHTTPRequestHandler):
         routes = {
             "/health": ("GET", self._health),
             "/v1/answer": ("POST", self._answer),
+            "/v1/learn": ("POST", self._learn),
             "/v1/query": ("POST", self._query),
         }
         path = self.path.split("?", 1)[0]
@@ -92,7 +98,7 @@ class EngineHandler(BaseHTTPRequestHandler):
             if path not in routes:
                 raise ApiError(HTTPStatus.NOT_FOUND, f"no endpoint {path}")
             allowed, handler = routes[path]
-            self._authenticate()
+            self.user = self._authenticate()
             if method != allowed:
                 raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, f"{path} accepts {allowed} only")
             status, body = HTTPStatus.OK, handler()
@@ -101,20 +107,34 @@ class EngineHandler(BaseHTTPRequestHandler):
             if status == HTTPStatus.UNAUTHORIZED:
                 self.close_connection = True  # the body was not read
         except Exception as exc:  # noqa: BLE001 - an engine failure must not kill the server
-            traceback.print_exc(file=sys.stderr)
             status = HTTPStatus.INTERNAL_SERVER_ERROR
-            body = {"error": f"{type(exc).__name__}: {exc}"}
+            if self.server.service.journal:
+                body = {"error": "engine failure"}
+            else:
+                traceback.print_exc(file=sys.stderr)
+                body = {"error": f"{type(exc).__name__}: {exc}"}
         self._send(status, body)
 
-    def _authenticate(self) -> None:
+    def _authenticate(self) -> str | None:
         token = self.server.token
         if token is None:
             return
         scheme, _, given = self.headers.get("Authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-            given.strip().encode(), token.encode()
-        ):
+        user = None
+        for name, credential in self.server.credentials.items():
+            if hmac.compare_digest(given.strip().encode(), credential.encode()):
+                user = name
+        if scheme.lower() != "bearer" or user is None:
             raise ApiError(HTTPStatus.UNAUTHORIZED, "missing or wrong bearer token")
+
+        return user
+
+    def _learn(self) -> dict[str, Any]:
+        data = self._json_body()
+        try:
+            return {"id": self.server.service.learn(data, user=self.user)}
+        except ValueError as exc:
+            raise ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
 
     def _health(self) -> dict[str, Any]:
         return self.server.service.health()
@@ -130,7 +150,11 @@ class EngineHandler(BaseHTTPRequestHandler):
         if not isinstance(trace, bool):
             raise ApiError(HTTPStatus.BAD_REQUEST, "trace must be true or false")
         try:
-            served = self.server.service.answer(question)
+            if "evidence" in body and not isinstance(body["evidence"], dict):
+                raise ValueError("evidence must be an object")
+            served = self.server.service.answer(
+                question, user=self.user, evidence=body.get("evidence")
+            )
         except QueryError:
             raise  # a budget or query failure inside the engine: 500
         except ValueError as exc:
@@ -201,6 +225,19 @@ class EngineHTTPServer(ThreadingHTTPServer):
     ) -> None:
         self.service = service
         self.token = token
+        self.credentials = {}
+        if service.journal is not None:
+            if not token or len(token) < MIN_TOKEN_CHARS:
+                raise ConfigError("learning over HTTP requires serve.token_env for the owner")
+            learning = service.journal.config
+            self.credentials[learning.owner] = token
+            for user in learning.users:
+                credential = serve_token(ServeConfig(token_env=user.token_env))
+                if credential in self.credentials.values():
+                    raise ConfigError("learning users need distinct credentials")
+                self.credentials[user.id] = credential
+        elif token is not None:
+            self.credentials["owner"] = token
         self.max_body_bytes = max_body_bytes
         self.access_log = access_log
         super().__init__(address, EngineHandler)
@@ -219,7 +256,7 @@ def _interrupt(signum: int, frame: Any) -> None:
 def main(argv: list[str] | None = None) -> int:
     from dataclasses import replace
 
-    from ragdoll.config import ConfigError, add_override_argument, load_run_config, serve_token
+    from ragdoll.config import add_override_argument, load_run_config
     from ragdoll.engine.service import SERVICE_ERRORS, open_service
     from ragdoll.runs import create_run_dir
 
@@ -245,6 +282,8 @@ def main(argv: list[str] | None = None) -> int:
             except ConfigError as exc:
                 raise ConfigError(f"command line: {exc}") from exc
         token = serve_token(settings)
+        if config.learning and not token:
+            raise ConfigError("learning over HTTP requires serve.token_env")
         print("loading the model and the graph...", file=sys.stderr)
         run_dir = create_run_dir(config)
         with open_service(config, run_dir=run_dir, verbose=args.verbose) as service:

@@ -1,0 +1,8 @@
+name = "history-dataset"
+kind = "dataset"
+seed = 31
+
+[dataset]
+allowed_licences = ["Apache-2.0"]
+histories = 32
+test_fraction = 0.1

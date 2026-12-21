@@ -150,3 +150,9 @@ def test_drafts_must_be_reviewed_before_they_apply(log, toy_engine_config, tmp_p
     # Drafts need a graph and an author.
     with pytest.raises(SystemExit):
         requests.main([str(log), "--drafts", str(drafts)])
+
+
+def test_redacted_learning_requests_are_never_candidates(tmp_path):
+    log = tmp_path / REQUESTS_FILE
+    log.write_text('{"redacted": true, "evidence": true}\n{"redacted":true,"error":"ValueError"}\n')
+    assert requests.worklist([log])[0] == []

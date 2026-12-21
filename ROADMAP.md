@@ -31,14 +31,14 @@ Exit criteria: a versioned dataset with train/validation/test splits, a validati
 
 Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`](docs/DATASETS_NEXT.md).
 
-- [x] **Knowledge model.** `ragdoll.knowledge`: sources (with licence), entities, facts (literal value or object entity), procedures as branching step graphs with preconditions, chunks; JSON format v1 with full validation; toy KG in `examples/toy-kg.json`. Step *outcomes* and fact validity dates (for stale/conflicting cases) are not modelled yet.
+- [x] **Knowledge model.** `ragdoll.knowledge`: sources (with licence), entities, facts (literal value or object entity), procedures as branching step graphs with preconditions, chunks; JSON format v1 with full validation; toy KG in `examples/toy-kg.json`. Step outcomes and dates on ordinary KG facts remain open. The opt-in evidence journal tracks effective and receipt times separately.
 - [x] **Record schema (versioned, shared).** `ragdoll.records` v1, JSONL, context stored as a subgraph; implemented: fact QA, multi-hop, procedure, unanswerable, not_in_graph (2026-12-12). Task types at minimum:
   - fact QA grounded in retrieved graph context;
   - multi-hop questions needing several graph queries;
   - procedure retrieval and step-by-step execution/explanation;
   - query-generation traces (question → graph query → result → answer) — done: `query_trace` records (schema 2) with patterns `known`, `chain`, `compare`, `missing`, `conflict`, `inverse`, `lookup`, `procedure` (fictional worlds) and `decomposed` (MuSiQue), replayed through the engine planner into training conversations (`ragdoll.finetune.traces`);
   - unanswerable/insufficient-context cases (the model must say so);
-  - conflicting or stale context cases — conflicting done (`conflicting` records and `conflict` traces from worlds: two sources, answer reports both); stale (dated) facts not yet: needs source dates/versions in the KG.
+  - conflicting or stale context cases — conflicting done (`conflicting` records and `conflict` traces from worlds: two sources, answer reports both); dated claims and corrections shipped in the history generator and journal.
 - [x] **Graph-context serializer** shared by dataset generation and the engine, so training and inference prompts are identical: `ragdoll.context` (`serialize_context`, `build_messages`), versioned, golden-tested.
 - [x] **Template builder from a KG** (`ragdoll.dataset.synthetic`): deterministic records per task type with seeded distractors and leakage-group splits; CLI `python -m ragdoll.dataset.build`.
 - [x] Stratified dataset expansion from a validated, version-pinned pool (`[curate.expand]`), preserving base records and keeping the test split fixed. `agentic-3x` expands the enriched dataset to 2,802 train and 570 validation records.
@@ -116,10 +116,13 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 - [x] Serving backend: llama-cpp-python in process behind the stdlib HTTP server (decided 2026-12-09, see *Decisions*).
 - [x] Query-trace training records: `query_trace` records with planning replies, rendered by replaying them through `Planner.plan`; the query JSON schema moved to the shared `ragdoll.graph_query`. Training on them is phase 2. (The untrained model sometimes repeats a satisfied query instead of following the next hop.)
 - [ ] Conversation memory (follow-up questions), streaming responses, concurrent requests (several model instances or a batched server) — only if a use case needs them.
-- [ ] Authentication and TLS before the API is exposed beyond loopback. Done: bearer-token authentication, `[serve] token_env` (the token from the environment, ≥ 16 characters; a non-loopback host requires it; 2026-12-12). Missing: TLS (today: a TLS-terminating proxy in front), several tokens or scopes.
+- [ ] Authentication and TLS before the API is exposed beyond loopback. Done: bearer-token authentication, `[serve] token_env` (the token from the environment, ≥ 16 characters; a non-loopback host requires it; 2026-12-12). Learning sessions support individual tokens and private/shared claims. Missing: native TLS and general authorization scopes.
 - [ ] Measure planning with the cheetah store and on a real domain; tune `[planning]` on a validation split. Cheetah done 2026-12-12 on the toy data: with 2 planning rounds both stores reach answer and context recall 1.0 on test and validation (cheetah without planning: test 0.89, multi-hop 0.5); see `AGENTS.md`. Missing: a real domain.
 
 ## Phase 5 — Continuous improvement
+
+- [x] Opt-in [real-time learning](docs/LEARNING.md) from deliberate user input and attributed documents, including a separate clock for when a statement was learned, linked corrections and changes, user-specific evidence, pinned publication priorities, and a synthetic training and evaluation path.
+- [ ] Evaluate on independently reviewed, differently phrased histories with changes of source rank, conflicting studies, publication bias and paraphrased questions. Add reviewed entity resolution, source-dependency tracking, retention and deletion controls before broader deployment. Gate any replacement model against the published model and matched control on v3.
 
 - [ ] Capture failed or low-confidence requests as candidate dataset records (with review). Done: `python -m ragdoll.dataset.requests` lists requests from chat/HTTP request logs that failed, refused, cited wrongly or nothing, were cut off or had planning errors (2026-12-12). `--drafts` writes draft `add` patches with the engine's context, blocked from curation until reviewed (2026-12-12). Missing: a confidence signal (requests that look fine but are wrong are not found). Tried 2026-12-12: token log-probabilities are recorded for every answer (`GGUFModel.chat`, request log, predictions) and measured by `python -m ragdoll.finetune.confidence`; on the `agentic-1k-v3` baseline they do not separate wrong from right answers outside refusals (AUROC 0.54–0.56), so the worklist shows them but flags nothing by them. Next: measure them on the first fine-tuned model; otherwise a judge pass over logged answers (`ragdoll.finetune.judge` grades evaluation runs only today) or agreement between two decodings.
 - [x] Regression gate: a new model or dataset version must not drop below the previous release on the test split. `python -m ragdoll.finetune.compare BASELINE CANDIDATE --gate` exits 1 when a gated metric of a mode's `all` group drops by more than `--tolerance` (0.02) or a mode is missing (2026-12-12). Not yet wired into CI (no model there).
@@ -128,6 +131,9 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 ## Decisions
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
+
+- 2026-12-21 — Explicitly allow personal statements in the opt-in local journal and its per-request context. Each account owns its private entries. Sharing requires an explicit flag. Exclude journal data and learning-session logs from training, shared graph storage and published datasets. Train the comparison skill on fictional histories. This separation makes a correction immediately usable and prevents one user's input from silently becoming a model update.
+- 2026-12-21 — For factual comparisons, prefer operator-ranked, edition-pinned sources over user testimony. For personal requests, use the current user's reports. Preserve lower-priority dissent and abstain on unresolved top-tier conflicts. Append revisions to SQLite outside the reloadable graph stores so neither raw graph queries nor a backend reset can expose or destroy the journal.
 
 - 2026-12-16 — LLM-guided trace synthesis keeps the teacher away from everything that can be proven by code: code picks the facts, the queries, the first context and the split; the teacher only words questions and answers, and every wording passes mechanical checks or is replaced by a template. Reason: a 9B teacher writes fluent text but cannot be trusted to pick evidence; replay must prove every trace. Answers must come from the graph ("LLM ignorance"): training adds counterfactual and absent variants for real entities, inference can enforce it with `[grounding] strict` (off by default until its refusal cost is measured), evaluation reports `parametric_leak`.
 

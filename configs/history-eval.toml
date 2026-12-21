@@ -1,0 +1,11 @@
+name = "history-eval"
+kind = "eval"
+seed = 31
+
+[inference]
+gguf_run = "history-export"
+max_tokens = 256
+
+[eval]
+dataset_run = "history-dataset"
+modes = ["closed_book", "with_context"]

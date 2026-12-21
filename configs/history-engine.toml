@@ -1,0 +1,30 @@
+name = "history-engine"
+kind = "engine"
+
+[inference]
+n_ctx = 4096
+max_tokens = 256
+
+[engine]
+kg_path = "../examples/toy-kg.json"
+
+[grounding]
+strict = true
+
+[learning]
+path = "../runs/private/history.sqlite3"
+owner = "alex"
+
+[[learning.users]]
+id = "sam"
+token_env = "RAGDOLL_SAM_TOKEN"
+
+[[learning.documents]]
+path = "../examples/history-study.md"
+licence = "Apache-2.0"
+origin = "atlas-study"
+priority = "high"
+sha256 = "20df7c29c64c20e836c97a7cc093c6aaedd22727ef684d88caabc8180a10fab0"
+
+[serve]
+token_env = "RAGDOLL_API_TOKEN"

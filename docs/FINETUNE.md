@@ -43,6 +43,99 @@ All three evaluations ran on the `agentic-1k-v3` held-out test split (`e7e3ae1ef
 
 The fine-tuned GGUF failed the regression gate against the matched control on planned citation precision, which fell 9.08 percentage points against a 2-point tolerance. Planned query errors dropped from 0.3472 to 0.0207 per record, and planned refusal correctness rose from 52.33% to 89.64%. The full control and reference comparison reports are in the server's `runs/rocm-first/` directory.
 
+## Dated evidence experiment
+
+On 2026-12-21 the [learning policy](LEARNING.md) was exercised on fictional
+histories. This is a short, single-seed training experiment. The published
+36-hour model remains the inference default.
+
+The ROCm machine already had the base, tokenizer, 36-hour training adapter,
+GGUF conversion tools and matched control. Use the existing ROCm setup below
+and make the `agentic-long-train` run available under `runs/finetune/`.
+The published GGUF alone cannot initialize a LoRA adapter.
+Run these commands from the checkout with the virtual environment active.
+
+```sh
+python -m ragdoll.dataset.build configs/history-dataset.toml
+python -m ragdoll.finetune.sft configs/history-sft.toml
+python -m ragdoll.finetune.train configs/history-train.toml
+python -m ragdoll.finetune.export configs/history-export.toml
+python -m ragdoll.finetune.evaluate configs/history-eval.toml --set name=history-eval-history-export
+python -m ragdoll.finetune.evaluate configs/history-eval.toml --set name=history-eval-agentic-1k-control-export --set inference.gguf_run=agentic-1k-control-export
+python -m ragdoll.finetune.evaluate configs/history-eval.toml --set name=history-eval-agentic-long-export --set inference.gguf_run=agentic-long-export
+python -m ragdoll.finetune.evaluate configs/history-eval.toml --set name=history-eval-reference --set inference.gguf_run=
+python -m ragdoll.finetune.compare runs/eval/*-history-eval-agentic-1k-control-export runs/eval/*-history-eval-history-export --gate
+```
+
+Use exact run paths in the last command if several runs match. To try the
+candidate on a machine holding the export, run
+`python -m ragdoll.engine.chat configs/history-engine.toml --set inference.gguf_run=history-export`.
+
+### Data and execution
+
+The isolated checkout had the experiment changes on base commit `78fa27c`
+(dirty tree, recorded in the run metadata). Seed 31 produced dataset
+`93b3274e4f98cf1c` in `20261221T023915Z-history-dataset`. All 15 variants of
+each project stayed together. The 24 training, 6 validation and 2 test
+projects supplied 360, 90 and 30 records respectively. Validation reported
+zero errors and warnings. SFT run `20261221T023916Z-history-sft` rendered all
+450 training and validation answers. No private records were used. A
+superseded pilot before the multi-user cases were added was interrupted.
+The final run started again from the 36-hour adapter.
+
+Run `20261221T023919Z-history-train` warm-started from
+`20261219T021611Z-agentic-long-train/adapter` on an RX 7600 XT with
+PyTorch 2.14.0+rocm10.1.0, Transformers 5.27.1, PEFT 0.22.0 and bitsandbytes
+0.51.0. The installed bitsandbytes build reported loading its ROCm 7.15
+binary for HIP 7.16. The job completed 16 NF4 QLoRA steps of four examples
+each in 288.6 seconds with peak allocation 9.51 GiB. Token-average
+validation loss on the same 20 examples was 1.08632 before training,
+0.14186 at step 8 and 0.09521 at step 16. The last step was selected.
+
+Export `20261221T024410Z-history-export` verified 32 blocks, template,
+end-of-turn token and all 24 tokenizer parity samples. Its GGUF SHA-256 is
+`6a024ff5383b3eb2ebb1ba9b43203e878af729c190c2a73231746d6bd8674341`.
+The control, 36-hour and experiment exports share base commit `c202236`,
+llama.cpp `62e9a6c`, template and Q4_K_M quantization without an importance
+matrix. The reference comes from GGUF repo commit `3885219b`. Inference used
+llama-cpp-python 0.3.38.
+
+### Held-out results
+
+The table measures raw generation before the engine's exact check and
+fallback. A match requires the complete canonical verdict, attributed values
+and citation IDs in order. Even a faithful paraphrase can fail. Refusal and
+citation metrics are reported separately. The two test projects follow the
+same templates and timeline structure as training. This checks execution and
+format learning. It cannot establish independent judgments about source
+quality or performance on new domains.
+
+| Model and evaluation run | Exact reports | Correct answer/refusal decision | Citation recall | Citation precision |
+| --- | ---: | ---: | ---: | ---: |
+| Matched control (`20261221T025757Z-history-eval-agentic-1k-control-export`) | 0/28 | 70.00% | 31.80% | 100.00% |
+| Reference (`20261221T030036Z-history-eval-reference`) | 0/28 | 66.67% | 41.92% | 85.19% |
+| 36-hour (`20261221T025902Z-history-eval-agentic-long-export`) | 0/28 | 100.00% | 72.87% | 92.86% |
+| Experiment (`20261221T025654Z-history-eval-history-export`) | 7/28 | 100.00% | 85.50% | 94.64% |
+
+All four models refused all 30 closed-book questions. With context, the
+experiment answered the 28 answerable questions and refused both missing
+cases. It reproduced 7 full reports. On both paired-paper conflicts it
+selected a preferred value even though equally ranked sources disagreed.
+It passed the history comparison gates against the reference and 36-hour
+models and failed against the matched control on citation precision
+(−5.36 percentage points, tolerance 2). The control had much lower recall.
+This candidate has no v3 regression evaluation and is unsuitable for
+promotion.
+
+A separate live service check on the ROCm host used the exported candidate,
+two account IDs at the service layer, a private opinion, a
+shared opinion and two fictional high-priority papers. Both personal
+responses matched the policy directly. The engine replaced both other
+generations. It reported the unresolved paper conflict and preferred the
+single applicable paper at the earlier date. The second account's payload
+contained no private value from the first account. These four checks cover
+the serving safeguards separately from the raw generation scores.
+
 ## Hardware
 
 - **GPU memory.** The BF16 base is about 18.8 GB of weights. LoRA adds 40M float32 parameters (about 0.5 GB with AdamW states). Activations are kept small by gradient checkpointing and one sequence per forward pass. The longest example is 3,400 tokens, the median 755. Plan for at least 24 GB (tight) and preferably 32–48 GB (e.g. Radeon PRO W7800/W7900, Instinct MI-series, RX 7900 XTX at 24 GB with care). `--check` measures the real peak.

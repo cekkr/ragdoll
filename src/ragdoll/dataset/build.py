@@ -4,7 +4,8 @@
 
 Reads a ``kind = "dataset"`` run config and collects records from every
 configured source — templates over a KG (``kg_path``, ragdoll.dataset.synthetic),
-generated worlds (``[dataset.worlds]``, ragdoll.dataset.worlds) and imported
+generated worlds (``[dataset.worlds]``, ragdoll.dataset.worlds), fictional histories
+(``dataset.histories``, ragdoll.dataset.histories) and imported
 datasets (``[[dataset.imports]]``, ragdoll.dataset.importers) — assigns splits
 by leakage group, validates them (ragdoll.dataset.validate), and writes into a
 new run directory ``runs/dataset/<UTC>-<name>/``::
@@ -34,7 +35,7 @@ from ragdoll.config import (
     add_override_argument,
     load_run_config,
 )
-from ragdoll.dataset import synthetic, worlds
+from ragdoll.dataset import histories, synthetic, worlds
 from ragdoll.dataset.importers import ImportFailed, import_records
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest
 from ragdoll.dataset.synthetic import assign_split, generate_records, kg_source_id
@@ -81,6 +82,19 @@ def collect(
                 "generator_version": worlds.GENERATOR_VERSION,
                 "licence": worlds.LICENCE,
                 "settings": config_module.config_to_dict(settings.worlds),
+                "records": len(made),
+            }
+        )
+    if settings.histories:
+        made = list(histories.histories(settings.histories, seed))
+        records += [_split(r, settings, seed) for r in made]
+        sources.append(
+            {
+                "kind": "histories",
+                "generator": histories.GENERATOR,
+                "generator_version": histories.VERSION,
+                "licence": histories.LICENCE,
+                "histories": settings.histories,
                 "records": len(made),
             }
         )

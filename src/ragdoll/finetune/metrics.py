@@ -5,7 +5,9 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
     answer_correct     every answer key appears in the answer (case- and
                        whitespace-insensitive) and the answer is not a refusal;
                        a ``yes`` or ``no`` key (KQA Pro verify questions) must be
-                       the answer's first word instead (``key_found``)
+                       the answer's first word instead (``key_found``).
+                       For answerable history records this requires an exact
+                       report including sources and citations.
     refused            the answer declines (phrases in REFUSAL_PATTERNS)
     refusal_correct    with context only: refused exactly when the record is
                        unanswerable
@@ -168,6 +170,9 @@ def score_answer(
     answer_correct = None
     if record.answerable and record.answer_keys:
         answer_correct = not refused and all(key_found(k, norm) for k in record.answer_keys)
+    # The evidence protocol requires the verdict AND the exact attributed alternatives.
+    if record.provenance.generator == "ragdoll.dataset.histories" and record.answerable:
+        answer_correct = answer.strip() == record.answer
     leak = parametric_leak(record, norm, bundle)
 
     if bundle is None:

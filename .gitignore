@@ -230,3 +230,6 @@ thirds/*
 
 # ragdoll: run outputs (see src/ragdoll/runs.py)
 /runs/
+
+# Local evidence journals and SQLite side files
+*.sqlite3*

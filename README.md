@@ -1,8 +1,21 @@
 # RAGdoll
 
-RAGdoll trains a local language model to query a knowledge graph, cite its
-evidence, and recognize when the graph cannot answer. The current fine-tunes
-use `Qwen/Qwen3.5-9B` and run locally as `Q4_K_M` GGUF files.
+RAGdoll learns from explicit user statements and dated documents in a
+local evidence journal. It can compare sources, cite disagreements and
+show how a conclusion changed over time. Its local language model learns
+to query a knowledge graph and recognize when the evidence falls short.
+
+[Try real-time learning](docs/LEARNING.md) with
+`.venv/bin/python -m ragdoll.engine.chat configs/history-engine.toml`.
+Type `:learn My favorite color is green.` and ask `What is my favorite color?`.
+Entries are private by default. For factual comparisons, approved
+high-priority publications outrank individual opinions. For personal
+questions, RAGdoll uses the current user's account. An explicit update
+takes effect without retraining. The feature is opt-in and uses a narrow
+set of question forms or structured filters.
+
+The current fine-tunes use `Qwen/Qwen3.5-9B` and run locally as
+`Q4_K_M` GGUF files.
 
 The Python package lives in `src/ragdoll/`:
 
@@ -27,6 +40,11 @@ pipeline saves recovery checkpoints and exports the best adapter by validation
 loss. See the [roadmap](ROADMAP.md) and [contributor reference](AGENTS.md).
 
 ## Latest ROCm results
+
+The [dated evidence experiment](docs/FINETUNE.md#dated-evidence-experiment)
+matched 7 of 28 complete held-out reports and missed the matched-control
+citation precision gate. Learning mode checks reports against the full
+evidence policy before serving them. The experimental model remains separate.
 
 The 36-hour fine-tune is the current choice for local inference. On the v3
 held-out split it is the first fine-tune that passes the regression gate

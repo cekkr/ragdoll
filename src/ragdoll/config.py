@@ -235,7 +235,7 @@ class ImportConfig:
 class DatasetConfig:
     """Settings for building a dataset (ragdoll.dataset.build).
 
-    Records come from any mix of three sources: templates over a knowledge
+    Records come from fictional histories (histories), templates over a knowledge
     graph (``kg_path``), generated worlds (``[dataset.worlds]``) and imported
     datasets (``[[dataset.imports]]``).
     """
@@ -256,13 +256,19 @@ class DatasetConfig:
     near_duplicate_threshold: float = 0.9
     worlds: WorldsConfig | None = None
     imports: tuple[ImportConfig, ...] = ()
+    #: Number of generated timelines. Zero disables this source.
+    histories: int = 0
 
     def __post_init__(self) -> None:
         _check(bool(self.allowed_licences), "dataset.allowed_licences must not be empty")
         _check(
-            self.kg_path is not None or self.worlds is not None or bool(self.imports),
-            "dataset: set kg_path, [dataset.worlds] and/or [[dataset.imports]]",
+            self.kg_path is not None
+            or self.worlds is not None
+            or bool(self.imports)
+            or self.histories > 0,
+            "dataset: set kg_path, [dataset.worlds], [[dataset.imports]] or histories",
         )
+        _check(0 <= self.histories <= 10000, "dataset.histories must be in [0, 10000]")
         _check(bool(self.task_types), "dataset.task_types must not be empty")
         unknown = sorted(set(self.task_types) - set(TEMPLATE_TASK_TYPES))
         _check(not unknown, f"dataset.task_types: unknown {unknown}; known: {TEMPLATE_TASK_TYPES}")
@@ -658,6 +664,7 @@ class TrainConfig:
     #: Score validation loss on this many validation examples (a fixed subset in hash order
     #: of record and step); ``None`` = all. A full pass over thousands costs most of an hour.
     validation_examples: int | None = None
+    evaluate_before: bool = False
     #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
@@ -980,6 +987,60 @@ class ServeConfig:
 
 
 @dataclass(frozen=True)
+class LearningUser:
+    id: str
+    token_env: str
+
+    def __post_init__(self) -> None:
+        _check(bool(_NAME_RE.fullmatch(self.id)), "invalid learning user id")
+        _check(bool(ENV_NAME_RE.fullmatch(self.token_env)), "invalid learning token_env")
+
+
+@dataclass(frozen=True)
+class EvidenceDocument:
+    """An operator's assessment of a specific document edition."""
+
+    path: Path
+    origin: str
+    licence: str
+    priority: str = "unverified"
+    sha256: str | None = None
+    annotations: Path | None = None
+    annotations_sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.annotations is None and self.annotations_sha256 is None)
+            or (
+                self.annotations is not None
+                and bool(re.fullmatch("[0-9a-f]{64}", self.annotations_sha256 or ""))
+            ),
+            "external annotations require a pinned annotations_sha256",
+        )
+        _check(bool(_NAME_RE.fullmatch(self.origin)), "invalid document origin")
+        _check(bool(self.licence.strip()), "document licence required")
+        _check(self.priority in ("unverified", "reviewed", "high"), "invalid document priority")
+        _check(
+            (self.priority == "unverified" and self.sha256 is None)
+            or bool(re.fullmatch("[0-9a-f]{64}", self.sha256 or "")),
+            "reviewed and high priority documents require a pinned sha256",
+        )
+
+
+@dataclass(frozen=True)
+class LearningConfig:
+    path: Path
+    owner: str
+    users: tuple[LearningUser, ...] = ()
+    documents: tuple[EvidenceDocument, ...] = ()
+
+    def __post_init__(self) -> None:
+        _check(bool(_NAME_RE.fullmatch(self.owner)), "invalid learning owner")
+        ids = [self.owner, *(u.id for u in self.users)]
+        _check(len(set(ids)) == len(ids), "duplicate learning user")
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Top-level configuration of one run."""
 
@@ -1000,6 +1061,7 @@ class RunConfig:
     eval: EvalConfig | None = None
     judge: JudgeConfig | None = None
     engine: EngineConfig | None = None
+    learning: LearningConfig | None = None
     render: RenderConfig | None = None
     teacher: TeacherConfig | None = None
     synth: SynthConfig | None = None
@@ -1014,6 +1076,7 @@ class RunConfig:
             f"name {self.name!r} must be 1-64 characters of letters, digits, '.', '_' or '-' "
             "and start with a letter or digit",
         )
+        _check(self.learning is None or self.kind == "engine", "[learning] needs kind = engine")
         _check(self.kind in RUN_KINDS, f"kind {self.kind!r} must be one of {RUN_KINDS}")
         _check(self.seed >= 0, "seed must be >= 0")
         _check(

@@ -1,0 +1,6 @@
+name = "history-sft"
+kind = "finetune"
+seed = 31
+
+[sft]
+dataset_run = "history-dataset"

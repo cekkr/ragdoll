@@ -1,0 +1,17 @@
+# Short ROCm experiment using the existing 36-hour adapter.
+name = "history-train"
+kind = "finetune"
+seed = 31
+
+[train]
+sft_run = "history-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+evaluate_before = true
+validation_examples = 20
+learning_rate = 0.00005
+grad_accumulation = 4
+max_steps = 16
+eval_every = 8
+checkpoint_every = 0

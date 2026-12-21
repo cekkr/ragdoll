@@ -4,15 +4,15 @@
 
 Loads the model and the graph store once (``kind = "engine"`` config, see
 :func:`ragdoll.engine.service.open_service`), then answers one question per
-input line until end of input or ``:quit``. Questions are independent: there
-is no conversation memory. Each answer is printed with its cited sources.
+input line until end of input or ``:quit``. Only explicit :learn commands persist statements
+with [learning] enabled. Each answer is printed with its cited sources.
 
 Commands: ``:trace`` toggles printing the retrieval and planning trace,
 ``:help`` lists commands, ``:quit`` (or ``:q``, Ctrl-D) ends the session.
 
 Every session gets a run directory ``runs/engine/<UTC>-<name>/`` with
 ``run.json`` and ``requests.jsonl`` (one line per question: answer, sources,
-timings, prompt sizes and the full trace). Exit status: 0 ended normally, 2
+timings, prompt sizes and the full trace, or metadata only with learning). Exit status: 0 ended normally, 2
 config, graph, store or model error.
 """
 
@@ -29,7 +29,7 @@ from ragdoll.engine.answer import format_answer
 from ragdoll.engine.service import EngineService
 
 PROMPT = "question> "
-HELP = ":trace  toggle the retrieval trace\n:help   show this help\n:quit   end the session"
+HELP = ":refresh  import configured documents\n:learn JSON or statement  save a dated claim\n:recall JSON  compare evidence\n:trace  toggle the retrieval trace\n:help   show this help\n:quit   end the session"
 
 
 def format_trace(retrieval: dict) -> str:
@@ -67,6 +67,30 @@ def run_session(
         elif text == ":trace":
             trace = not trace
             out.write(f"trace {'on' if trace else 'off'}\n")
+        elif text == ":refresh":
+            try:
+                service.refresh()
+                out.write("documents imported\n")
+            except (OSError, ValueError) as exc:
+                out.write(f"error: {exc}\n")
+        elif text.startswith((":learn ", ":recall ")):
+            try:
+                cmd, raw = text.split(" ", 1)
+                data = (
+                    {"statement": raw}
+                    if cmd == ":learn" and not raw.lstrip().startswith("{")
+                    else json.loads(raw)
+                )
+                if not isinstance(data, dict):
+                    raise ValueError("expected a JSON object")  # noqa: TRY004
+                if cmd == ":learn":
+                    out.write(f"saved [{service.learn(data)}]\n")
+                else:
+                    served = service.answer("Compare evidence", evidence=data)
+                    out.write(format_answer(served.answer) + "\n")
+                    answered += 1
+            except ValueError as exc:
+                out.write(f"error: {exc}\n")
         elif text.startswith(":"):
             out.write(f"unknown command {text}; :help lists commands\n")
         elif text:

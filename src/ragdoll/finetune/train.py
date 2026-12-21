@@ -589,6 +589,13 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         )
         return run_dir, ok
 
+    if settings.evaluate_before:
+        baseline = evaluate_loss(model, validation, device)
+        if baseline is None or not math.isfinite(baseline):
+            raise TrainError("evaluate_before requires a finite validation loss")
+        common["initial_validation_loss"] = baseline
+        print(json.dumps({"initial_validation_loss": baseline}), flush=True)
+
     best: float | None = None
     best_step = None
     best_weights = None

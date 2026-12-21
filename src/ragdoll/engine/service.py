@@ -11,12 +11,13 @@ cheetah client are not thread-safe), gives each one a request id and, when it
 has a log file, appends one JSON line per request (``requests.jsonl``): the
 answer, citations, sources, timings, prompt sizes and the whole retrieval and
 planning trace — or the error. That file is the engine's per-request
-observability record.
+observability record. With learning enabled it contains metadata only.
 """
 
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 import uuid
@@ -31,6 +32,7 @@ from ragdoll.backends.gguf import BackendUnavailableError, ModelLoadError
 from ragdoll.config import ConfigError, RunConfig
 from ragdoll.engine.answer import ChatFn, Engine, EngineAnswer
 from ragdoll.engine.ingest import IngestError, build_engine_kg
+from ragdoll.engine.learning import Journal
 from ragdoll.engine.query import QueryBudget, QueryError, QueryRunner, parse_query
 from ragdoll.engine.retrieval import Retriever, TokenCounter, estimate_tokens
 from ragdoll.engine.session import open_store
@@ -53,6 +55,7 @@ SERVICE_ERRORS = (
     GraphStoreError,
     ModelLoadError,
     BackendUnavailableError,
+    sqlite3.Error,
 )
 
 
@@ -87,6 +90,8 @@ class ServedAnswer:
             "min_logprob": result.completion.min_logprob,
             "timings": dict(result.timings),
         }
+        if result.evidence is not None:
+            data["evidence"] = result.evidence
         if trace:
             data["reasoning"] = result.completion.reasoning
             data["retrieval"] = result.retrieval.to_dict()
@@ -103,8 +108,12 @@ class EngineService:
         graph: Mapping[str, Any] | None = None,
         model: Mapping[str, Any] | None = None,
         log_path: Path | None = None,
+        journal: Journal | None = None,
+        prompt_budget: int | None = None,
     ) -> None:
         self.engine = engine
+        self.journal = journal
+        self.prompt_budget = prompt_budget
         self.graph = dict(graph or {})
         self.model = dict(model or {})
         self.log_path = log_path
@@ -115,7 +124,22 @@ class EngineService:
             None if log_path is None else log_path.open("a", encoding="utf-8")
         )
 
-    def answer(self, question: str) -> ServedAnswer:
+    def refresh(self) -> None:
+        if self.journal is None:
+            raise ValueError("learning is disabled")
+        with self._lock:
+            self.journal.refresh()
+
+    def learn(self, data: dict[str, Any], *, user: str | None = None) -> str:
+        """Append a statement from the authenticated user or local owner."""
+        if self.journal is None:
+            raise ValueError("learning is disabled")
+        with self._lock:
+            return self.journal.learn(data, self.journal.config.owner if user is None else user)
+
+    def answer(
+        self, question: str, *, user: str | None = None, evidence: dict[str, Any] | None = None
+    ) -> ServedAnswer:
         """Answer one question; raises ``ValueError`` for an empty or too long question."""
         if not isinstance(question, str) or not question.strip():
             raise ValueError("empty question")
@@ -126,19 +150,34 @@ class EngineService:
             self.requests += 1
             started = _now()
             try:
-                result = self.engine.answer(question)
+                decision = None
+                if self.journal is not None:
+                    actor = self.journal.config.owner if user is None else user
+                    decision = self.journal.lookup(question, actor, evidence)
+                elif evidence is not None:
+                    raise ValueError("learning is disabled")
+                result = self.engine.answer(
+                    question, decision=decision, prompt_budget=self.prompt_budget
+                )
             except Exception as exc:
                 self.errors += 1
-                self._write(
-                    {
-                        "request_id": request_id,
-                        "time_utc": started,
-                        "question": question,
-                        "error": f"{type(exc).__name__}: {exc}",
-                    }
+                error = (
+                    {"error": type(exc).__name__, "redacted": True}
+                    if self.journal
+                    else {"question": question, "error": f"{type(exc).__name__}: {exc}"}
                 )
+                self._write({"request_id": request_id, "time_utc": started, **error})
                 raise
-            self._write({"request_id": request_id, "time_utc": started, **result.to_dict()})
+            entry = (
+                {
+                    "redacted": True,
+                    "timings": result.timings,
+                    "evidence": result.evidence is not None,
+                }
+                if self.journal
+                else result.to_dict()
+            )
+            self._write({"request_id": request_id, "time_utc": started, **entry})
         return ServedAnswer(request_id, result)
 
     def query(self, queries: Sequence[Any]) -> list[dict[str, Any]]:
@@ -189,6 +228,10 @@ def open_service(
     if config.engine is None:
         raise ConfigError("the engine needs an [engine] section")
     kg = build_engine_kg(config.engine, root=REPO_ROOT)
+    try:
+        journal = Journal(config.learning, kg) if config.learning else None
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        raise ConfigError(f"learning: {exc}") from exc
     with ExitStack() as stack:
         count_tokens: TokenCounter = estimate_tokens
         model_info: dict[str, Any] = {"backend": "stand-in"}
@@ -217,6 +260,8 @@ def open_service(
         service = EngineService(
             engine,
             graph=kg_info(kg).to_dict(),
+            journal=journal,
+            prompt_budget=config.inference.n_ctx - config.inference.max_tokens,
             model=model_info,
             log_path=None if run_dir is None else run_dir / REQUESTS_FILE,
         )

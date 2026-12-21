@@ -188,3 +188,49 @@ def test_cli_refuses_to_start_without_its_token(tmp_path, monkeypatch, capsys):
     assert "$RAGDOLL_TEST_TOKEN must hold a token" in capsys.readouterr().err
     assert serve.main([str(config), "--host", "0.0.0.0", "--set", "serve.allow_remote=true"]) == 2
     assert "needs authentication" in capsys.readouterr().err
+
+
+def test_multi_user_learning(toy_engine_config, citing_chat, tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from ragdoll.config import ConfigError, LearningConfig, LearningUser
+
+    learning = LearningConfig(
+        tmp_path / "journal.sqlite3", "owner", (LearningUser("reader", "TEST_READER"),)
+    )
+    config = replace(toy_engine_config, learning=learning)
+    address = ("127.0.0.1", 0)
+    owner = f"Bearer {TOKEN}"
+    other = "Bearer another-test-reader-token"
+    topic = {"subject": "Atlas", "predicate": "route"}
+    body = {"question": "Compare", "evidence": topic, "trace": True}
+    with open_service(config, chat=citing_chat) as service:
+        with pytest.raises(ConfigError, match="requires"):
+            serve.EngineHTTPServer(address, service)
+        monkeypatch.setenv("TEST_READER", TOKEN)
+        with pytest.raises(ConfigError, match="distinct"):
+            serve.EngineHTTPServer(address, service, token=TOKEN)
+        monkeypatch.setenv("TEST_READER", other.split()[1])
+        with serve.EngineHTTPServer(address, service, token=TOKEN, access_log=False) as httpd:
+            thread = threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True)
+            thread.start()
+            try:
+
+                def post(path, data, who):
+                    return authed(httpd, "POST", "/v1/" + path, data, who)[:2]
+
+                claim = dict(topic, value="Private")
+                assert post("learn", claim, None)[0] == 401
+                assert post("learn", dict(claim, user="owner"), other)[0] == 400
+                assert post("learn", dict(claim, priority="high"), owner)[0] == 400
+                assert post("learn", claim, owner)[0] == 200
+                assert "Private" not in json.dumps(post("answer", body, other))
+                assert post("answer", body, owner)[1]["evidence"]["preferred"] == "Private"
+                assert post("learn", dict(topic, value="East", shared=True), other)[0] == 200
+                reply = post("answer", body, owner)[1]
+                assert "East" in reply["answer"]
+                assert reply["evidence"]["preferred"] == "Private"
+                assert post("answer", body, other)[1]["evidence"]["preferred"] == "East"
+            finally:
+                httpd.shutdown()
+                thread.join()
