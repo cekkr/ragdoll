@@ -521,3 +521,31 @@ def test_override_paths_resolve_against_the_working_directory(tmp_path, monkeypa
     assert data["dataset"]["allowed_licences"] == ["MIT"]  # strings, not paths
     assert data["engine"]["documents"] == [str((tmp_path / "a").resolve())]
     assert apply_overrides(data, []) is data
+
+
+@pytest.mark.parametrize("weight", [0.5, 33, float("nan"), True])
+def test_invalid_first_token_weight(weight):
+    with pytest.raises(ConfigError, match="first_token_weight"):
+        run_config_from_dict(
+            {
+                "name": "weighted",
+                "kind": "finetune",
+                "train": {"sft_run": "source", "first_token_weight": weight},
+            }
+        )
+
+
+@pytest.mark.parametrize("count", [-1, 10001, True, 2.5])
+def test_invalid_history_contrasts(count):
+    with pytest.raises(ConfigError, match="history_contrasts"):
+        run_config_from_dict(
+            {
+                "name": "paired",
+                "kind": "dataset",
+                "dataset": {
+                    "allowed_licences": ["Apache-2.0"],
+                    "histories": 1,
+                    "history_contrasts": count,
+                },
+            }
+        )

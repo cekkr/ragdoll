@@ -184,4 +184,7 @@ response matching the complete policy report is accepted. The API reports
 `matched`, `replaced` or `over_budget` in `evidence.generation`. This protects
 the decision from a generated misquotation. It cannot catch dishonest
 sources, incorrect annotations, hidden dependencies or a mistaken policy.
-See the [training experiment](FINETUNE.md#dated-evidence-experiment).
+The [paired evidence experiment](FINETUNE.md#paired-evidence-experiment)
+measures how often the raw model follows these rules before the check.
+The [original experiment](FINETUNE.md#dated-evidence-experiment) includes
+a separate live test of the fallback.

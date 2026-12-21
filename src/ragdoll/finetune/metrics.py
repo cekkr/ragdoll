@@ -29,6 +29,9 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
                        value although the context shown does not; the model
                        answered from memory instead of the graph (lower is better)
 
+Gold-context history contrasts (``contrast_metrics``):
+    paired_exact       fraction of complete pairs with both reports exactly right
+
 Planned mode only (``score_plan``; the model ran the planner on a trace graph):
 
     first_action_correct the first reply has the trace's first action
@@ -274,6 +277,38 @@ METRIC_FIELDS = (
     "found_expected",
     "parametric_leak",
 )
+
+
+def contrast_metrics(rows: Iterable[tuple[Record, str, Score]]) -> dict[str, dict[str, Any]]:
+    """Gold-context history diagnostics, separate from the ordinary task counts.
+
+    Both reports must match exactly, including the canonical refusal after a
+    withdrawal. Never join sides across projects or count partial pairs.
+    """
+    families = []
+    pairs: dict[tuple[str, str, str], list[tuple[str, bool]]] = defaultdict(list)
+    for record, answer, score in rows:
+        params = record.provenance.params
+        family, pair, side = (params.get(k) for k in ("family", "pair", "side"))
+        if family not in ("sources", "users", "revisions") or side not in ("a", "b"):
+            continue
+        if not isinstance(pair, str) or not pair:
+            continue
+        families.append((WITH_CONTEXT, family, score))
+        pairs[family, record.group, pair].append((side, answer.strip() == record.answer))
+
+    cells = aggregate(families).get(WITH_CONTEXT, {})
+    complete: dict[str, list[bool]] = defaultdict(list)
+    for (family, _, _), sides in pairs.items():
+        if sorted(side for side, _ in sides) == ["a", "b"]:
+            exact = all(ok for _, ok in sides)
+            complete[family].append(exact)
+            complete["all"].append(exact)
+    for group, cell in cells.items():
+        values = complete[group]
+        cell["n_paired_exact"] = len(values)
+        cell["paired_exact"] = round(sum(values) / len(values), 4) if values else None
+    return cells
 
 
 def aggregate(rows: Iterable[tuple[str, str, Score]]) -> dict[str, dict[str, dict[str, Any]]]:

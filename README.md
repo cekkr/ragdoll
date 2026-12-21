@@ -41,10 +41,13 @@ loss. See the [roadmap](ROADMAP.md) and [contributor reference](AGENTS.md).
 
 ## Latest ROCm results
 
-The [dated evidence experiment](docs/FINETUNE.md#dated-evidence-experiment)
-matched 7 of 28 complete held-out reports and missed the matched-control
-citation precision gate. Learning mode checks reports against the full
-evidence policy before serving them. The experimental model remains separate.
+The [168-step evidence experiment](docs/FINETUNE.md#paired-evidence-experiment)
+matched 120 of 135 complete reports and both answers in 55 of 70 pairs
+on fictional projects. It handled all 25 revision pairs correctly. It
+also missed every requested personal timeline and regressed on graph
+planning and citation recall in the broader v3 test. The candidate remains
+experimental. Learning mode checks each report against the evidence policy
+before serving it.
 
 The 36-hour fine-tune is the current choice for local inference. On the v3
 held-out split it is the first fine-tune that passes the regression gate

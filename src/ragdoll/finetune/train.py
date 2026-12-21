@@ -12,7 +12,9 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
 - One example is one SFT step: ``prompt_ids + completion_ids``; the loss is the
   token-average cross-entropy over completion tokens only (prompt tokens carry
   no loss), averaged over the ``grad_accumulation`` examples of an optimizer
-  step. Only the completion logits are computed (``logits_to_keep``), which
+  step. Optional first_token_weight weights the first completion token of each
+  example during optimization. Validation always uses uniform token weights.
+  Only the completion logits are computed (``logits_to_keep``), which
   keeps memory independent of the 248k-token vocabulary for long prompts.
 - LoRA adapters go on every ``nn.Linear`` whose module name fully matches
   ``[train] lora_targets`` (default: attention, linear-attention and MLP
@@ -161,6 +163,8 @@ def recovery_rows(
 ) -> list[dict[str, Any]]:
     """Log through the rolling checkpoint or the best legacy adapter."""
     prior = json.loads((source / RUN_RECORD_FILE).read_text(encoding="utf-8"))["config"]
+    # Older training runs used uniform completion weights.
+    prior["train"].setdefault("first_token_weight", 1.0)
     current = config_to_dict(config)
     train_settings = current["train"]
     recovery_settings = {"resume_from", "checkpoint_every"}
@@ -383,8 +387,10 @@ def add_lora(
     return model, targets
 
 
-def example_loss(model: Any, example: Example, device: str) -> Any:
-    """Summed cross-entropy of the completion tokens of ``example`` (a 0-dim tensor)."""
+def example_loss(
+    model: Any, example: Example, device: str, *, first_token_weight: float = 1.0
+) -> Any:
+    """Weighted sum of cross-entropies of the completion tokens of ``example`` (a 0-dim tensor)."""
     import torch
     import torch.nn.functional as F
 
@@ -396,7 +402,10 @@ def example_loss(model: Any, example: Example, device: str) -> Any:
         logits = model(input_ids=ids).logits[:, -keep:]
     predicted = logits[0, :-1].float()
     target = torch.tensor(example.completion_ids, device=device)
-    return F.cross_entropy(predicted, target, reduction="sum")
+    if first_token_weight == 1.0:
+        return F.cross_entropy(predicted, target, reduction="sum")
+    losses = F.cross_entropy(predicted, target, reduction="none")
+    return losses.sum() + (first_token_weight - 1) * losses[0]
 
 
 def evaluate_loss(model: Any, examples: Sequence[Example], device: str) -> float | None:
@@ -424,13 +433,14 @@ def optimizer_step(
     settings: TrainConfig,
     device: str,
 ) -> float:
-    """One optimizer step over ``batch``; returns its token-average loss."""
+    """One optimizer step over ``batch``; returns its weighted token-average loss."""
     import torch
 
-    tokens = sum(len(e.completion_ids) for e in batch)
+    weight = settings.first_token_weight
+    tokens = sum(len(e.completion_ids) for e in batch) + (weight - 1) * len(batch)
     total = 0.0
     for example in batch:
-        loss = example_loss(model, example, device) / tokens
+        loss = example_loss(model, example, device, first_token_weight=weight) / tokens
         loss.backward()
         total += float(loss.detach())
     torch.nn.utils.clip_grad_norm_(

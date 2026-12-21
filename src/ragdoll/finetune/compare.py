@@ -41,6 +41,7 @@ LOWER_IS_BETTER = frozenset(
 #: Metrics shown when present (in this order); the rest are counts and details.
 SHOWN = (
     "answer_correct",
+    "paired_exact",
     "refusal_correct",
     "citation_recall",
     "citation_precision",

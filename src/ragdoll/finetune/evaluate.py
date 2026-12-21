@@ -61,6 +61,7 @@ from ragdoll.finetune.metrics import (
     RETRIEVED,
     WITH_CONTEXT,
     aggregate,
+    contrast_metrics,
     score_answer,
     score_plan,
 )
@@ -136,6 +137,7 @@ def evaluate_records(
     if PLANNED in modes and plan is None:
         raise ValueError("planned mode needs a plan function")
     rows = []
+    histories = []
     for mode in modes:
         for record in records:
             context = retrieval = None
@@ -177,6 +179,8 @@ def evaluate_records(
                 assert retrieval is not None
                 score = dataclasses.replace(score, **score_plan(record, retrieval.rounds))
             rows.append((mode, group, score))
+            if mode == WITH_CONTEXT and record.provenance.generator == "ragdoll.dataset.histories":
+                histories.append((record, answer, score))
             if on_prediction is not None:
                 prediction = {
                     "record_id": record.id,
@@ -209,7 +213,15 @@ def evaluate_records(
                     prediction["plan_replies"] = [r["reply"] for r in retrieval.rounds]
                     prediction["plan_errors"] = [e for r in retrieval.rounds for e in r["errors"]]
                 on_prediction(prediction)
-    return aggregate(rows)
+    metrics = aggregate(rows)
+    for group, cell in contrast_metrics(histories).items():
+        if group == "all":
+            # A dataset may mix contrasts with other tasks.
+            for key in ("paired_exact", "n_paired_exact"):
+                metrics[WITH_CONTEXT]["all"][key] = cell[key]
+        else:
+            metrics[WITH_CONTEXT][group] = cell
+    return metrics
 
 
 def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False) -> Path:
@@ -316,11 +328,13 @@ def format_table(metrics: dict[str, dict[str, dict[str, Any]]]) -> str:
         "found_expected",
         "parametric_leak",
     )
+    if "paired_exact" in metrics.get(WITH_CONTEXT, {}).get("all", {}):
+        columns += ("paired_exact",)
     header = f"{'mode':<13}{'task':<14}" + "".join(f"{c[:12]:>13}" for c in columns)
     lines = [header]
     for mode, by_task in metrics.items():
         for task, cell in by_task.items():
-            values = "".join(f"{'-' if cell[c] is None else cell[c]:>13}" for c in columns)
+            values = "".join(f"{'-' if cell.get(c) is None else cell[c]:>13}" for c in columns)
             lines.append(f"{mode:<13}{task:<14}{values}")
     return "\n".join(lines)
 

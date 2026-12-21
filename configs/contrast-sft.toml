@@ -1,0 +1,6 @@
+name = "contrast-sft"
+kind = "finetune"
+seed = 46
+
+[sft]
+dataset_run = "contrast-dataset"

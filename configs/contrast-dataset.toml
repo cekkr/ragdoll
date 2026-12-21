@@ -1,0 +1,9 @@
+name = "contrast-dataset"
+kind = "dataset"
+seed = 46
+
+[dataset]
+allowed_licences = ["Apache-2.0"]
+history_contrasts = 32
+validation_fraction = 0.12
+test_fraction = 0.12

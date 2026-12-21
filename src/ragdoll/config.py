@@ -235,9 +235,9 @@ class ImportConfig:
 class DatasetConfig:
     """Settings for building a dataset (ragdoll.dataset.build).
 
-    Records come from fictional histories (histories), templates over a knowledge
-    graph (``kg_path``), generated worlds (``[dataset.worlds]``) and imported
-    datasets (``[[dataset.imports]]``).
+    Records come from fictional histories (histories and history_contrasts),
+    templates over a knowledge graph (``kg_path``), generated worlds
+    (``[dataset.worlds]``) and imported datasets (``[[dataset.imports]]``).
     """
 
     #: Licences records may carry; any other licence is a validation error.
@@ -258,6 +258,8 @@ class DatasetConfig:
     imports: tuple[ImportConfig, ...] = ()
     #: Number of generated timelines. Zero disables this source.
     histories: int = 0
+    #: Independent fictional projects with matched evidence pairs.
+    history_contrasts: int = 0
 
     def __post_init__(self) -> None:
         _check(bool(self.allowed_licences), "dataset.allowed_licences must not be empty")
@@ -265,10 +267,14 @@ class DatasetConfig:
             self.kg_path is not None
             or self.worlds is not None
             or bool(self.imports)
-            or self.histories > 0,
-            "dataset: set kg_path, [dataset.worlds], [[dataset.imports]] or histories",
+            or self.histories > 0
+            or self.history_contrasts > 0,
+            "dataset: set kg_path, [dataset.worlds], [[dataset.imports]], histories or history_contrasts",
         )
         _check(0 <= self.histories <= 10000, "dataset.histories must be in [0, 10000]")
+        _check(
+            0 <= self.history_contrasts <= 10000, "dataset.history_contrasts must be in [0, 10000]"
+        )
         _check(bool(self.task_types), "dataset.task_types must not be empty")
         unknown = sorted(set(self.task_types) - set(TEMPLATE_TASK_TYPES))
         _check(not unknown, f"dataset.task_types: unknown {unknown}; known: {TEMPLATE_TASK_TYPES}")
@@ -665,6 +671,8 @@ class TrainConfig:
     #: of record and step); ``None`` = all. A full pass over thousands costs most of an hour.
     validation_examples: int | None = None
     evaluate_before: bool = False
+    #: Multiply the first completion token's contribution during training only.
+    first_token_weight: float = 1.0
     #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
@@ -681,6 +689,7 @@ class TrainConfig:
             self.validation_examples is None or self.validation_examples >= 1,
             "train.validation_examples must be >= 1",
         )
+        _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
         _check(1 <= self.lora_r <= 512, "train.lora_r must be in 1..512")
         _check(self.lora_alpha > 0, "train.lora_alpha must be > 0")
         _check(0 <= self.lora_dropout < 1, "train.lora_dropout must be in [0, 1)")

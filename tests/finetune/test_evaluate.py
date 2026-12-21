@@ -298,3 +298,37 @@ def test_strict_grounding_replaces_ungrounded_answers(dataset_dir):
     assert all("Atlas" in row["original_answer"] and row["grounding"] for row in rows)
     loose = evaluate.evaluate_records(records, ["with_context"], embellishing)
     assert loose["with_context"]["all"]["refused"] == 0.0
+
+
+def test_contrast_scoring_requires_complete_pairs_in_one_project():
+    from ragdoll.dataset.histories import contrasts, histories
+    from ragdoll.finetune.compare import compare
+
+    rows = {r.id: r for r in contrasts(2, 46)}
+    records = [
+        rows["contrast-0.actor-a"],
+        rows["contrast-1.actor-b"],  # missing partners
+        rows["contrast-0.papers-a"],
+        rows["contrast-0.papers-b"],
+        rows["contrast-0.withdrawal-a"],
+        rows["contrast-0.withdrawal-b"],
+        next(histories(1, 31)),  # legacy, outside pair metrics
+    ]
+    outputs = iter(r.answer if r.answerable else r.answer + " Extra." for r in records)
+
+    def chat(messages):
+        answer = next(outputs)
+        return Completion(answer, None, answer, messages[1]["content"], 10, 5, "stop")
+
+    metrics = evaluate.evaluate_records(records, ["with_context"], chat)
+    assert "paired_exact" in evaluate.format_table(metrics)
+    groups = metrics["with_context"]
+    assert groups["all"]["n"] == 7
+    assert groups["all"]["answer_correct"] == 1
+    assert groups["all"]["n_paired_exact"] == 2 and groups["all"]["paired_exact"] == 0.5
+    assert groups["revisions"]["paired_exact"] == 0
+    assert groups["sources"]["paired_exact"] == 1
+    assert groups["users"]["n_paired_exact"] == 0 and groups["users"]["paired_exact"] is None
+    run = {"metrics": metrics, "dataset": {"dataset_version": "test", "split": "test"}}
+    paired = [r for r in compare(run, run) if r["metric"] == "paired_exact" and r["group"] == "all"]
+    assert len(paired) == 1 and paired[0]["n"] == 2

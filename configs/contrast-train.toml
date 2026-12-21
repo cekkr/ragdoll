@@ -1,0 +1,18 @@
+# A full pass over 24 training projects with 14 pairs per project.
+name = "contrast-train"
+kind = "finetune"
+seed = 46
+
+[train]
+sft_run = "contrast-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+evaluate_before = true
+first_token_weight = 6.0
+learning_rate = 0.00005
+warmup_ratio = 0.05
+grad_accumulation = 4
+epochs = 1.0
+eval_every = 56
+checkpoint_every = 56

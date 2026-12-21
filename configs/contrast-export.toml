@@ -1,0 +1,6 @@
+name = "contrast-export"
+kind = "finetune"
+seed = 46
+
+[export]
+train_run = "contrast-train"

@@ -1,0 +1,11 @@
+name = "contrast-eval"
+kind = "eval"
+seed = 46
+
+[inference]
+gguf_run = "contrast-export"
+max_tokens = 256
+
+[eval]
+dataset_run = "contrast-dataset"
+modes = ["closed_book", "with_context"]

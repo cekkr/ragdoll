@@ -41,6 +41,36 @@ starts the engine from the question alone on each validation trace graph, with
 model planning available. Run it through `ragdoll.engine.retrieval_eval` to
 measure retrieval independently of the model.
 
+## Comparing dated evidence
+
+Build [contrast-dataset.toml](../configs/contrast-dataset.toml) with
+`python -m ragdoll.dataset.build configs/contrast-dataset.toml`. The
+`[dataset] history_contrasts` setting gives the number of fictional
+projects. Each supplies 14 pairs of answer-only records. Both sides use
+the same [serving policy](LEARNING.md) and prompt renderer. The model
+receives only the question and the eligible evidence.
+
+| Family | What varies within pairs |
+| --- | --- |
+| Sources | Which document ranks highest, whether top sources agree, whether two reports share an origin, and whether a majority still faces a top-ranked dissent |
+| Users | Whose report belongs to the requester, personal or comparative scope, unverified testimony, peer pressure and current or historical views |
+| Revisions | Receipt and effective dates, explicit correction links, withdrawals and corrections that resolve a disagreement |
+
+For example, changing a second report's origin while keeping both values
+identical can change *reported* to *corroborated*. Changing the requester can
+reverse which personal report takes priority. A dated correction can change
+what is known about the same effective date. IDs, amounts, dates and source
+order vary across projects. Each project stays in one split. No user
+journal is read. The original `[dataset] histories` generator remains
+available separately or alongside these pairs.
+
+The `family`, `pair`, `side` and `status` fields live in
+`provenance.params`. The [paired evaluation](FINETUNE.md#paired-evidence-experiment)
+groups by project, family and pair. Both complete answers must match,
+including any refusal. A missing or duplicate side excludes that pair
+from the paired denominator. Each record still contributes once to the
+usual overall metrics.
+
 ## Sources
 
 - **Worlds** (`[dataset.worlds]`, `ragdoll.dataset.worlds`): procedurally generated fictional knowledge graphs. Nothing in them exists, so the model cannot answer from pretraining. Every world is one leakage group, so test worlds are unseen in training. Deterministic per seed.

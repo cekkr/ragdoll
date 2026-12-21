@@ -5,7 +5,7 @@
 Reads a ``kind = "dataset"`` run config and collects records from every
 configured source — templates over a KG (``kg_path``, ragdoll.dataset.synthetic),
 generated worlds (``[dataset.worlds]``, ragdoll.dataset.worlds), fictional histories
-(``dataset.histories``, ragdoll.dataset.histories) and imported
+(``dataset.histories`` and ``dataset.history_contrasts``, ragdoll.dataset.histories) and imported
 datasets (``[[dataset.imports]]``, ragdoll.dataset.importers) — assigns splits
 by leakage group, validates them (ragdoll.dataset.validate), and writes into a
 new run directory ``runs/dataset/<UTC>-<name>/``::
@@ -85,19 +85,28 @@ def collect(
                 "records": len(made),
             }
         )
-    if settings.histories:
-        made = list(histories.histories(settings.histories, seed))
-        records += [_split(r, settings, seed) for r in made]
-        sources.append(
-            {
-                "kind": "histories",
-                "generator": histories.GENERATOR,
-                "generator_version": histories.VERSION,
-                "licence": histories.LICENCE,
-                "histories": settings.histories,
-                "records": len(made),
-            }
-        )
+    for kind, count, generate, version in (
+        ("histories", settings.histories, histories.histories, histories.VERSION),
+        (
+            "history_contrasts",
+            settings.history_contrasts,
+            histories.contrasts,
+            histories.CONTRAST_VERSION,
+        ),
+    ):
+        if count:
+            made = list(generate(count, seed))
+            records += [_split(r, settings, seed) for r in made]
+            sources.append(
+                {
+                    "kind": kind,
+                    "generator": histories.GENERATOR,
+                    "generator_version": version,
+                    "licence": histories.LICENCE,
+                    "histories": count,
+                    "records": len(made),
+                }
+            )
     for spec in settings.imports:
         made, stats = import_records(spec)
         records += [_split(r, settings, seed, spec.splits) for r in made]

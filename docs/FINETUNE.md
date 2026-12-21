@@ -136,6 +136,182 @@ single applicable paper at the earlier date. The second account's payload
 contained no private value from the first account. These four checks cover
 the serving safeguards separately from the raw generation scores.
 
+## Paired evidence experiment
+
+This run tests whether changing one piece of evidence changes the answer
+appropriately. The [14 paired cases](DATASETS.md#comparing-dated-evidence)
+cover contradictory documents, source independence, user identity,
+scope, corrections, changes and retractions. Training and evaluation use
+fictional records and the same dated comparisons as the engine. Evaluation
+scores raw generation before the serving fallback.
+
+### Reproduce the run
+
+Use the ROCm setup below with the 36-hour run's best adapter available as
+`agentic-long-train`. The published GGUF alone is sufficient for evaluation
+of the published model. Initializing a training run also needs the adapter
+and the original BF16 base. For the comparisons, make the earlier matched
+control, 36-hour and 16-step exports available under `runs/finetune/`.
+Use the recorded GGUF paths via `inference.gguf_path` after clearing
+`inference.gguf_run` if working with standalone files.
+
+```sh
+python -m ragdoll.dataset.build configs/contrast-dataset.toml
+python -m ragdoll.finetune.sft configs/contrast-sft.toml
+python -m ragdoll.finetune.train configs/contrast-train.toml
+python -m ragdoll.finetune.export configs/contrast-export.toml
+
+for model in agentic-1k-control-export agentic-long-export history-export contrast-export
+do
+  python -m ragdoll.finetune.evaluate configs/contrast-eval.toml \
+    --set name=contrast-eval-$model --set inference.gguf_run=$model
+done
+python -m ragdoll.finetune.evaluate configs/contrast-eval.toml \
+  --set name=contrast-eval-reference --set inference.gguf_run=
+
+for baseline in agentic-1k-control-export reference agentic-long-export history-export
+do
+  python -m ragdoll.finetune.compare runs/eval/*-contrast-eval-$baseline \
+    runs/eval/*-contrast-eval-contrast-export --gate
+done
+```
+
+Use exact run directories if more than one matches. The host used
+`--set export.bf16_scratch_dir=/dev/shm` for the intermediate BF16 GGUF.
+This needs enough shared memory and free RAM. With adequate disk space
+the default export above is sufficient.
+
+To repeat the two transfer checks, use the [original history dataset](#dated-evidence-experiment)
+and the committed v3 release. Compare each run with the baseline runs on
+its own test split using the same `compare --gate` command.
+
+```sh
+python -m ragdoll.finetune.evaluate configs/history-eval.toml \
+  --set name=contrast-legacy-eval --set inference.gguf_run=contrast-export
+python -m ragdoll.finetune.evaluate configs/agentic-long-eval.toml \
+  --set name=contrast-v3-eval --set inference.gguf_run=contrast-export
+```
+
+### Data and optimization
+
+The ROCm checkout used the experiment changes on `c95a79d` (dirty tree).
+Dataset `6b66618a0b2201f7` (seed 46) passed validation with 672 training,
+84 validation and 140 test records from 24, 3 and 5 different projects
+respectively. No private records were used. All 672 training completions
+began with one of six distinct token IDs, one per verdict including the
+refusal. The mean completion length was 42.51 tokens. A long report can
+therefore spend most of its loss on copying values and citations.
+
+`[train] first_token_weight = 6.0` gives the first completion token six
+times the weight of each subsequent token, including the end-of-turn
+token. The loss is divided by the total token weight across the optimizer
+batch. The setting applies to every training example, including plans in
+mixed datasets. The default is 1.0. Validation and checkpoint selection
+always use ordinary completion loss. Resuming requires the same weight.
+Older checkpoints imply 1.0.
+
+Run `20261221T033855Z-contrast-train` initialized a fresh optimizer on the
+36-hour adapter. It used NF4 QLoRA with four examples per step, peak
+learning rate 0.00005, one shuffled pass and full validation every 56
+steps. The earlier 16-step experiment started from the same adapter.
+The examples, training duration and optimizer settings all changed.
+This comparison cannot isolate the effect of weighting alone.
+
+The run took 1,675.7 seconds and peaked at 9.11 GiB on the RX 7600 XT.
+The machine used PyTorch 2.14.0+rocm10.1.0, Transformers 5.27.1, PEFT
+0.22.0, bitsandbytes 0.51.0 and llama-cpp-python 0.3.38. As in the
+earlier run, bitsandbytes loaded its ROCm 7.15 binary for HIP 7.16.
+SFT run `20261221T033849Z-contrast-sft` exported all 756 training and
+validation examples. All 24 tokenizer and template checks passed.
+
+| Step | Unweighted validation loss |
+| ---: | ---: |
+| 0 | 1.086208 |
+| 56 | 0.017532 |
+| 112 | 0.001412 |
+| 168 (selected) | 0.000962 |
+
+Export `20261221T040653Z-contrast-export` passed verification of 32
+blocks, the template, end-of-turn token and 24 parity samples. Its GGUF
+SHA-256 is `cd2ccad5e7927a7679592fd4767b738ceef34112b5eeaa2f1a4607dbc3b92622`.
+The four local exports share base commit `c202236`, llama.cpp `62e9a6c`
+and Q4_K_M quantization without an importance matrix. The third-party
+reference comes from GGUF repo commit `3885219b`.
+
+### Paired results on 2026-12-21
+
+All five runs had identical prompt hashes for all 280 inputs and refused
+all 140 closed-book questions. With evidence, exact reports count only
+the 135 answerable cases. A pair requires **both** outputs to match the
+full canonical response, including the refusal when all evidence was
+withdrawn. A correct answer-or-refuse decision measures whether to
+respond, regardless of report accuracy. Citation precision averages over
+outputs that cited something. Recall averages over answerable cases.
+
+| Model and evaluation run | Exact reports | Exact pairs | Answer or refuse | Citation recall | Citation precision |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Matched control (`20261221T040701Z-contrast-eval-agentic-1k-control-export`) | 0/135 | 0/70 | 36/140 | 20.12% | 96.97% |
+| Reference (`20261221T042135Z-contrast-eval-reference`) | 0/135 | 0/70 | 52/140 | 41.05% | 85.73% |
+| Published 36-hour (`20261221T041027Z-contrast-eval-agentic-long-export`) | 0/135 | 0/70 | 111/140 | 67.53% | 91.89% |
+| Earlier 16-step (`20261221T041724Z-contrast-eval-history-export`) | 32/135 | 3/70 | 135/140 | 91.48% | 92.96% |
+| New 168-step (`20261221T042925Z-contrast-eval-contrast-export`) | 120/135 | 55/70 | 140/140 | 97.28% | 100.00% |
+
+The new model passed all four default comparison gates on this split. Only
+the reference hit the 256-token limit (36 outputs). The published model
+had no training on the canonical journal report format. A zero exact score
+can include sensible paraphrases. These are five held-out projects with
+the same templates as training. They test adherence to supplied ranks and
+dates. They cannot establish that the model can judge a paper's quality.
+
+| 168-step model | Exact reports | Exact pairs |
+| --- | ---: | ---: |
+| Source disagreements and provenance | 36/40 | 16/20 |
+| User priorities and views | 39/50 | 14/25 |
+| Corrections, changes and withdrawals | 45/45 | 25/25 |
+
+All five withdrawals produced the exact refusal. The model reproduced 23
+of the 25 full conflict reports. All five personal timeline requests
+returned only the latest value. Twice, the model treated repeated reports
+from one origin as independent corroboration. One response attached a
+personal citation to a high-priority claim even though every cited ID
+belonged in the report. Perfect citation precision can hide attribution
+errors. Keep the engine's exact check and deterministic fallback enabled.
+
+### Transfer checks
+
+On the original dated histories (`93b3274e4f98cf1c`), run
+`20261221T043313Z-contrast-legacy-eval` matched 10/28 reports, compared
+with 0/28 for the matched control, reference and published model and 7/28
+for the 16-step model. Prompt hashes matched across all five evaluations.
+The candidate made all 30 answer-or-refuse decisions correctly, refused
+all 30 closed-book prompts and achieved 86.18% citation recall and 98.49%
+precision. It passed the four default gates. It labeled three of the four
+conflicts correctly but reproduced none of the four reports in full. On
+one longer history it chose a winner between two equally ranked papers.
+
+The v3 test split (`e7e3ae1ef2c8bd46`) measures general graph skills.
+The 200 gold-context prompts had identical hashes for all four runs.
+The 193 planned cases started from the same trace graphs and planning
+settings. Subsequent prompts depend on each model's actions.
+
+| Model and run | Gold answer | Gold citation recall | Planned answer | Planned citation recall | Planned citation precision | Valid plans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control (`20261212T205742Z-agentic-1k-control-eval`) | 59.69% | 50.79% | 44.02% | 41.12% | 97.34% | 88.60% |
+| Reference (`20261212T211534Z-agentic-1k-rocm-reference-eval`) | 61.78% | 63.26% | 47.83% | 51.54% | 91.41% | 99.48% |
+| Published (`20261220T141942Z-agentic-long-eval`) | 86.91% | 98.47% | 80.43% | 92.30% | 96.07% | 100.00% |
+| Candidate (`20261221T043403Z-contrast-v3-eval`) | 87.43% | 96.03% | 80.43% | 89.18% | 94.67% | 91.19% |
+
+**The candidate failed all three v3 regression gates.** Planned citation
+precision fell 2.67 percentage points below the matched control. Plan
+validity fell 8.29 points below the reference. Against the published
+model, plan validity fell 8.81 points and citation recall fell 2.44
+points with gold evidence and 3.12 points with planning. Each exceeds
+the default two-point tolerance. In 17 cases (11 decomposed, 6 compare)
+a planner reply contained no JSON object. The published model and the
+candidate both got 148 of 184 scored planned answers right. The published
+36-hour model remains the inference choice. The experimental GGUF stays
+in the ROCm run directory.
+
 ## Hardware
 
 - **GPU memory.** The BF16 base is about 18.8 GB of weights. LoRA adds 40M float32 parameters (about 0.5 GB with AdamW states). Activations are kept small by gradient checkpointing and one sequence per forward pass. The longest example is 3,400 tokens, the median 755. Plan for at least 24 GB (tight) and preferably 32–48 GB (e.g. Radeon PRO W7800/W7900, Instinct MI-series, RX 7900 XTX at 24 GB with care). `--check` measures the real peak.

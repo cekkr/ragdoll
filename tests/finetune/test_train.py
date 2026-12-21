@@ -399,3 +399,46 @@ def test_validation_subset_is_fixed_by_key():
     assert len(subset) == 4 and subset == train.validation_subset(list(reversed(examples)), 4)
     assert train.validation_subset(examples, None) == examples
     assert train.validation_subset(examples, 99) == examples
+
+
+@pytest.mark.parametrize("weight", [1.0, 6.0])
+def test_first_token_weight_matches_explicit_completion_gradient(weight):
+    from types import SimpleNamespace
+
+    from ragdoll.config import TrainConfig
+
+    class NextToken(torch.nn.Embedding):
+        def forward(self, input_ids, logits_to_keep):
+            return SimpleNamespace(logits=super().forward(input_ids[:, -logits_to_keep:]))
+
+    model = NextToken(7, 7)
+    before = model.weight.detach().clone().requires_grad_()
+    # Row zero only predicts a prompt token. Rows 1 and 4 predict first completions.
+    batch = [train.Example([0, 1], [2, 3, 6]), train.Example([0, 4], [5, 6])]
+    per_token = torch.nn.functional.cross_entropy(
+        before[[1, 2, 3, 4, 5]], torch.tensor([2, 3, 6, 5, 6]), reduction="none"
+    )
+    weights = torch.tensor([weight, 1, 1, weight, 1])
+    expected = (per_token * weights).sum() / weights.sum()
+    expected.backward()
+    assert train.evaluate_loss(model, batch, "cpu") == pytest.approx(
+        per_token.detach().mean().item()
+    )
+    optimizer = torch.optim.SGD(model.parameters(), lr=1.0)
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
+    settings = TrainConfig(sft_run="tiny", first_token_weight=weight, max_grad_norm=10)
+    result = train.optimizer_step(model, batch, optimizer, scheduler, settings, "cpu")
+    assert result == pytest.approx(expected.item())
+    torch.testing.assert_close(model.weight, before - before.grad)
+
+
+def test_old_checkpoint_requires_uniform_weight(tmp_path):
+    original = config(tmp_path, tmp_path / "sft", tmp_path / "base")
+    saved = train.config_to_dict(original)
+    assert saved["train"].pop("first_token_weight") == 1
+    (tmp_path / train.RUN_RECORD_FILE).write_text(json.dumps({"config": saved}))
+    (tmp_path / train.TRAIN_LOG).write_text('{"step": 1}\n')
+    assert train.recovery_rows(tmp_path, original, 1) == [{"step": 1}]
+    weighted = config(tmp_path, tmp_path / "sft", tmp_path / "base", first_token_weight=6)
+    with pytest.raises(train.TrainError, match="original training settings"):
+        train.recovery_rows(tmp_path, weighted, 1)
