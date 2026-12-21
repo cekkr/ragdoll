@@ -31,5 +31,7 @@ jobs:
         run: ruff format --check src tests
       - name: Tests
         run: pytest -q
-      - name: Setup script syntax
-        run: bash -n scripts/setup_env.sh
+      - name: Shell script syntax
+        run: |
+          bash -n scripts/setup_env.sh
+          bash -n scripts/train_mixed.sh

@@ -69,3 +69,35 @@ def test_env_overrides(monkeypatch, tmp_path: Path):
     assert paths.reference_gguf_path() == gguf.resolve()
     assert paths.reference_model_dir() == tmp_path.resolve()
     assert paths.runs_dir() == (tmp_path / "runs").resolve()
+
+
+def test_mixed_script_keeps_the_reset_target_separate_from_export(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    calls = tmp_path / "calls"
+    python = tmp_path / "python"
+    python.write_text(
+        '#!/bin/bash\necho "$*" >> "$CALLS"\nif [[ "$2" == ragdoll.finetune.train ]]; then exit 2; fi\n'
+    )
+    python.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("CALLS", str(calls))
+    result = subprocess.run(
+        [
+            "bash",
+            str(SCRIPT.with_name("train_mixed.sh")),
+            "--cheetah-port",
+            "4500",
+            "--set",
+            "export.bf16_scratch_dir=/dev/shm",
+        ],
+        check=False,
+    )
+    assert result.returncode == 2
+    commands = calls.read_text().splitlines()
+    assert len(commands) == 4
+    assert (
+        commands[-1]
+        == "-m ragdoll.finetune.train configs/mixed-train.toml --set train.cheetah_port=4500"
+    )

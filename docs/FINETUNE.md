@@ -43,6 +43,205 @@ All three evaluations ran on the `agentic-1k-v3` held-out test split (`e7e3ae1ef
 
 The fine-tuned GGUF failed the regression gate against the matched control on planned citation precision, which fell 9.08 percentage points against a 2-point tolerance. Planned query errors dropped from 0.3472 to 0.0207 per record, and planned refusal correctness rose from 52.33% to 89.64%. The full control and reference comparison reports are in the server's `runs/rocm-first/` directory.
 
+## Fresh training and cheetah
+
+Every fresh `ragdoll.finetune.train` run resets the cheetah database
+**`ragdoll_finetune`** after checking inputs and tokenizer parity, before
+loading model weights. This includes a new optimizer on a saved adapter.
+The trainer issues `RESET_DB` without testing for a matching graph hash.
+It checks that the graph metadata is gone and stops on failure. The
+`cheetah` entry in `train.json` records a successful reset.
+
+The default starts a private local server under the new training run's
+`cheetah/` directory and closes it after the reset. Install the client and
+server with [setup](#1-set-up-the-machine). To use an existing local server,
+set `[train] cheetah_port` or pass `--set train.cheetah_port=PORT` to the
+trainer. Reserve that database exclusively for disposable training data.
+The trainer ignores the serving database settings. It never resets another
+database or the learning journal. The actual optimizer consumes token
+files. Trace replay uses in-memory graphs.
+
+Setup, SFT, `--check`, recovery with `train.resume_from`, export and
+evaluation skip the training reset. To resume, use the same train config
+including the original warm-start setting and add
+`--set train.resume_from=/absolute/path/to/the/interrupted-run`.
+Do not rerun the fresh training wrapper to recover a checkpoint.
+
+## Mixed evidence and graph training
+
+The [earlier evidence run](#paired-evidence-experiment) lost graph
+planning and citation quality on v3. This experiment starts from the same
+published 36-hour adapter and interleaves evidence reports with graph
+planning, cited answers and refusals on every pass.
+
+Run the following after [setup](#1-set-up-the-machine). Make
+`20261219T021611Z-agentic-long-train/adapter` available in
+`runs/finetune/`. A GGUF alone cannot initialize LoRA. Use a separate
+runs directory for each simultaneous experiment because stage inputs
+resolve by the latest run of the configured name.
+
+```bash
+source .venv/bin/activate
+scripts/train_mixed.sh
+```
+
+The optional first argument `--cheetah-port PORT` selects an existing
+loopback server for the [training reset](#fresh-training-and-cheetah).
+Remaining arguments go to export. The ROCm run passed
+`--set export.bf16_scratch_dir=/dev/shm` to keep the intermediate BF16
+GGUF on a separate filesystem with enough free RAM.
+
+### Recipe and validation
+
+1. Build the unchanged paired dataset with `contrast-dataset.toml`. Curate
+   it with [mixed-dataset.toml](../configs/mixed-dataset.toml), which
+   samples all nine graph trace patterns from the pinned v3 release.
+   Each graph record keeps its source split. The evidence test file stays
+   byte-identical. The resulting dataset `4a6758166ddea867` has 816 train,
+   108 validation and 140 test records. Its single split-coverage warning
+   is expected because the graph test records stay in v3.
+2. [mixed-sft.toml](../configs/mixed-sft.toml) replays the traces with
+   up to five planning rounds. It adds 94 retrieved and 129 gold-context
+   answer variants, plus 79 extra refusal steps on training data.
+   All 924 train and validation records replayed. Each exported step has
+   an `objective` independent of the model's prompt. Old token files still
+   work for standard training.
+3. [mixed-train.toml](../configs/mixed-train.toml) uses `mixed_batches`.
+   Each objective is shuffled and spaced evenly through the epoch in
+   proportion to its size. This preserves all rows and avoids long runs
+   of a single task. The trainer requires evidence, planning and cited
+   answers in both training and validation. It records individual losses
+   and selects the lowest overall validation loss weighted by completion
+   token count. The first-token multiplier applies only during training.
+4. [mixed-export.toml](../configs/mixed-export.toml) exports the selected
+   adapter. The wrapper evaluates the resulting GGUF on the original
+   evidence test (`contrast-eval.toml`) and v3 (`agentic-long-eval.toml`).
+   Compare the resulting directories against their respective baselines
+   using `python -m ragdoll.finetune.compare BASELINE CANDIDATE --gate`.
+   Check the matched control first, followed by the reference, published
+   model and earlier evidence candidate.
+
+| Objective | Train steps | Validation steps |
+| --- | ---: | ---: |
+| Evidence comparisons, including withdrawals | 672 | 84 |
+| Graph plans | 422 | 72 |
+| Cited graph answers | 353 | 23 |
+| Other refusals | 93 | 1 |
+| Total | 1,540 | 180 |
+
+Replaying the seeded training order confirms that all 385 batches
+contained both evidence and graph examples. Of these, 338 had at least
+one evidence report, one plan and one cited graph answer together.
+
+The ROCm checkout used the experiment changes on `0fe79e2` (dirty tree).
+Dataset run `20261221T074318Z-mixed-dataset` used seed 46 and the
+original train and validation splits of v3 (`e7e3ae1ef2c8bd46`).
+SFT run `20261221T074319Z-mixed-sft` exported 863,545 training tokens.
+Training run `20261221T074333Z-mixed-train` used the private cheetah
+reset, NF4 QLoRA on the RX 7600 XT, four examples per step, a peak
+learning rate of 0.000018, first-token weight 4 and one pass. The
+training schedule and loss weighting changed alongside the dataset,
+so the experiment cannot isolate the effect of mixing alone.
+
+### Mixed run on 2026-12-21
+
+All 385 optimizer steps completed in 5,777.6 seconds with peak GPU
+allocation of 11.15 GiB. The environment used PyTorch 2.14.0+rocm10.1.0,
+Transformers 5.27.1, PEFT 0.22.0, bitsandbytes 0.51.0 and llama-cpp-python
+0.3.38. The bitsandbytes loader used its ROCm 7.15 binary for HIP 7.16.
+The isolated checkout used the cheetah client at `1cab93b` and a Linux
+build of that revision cross-compiled with Go 1.27.1. The host's Go
+1.22 toolchain was older than the module requires. The trainer confirmed
+the private database reset before loading model weights.
+
+| Step | Overall validation loss | Evidence | Planning | Citation | Refusal |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.660893 | 1.086208 | 0.084018 | 0.212185 | 0.704026 |
+| 120 | 0.081039 | 0.027129 | 0.084887 | 0.213557 | 0.733899 |
+| 240 | 0.072691 | 0.005317 | 0.088463 | 0.225311 | 0.849863 |
+| 360 (selected) | 0.072657 | 0.002136 | 0.089691 | 0.231997 | 0.870546 |
+| 385 | 0.072767 | 0.002119 | 0.089368 | 0.233086 | 0.864596 |
+
+The evidence loss dominated the combined improvement. Planning and
+citation losses rose relative to the starting adapter. The refusal column
+contains only one validation example. These losses measure next-token
+prediction with the previous correct tokens supplied. The following
+tests measure generated answers after quantization.
+
+Export `20261221T091952Z-mixed-export` verified 32 blocks, template,
+end-of-turn token and all 24 tokenizer parity samples. Its GGUF SHA-256
+is `28a8dbeb5140478fcec996187ef7aba6a9a754236927af3cf351af8eac9caddc`.
+The control, published, evidence-only and mixed exports use base commit
+`c202236`, llama.cpp `62e9a6c` and Q4_K_M without an importance matrix.
+The third-party reference comes from GGUF repository commit `3885219b`.
+
+### Paired evidence results
+
+Run `20261221T092614Z-mixed-pairs-eval` used the same test split
+(`6b66618a0b2201f7`) and identical prompt hashes for all 280 inputs as
+the [recorded comparisons](#paired-results-on-2026-12-21). Each model
+refused all 140 closed-book questions. These are raw GGUF generations.
+Exact matches require the complete canonical report, including citations
+in order. Even accurate paraphrases can miss this metric.
+
+| Model | Exact reports | Both reports in pair | Answer or refuse | Citation recall | Citation precision |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 0/135 | 0/70 | 36/140 | 20.12% | 96.97% |
+| Reference | 0/135 | 0/70 | 52/140 | 41.05% | 85.73% |
+| Published 36-hour | 0/135 | 0/70 | 111/140 | 67.53% | 91.89% |
+| Evidence-only, 168 steps | 120/135 | 55/70 | 140/140 | 97.28% | 100.00% |
+| Mixed, 385 steps | 104/135 | 45/70 | 140/140 | 97.41% | 99.63% |
+
+The mixed model passed the default gates against the matched control,
+reference and published model. It failed against the evidence-only
+model on exact reports. It matched 10/20 source pairs, 10/25 user pairs
+and 25/25 revision pairs, including the five canonical refusals after
+withdrawal. Every personal timeline request returned just the current
+value. Some reports cited the right documents but misclassified a
+higher-ranked source's disagreement with a lower-ranked one as an
+unresolved tie. The serving check and deterministic fallback remain
+necessary. The five test projects share templates with the training data.
+
+### Graph regression and earlier histories
+
+Run `20261221T093005Z-mixed-v3-eval` scored the unchanged v3 test split
+(`e7e3ae1ef2c8bd46`). The baselines are the recorded [v3 runs](#transfer-checks).
+All runs used the same 200 gold-context prompts (verified hashes), 193
+planning cases, inference settings and planning limits. Planning prompts
+can diverge after different actions. We verified the published GGUF
+against SHA-256 `ac13907dbf87fd5df613780d2a9377da97e5ecbd42930dbb801f3984155e1b50`.
+These comparisons use the existing two-percentage-point tolerance.
+
+| Model | Gold answer | Gold citation recall | Planned answer | Planned citation recall | Planned citation precision | Valid plans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 50.79% | 44.02% | 41.12% | 97.34% | 88.60% |
+| Reference | 61.78% | 63.26% | 47.83% | 51.54% | 91.41% | 99.48% |
+| Published 36-hour | 86.91% | 98.47% | 80.43% | 92.30% | 96.07% | 100.00% |
+| Evidence-only | 87.43% | 96.03% | 80.43% | 89.18% | 94.67% | 91.19% |
+| Mixed | 83.25% | 97.25% | 80.43% | 91.26% | 95.99% | 100.00% |
+
+All plans parsed, up from 176/193 for the evidence-only candidate. One
+query error remained. The mixed and published models each answered
+148/184 scored planning cases correctly. All gated planning and citation
+metrics stayed within tolerance of the published model.
+
+**The mixed candidate failed the overall v3 gate against the published
+model.** With evidence supplied it answered 159/191 correctly, down from
+166/191 (−3.66 points). Answer-or-refuse accuracy fell from 100% to 97.50%
+because it refused four answerable MuSiQue cases and one KQA Pro case.
+These two metrics also failed against the evidence-only model. The
+matched control and reference comparisons passed. Keep the published
+model for inference. The candidate GGUF remains in the ROCm run directory.
+
+On the [earlier histories](#dated-evidence-experiment), run
+`20261221T095513Z-mixed-legacy-eval` used the same 60 prompt hashes on
+`93b3274e4f98cf1c`. It matched 11/28 reports, versus 10/28 evidence-only
+and 0/28 published. It made all 30 answer-or-refuse decisions correctly,
+but missed all four complete conflict reports. Citation recall was 83.33%
+and precision was 97.02%. The mixed model passed against the published
+model and reference, failed on precision against the matched control
+and failed on recall against the evidence-only candidate.
+
 ## Dated evidence experiment
 
 On 2026-12-21 the [learning policy](LEARNING.md) was exercised on fictional
@@ -1459,7 +1658,7 @@ Reading:
 
 ## 1. Set up the machine
 
-On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, cmake and a C++ compiler:
+On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, Go ≥ 1.24.4 for cheetah, cmake and a C++ compiler:
 
 ```bash
 git clone <ragdoll url> ragdoll && cd ragdoll
@@ -1467,7 +1666,7 @@ git clone <ragdoll url> ragdoll && cd ragdoll
 scripts/setup_env.sh --extras dev,ml,qlora \
     --torch-index https://stable.repo.amd.com/rocm/whl-next/ \
     --torch-spec 'torch[device-gfx1102]==2.14.0+rocm10.1.0' \
-    --with-base --with-llama-cpp --skip-cheetah
+    --with-base --with-llama-cpp
 .venv/bin/python -c 'import torch; assert torch.version.hip and torch.cuda.is_available(); print(torch.__version__, torch.version.hip, torch.cuda.get_device_name(0)); x = torch.ones((64, 64), device="cuda", dtype=torch.bfloat16); print((x @ x)[0, 0].item())'
 ```
 

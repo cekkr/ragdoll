@@ -117,12 +117,16 @@ class CheetahGraphStore(GraphStore):
         except self._error as exc:
             raise GraphStoreError(f"cheetah {what} failed: {exc}") from exc
 
-    def load(self, kg: KnowledgeGraph) -> None:
-        """Reset the database, then write every node, edge and the store info."""
+    def reset(self) -> None:
+        """Clear just the selected database, even if its graph hash matches."""
         self._nodes = None
-        response = self._conn.reset_database(self.database)
+        response = self._call("RESET_DB", self._conn.reset_database, self.database)
         if not response.ok:
             raise GraphStoreError(f"cheetah RESET_DB {self.database} failed: {response.reason}")
+
+    def load(self, kg: KnowledgeGraph) -> None:
+        """Reset the database, then write every node, edge and the store info."""
+        self.reset()
         texts = node_texts(kg)
         for record in kg_node_records(kg):
             text = texts.get(record.id)

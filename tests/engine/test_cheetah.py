@@ -171,3 +171,22 @@ def test_open_store_private_server(tmp_path):
     with open_store(EngineConfig(kg_path=TOY_KG, store="cheetah"), kg, workdir=tmp_path) as st:
         assert st.info().kg_id == kg.id
     assert (tmp_path / "cheetah").is_dir()
+
+
+@pytest.mark.cheetah
+def test_training_reset_always_clears_only_the_reserved_database(cheetah_server, tmp_path):
+    from ragdoll.finetune.train import TRAIN_DATABASE, reset_training_database
+
+    kg = load_kg(TOY_KG)
+    host, port = cheetah_server.host, cheetah_server.port
+    with cheetah.CheetahGraphStore(host, port, "t-serving") as serving:
+        serving.load(kg)
+        for _ in range(2):
+            with cheetah.CheetahGraphStore(host, port, TRAIN_DATABASE) as scratch:
+                scratch.load(kg)
+                assert scratch.nodes(["f-kaltra-hq"])
+            report = reset_training_database(port, tmp_path)
+            assert report == {"database": TRAIN_DATABASE, "private": False, "reset": True}
+            with cheetah.CheetahGraphStore(host, port, TRAIN_DATABASE) as cleared:
+                assert cleared.info() is None and not cleared.nodes(["f-kaltra-hq"])
+            assert serving.info() is not None and serving.nodes(["f-kaltra-hq"])

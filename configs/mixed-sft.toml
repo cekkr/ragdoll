@@ -1,0 +1,16 @@
+name = "mixed-sft"
+kind = "finetune"
+seed = 46
+
+[sft]
+dataset_run = "mixed-dataset"
+retrieved_answers = true
+gold_answers = true
+empty_context_share = 0.1
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

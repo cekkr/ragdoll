@@ -1,0 +1,6 @@
+name = "mixed-export"
+kind = "finetune"
+seed = 46
+
+[export]
+train_run = "mixed-train"

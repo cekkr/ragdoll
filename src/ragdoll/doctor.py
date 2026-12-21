@@ -196,7 +196,7 @@ def check_base_model() -> Check:
 
 
 def check_cheetah() -> Check:
-    needed = "the cheetah graph store and --run-cheetah tests"
+    needed = "fresh training resets, the cheetah graph store and --run-cheetah tests"
     if not (paths.CHEETAH_DIR / ".git").exists():
         return Check("cheetah", MISSING, "submodule not checked out", needed, SETUP)
     server = paths.cheetah_server_path()

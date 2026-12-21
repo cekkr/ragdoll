@@ -26,6 +26,10 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
 - Before training the base model's Hugging Face tokenizer is checked against
   the llama.cpp ids of ``sft.json``'s parity samples: a mismatch means the
   exported GGUF would tokenize differently than training did, so training stops.
+- Every fresh run resets the training-only cheetah database after parity
+  checks, including warm starts. Recovery and ``--check`` never reset it.
+- ``mixed_batches`` interleaves each objective in proportion to its epoch
+  count. Checkpoint selection uses unweighted validation across all tokens.
 
 Writes to ``runs/finetune/<UTC>-<name>/``: ``adapter/`` (lowest validation
 loss), ``adapter-last/``, ``train_log.jsonl`` (every optimizer step and
@@ -49,7 +53,9 @@ import re
 import shutil
 import sys
 import time
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -64,6 +70,8 @@ from ragdoll.config import (
     config_to_dict,
     load_run_config,
 )
+from ragdoll.engine.cheetah import CheetahGraphStore, LocalCheetahServer
+from ragdoll.engine.store import GraphStoreError
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
 from ragdoll.runs import (
     RUN_RECORD_FILE,
@@ -80,6 +88,7 @@ TRAIN_LOG = "train_log.jsonl"
 ADAPTER_DIR = "adapter"
 LAST_ADAPTER_DIR = "adapter-last"
 CHECKPOINT = "checkpoint.pt"
+TRAIN_DATABASE = "ragdoll_finetune"
 
 
 class TrainError(RuntimeError):
@@ -92,6 +101,7 @@ class Example:
     completion_ids: list[int]
     #: ``<record>:<step>`` of the SFT row (orders the validation subset).
     key: str = ""
+    objective: str = ""
 
     @property
     def tokens(self) -> int:
@@ -122,7 +132,9 @@ def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
             for line in lines:
                 row = json.loads(line)
                 key = f"{row.get('record', '')}:{row.get('step', '')}"
-                examples.append(Example(row["prompt_ids"], row["completion_ids"], key))
+                examples.append(
+                    Example(row["prompt_ids"], row["completion_ids"], key, row.get("objective", ""))
+                )
         splits[split] = examples
     if not splits.get("train"):
         raise TrainError(f"{sft_dir}: no train examples")
@@ -145,7 +157,22 @@ def lr_factor(step: int, total: int, warmup: int) -> float:
     return 0.5 * (1 + math.cos(math.pi * min(1.0, (step - warmup) / span)))
 
 
-def training_batches(train: list[Example], accumulation: int, seed: int) -> Iterator[list[Example]]:
+def interleave(shuffled: list[Example]) -> list[Example]:
+    """Space each objective evenly through a permutation without dropping or repeating rows."""
+    sizes = Counter(e.objective for e in shuffled)
+    seen: Counter[str] = Counter()
+
+    def position(example: Example) -> float:
+        key = example.objective
+        seen[key] += 1
+        return (seen[key] - 0.5) / sizes[key]
+
+    return sorted(shuffled, key=position)
+
+
+def training_batches(
+    train: list[Example], accumulation: int, seed: int, *, mixed: bool = False
+) -> Iterator[list[Example]]:
     """Seeded data order, carrying a partial batch into the next shuffle."""
     rng = random.Random(seed)
     remaining: list[Example] = []
@@ -153,7 +180,7 @@ def training_batches(train: list[Example], accumulation: int, seed: int) -> Iter
         if len(remaining) < accumulation:
             shuffled = list(train)
             rng.shuffle(shuffled)
-            remaining += shuffled
+            remaining += interleave(shuffled) if mixed else shuffled
         batch, remaining = remaining[:accumulation], remaining[accumulation:]
         yield batch
 
@@ -165,6 +192,8 @@ def recovery_rows(
     prior = json.loads((source / RUN_RECORD_FILE).read_text(encoding="utf-8"))["config"]
     # Older training runs used uniform completion weights.
     prior["train"].setdefault("first_token_weight", 1.0)
+    prior["train"].setdefault("mixed_batches", False)
+    prior["train"].setdefault("cheetah_port", None)
     current = config_to_dict(config)
     train_settings = current["train"]
     recovery_settings = {"resume_from", "checkpoint_every"}
@@ -462,6 +491,42 @@ def peak_memory(device: str) -> int | None:
     return None
 
 
+def reset_training_database(port: int | None, run_dir: Path) -> dict[str, Any]:
+    """Always reset the reserved scratch DB. Never take a name from serving settings."""
+    with ExitStack() as stack:
+        private = port is None
+        if port is None:
+            server = stack.enter_context(LocalCheetahServer(run_dir / "cheetah"))
+            port = server.port
+        with CheetahGraphStore("127.0.0.1", port, TRAIN_DATABASE) as store:
+            store.reset()
+            if store.info() is not None:
+                raise TrainError("cheetah training metadata survived RESET_DB")
+    return {"database": TRAIN_DATABASE, "private": private, "reset": True}
+
+
+def validation_losses(
+    model: Any, examples: list[Example], device: str, *, mixed: bool
+) -> tuple[float | None, dict[str, float]]:
+    """Keep the original token average while reporting each objective in one pass."""
+    if not mixed:
+        return evaluate_loss(model, examples, device), {}
+    groups: dict[str, list[Example]] = defaultdict(list)
+    for example in examples:
+        groups[example.objective].append(example)
+    losses = {}
+    total = tokens = 0
+    for name, group in groups.items():
+        loss = evaluate_loss(model, group, device)
+        if loss is None or not math.isfinite(loss):
+            raise TrainError(f"invalid validation loss for {name}")
+        losses[name] = loss
+        n = sum(len(e.completion_ids) for e in group)
+        tokens += n
+        total += loss * n
+    return (total / tokens if tokens else None), losses
+
+
 def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     """Train (or ``check``) as ``[train]`` says; returns (run dir, success)."""
     if config.train is None:
@@ -475,6 +540,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     report, splits = load_sft(sft_dir)
     train = splits["train"]
     validation = validation_subset(splits.get("validation", []), settings.validation_examples)
+    if settings.mixed_batches:
+        for split, examples in (("train", train), ("validation", validation)):
+            objectives = {e.objective for e in examples}
+            if "" in objectives or not {"evidence", "plan", "citation"} <= objectives:
+                raise TrainError(
+                    f"mixed_batches needs evidence, plan and citation objectives in {split}. "
+                    "Re-export mixed SFT data and check validation_examples."
+                )
     accumulation = settings.grad_accumulation
     steps_per_epoch = math.ceil(len(train) / accumulation)
     total_steps = settings.max_steps or max(1, math.ceil(settings.epochs * steps_per_epoch))
@@ -537,9 +610,28 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if checkpoint is not None and checkpoint["identity"] != identity:
         raise TrainError("checkpoint dataset, base model, or device differs from this run")
 
-    init_adapter = initial_adapter(settings)
+    # A resumed warm start retains the original config for the compatibility
+    # check. Prefer the saved adapter's LoRA layout over resolving a newer run.
+    init_adapter = None
+    if (
+        checkpoint is not None
+        and settings.resume_from is not None
+        and (settings.init_adapter or settings.init_run)
+        and (settings.resume_from / ADAPTER_DIR / "adapter_config.json").is_file()
+    ):
+        init_adapter = settings.resume_from / ADAPTER_DIR
+    elif legacy_adapter is None:
+        init_adapter = initial_adapter(settings)
     if init_adapter is not None:
         common["init_adapter"] = str(init_adapter)
+    if not check and settings.resume_from is None:
+        common["cheetah"] = reset_training_database(settings.cheetah_port, run_dir)
+        print(json.dumps({"cheetah": common["cheetah"]}), flush=True)
+    if settings.mixed_batches:
+        common["objectives"] = {
+            split: dict(Counter(e.objective for e in examples))
+            for split, examples in (("train", train), ("validation", validation))
+        }
     model = load_base(base_dir, settings, device)
     model, targets = add_lora(model, settings, config.seed, legacy_adapter or init_adapter)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -600,11 +692,15 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         return run_dir, ok
 
     if settings.evaluate_before:
-        baseline = evaluate_loss(model, validation, device)
+        baseline, losses = validation_losses(
+            model, validation, device, mixed=settings.mixed_batches
+        )
         if baseline is None or not math.isfinite(baseline):
             raise TrainError("evaluate_before requires a finite validation loss")
         common["initial_validation_loss"] = baseline
-        print(json.dumps({"initial_validation_loss": baseline}), flush=True)
+        if losses:
+            common["initial_objective_losses"] = losses
+        print(json.dumps({"initial_validation_loss": baseline, "objectives": losses}), flush=True)
 
     best: float | None = None
     best_step = None
@@ -613,7 +709,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     stale_checks = 0
     stop_reason = "step_limit"
     history = [
-        {"step": row["step"], "validation_loss": row["validation_loss"]}
+        {k: row[k] for k in ("step", "validation_loss", "objective_losses") if k in row}
         for row in previous_rows
         if "validation_loss" in row
     ]
@@ -649,7 +745,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if previous_rows and previous_rows[-1].get("stop_reason") == "validation_plateau":
         # A plateau ends the run for good; a time limit only ends that process.
         stop_reason = "validation_plateau"
-    batches = islice(training_batches(train, accumulation, config.seed), resume_step, total_steps)
+    stream = training_batches(train, accumulation, config.seed, mixed=settings.mixed_batches)
+    batches = islice(stream, resume_step, total_steps)
     if stop_reason == "validation_plateau":
         batches = iter(())
     with (run_dir / TRAIN_LOG).open("w", encoding="utf-8") as log:
@@ -675,11 +772,16 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 or step == total_steps
                 or out_of_time
             ):
-                validation_loss = evaluate_loss(model, validation, device)
+                validation_loss, losses = validation_losses(
+                    model, validation, device, mixed=settings.mixed_batches
+                )
                 if validation_loss is not None and not math.isfinite(validation_loss):
                     raise TrainError(f"non-finite validation loss at step {step}")
                 entry["validation_loss"] = validation_loss
-                history.append({"step": step, "validation_loss": validation_loss})
+                measurement = {"step": step, "validation_loss": validation_loss}
+                if losses:
+                    entry["objective_losses"] = measurement["objective_losses"] = losses
+                history.append(measurement)
                 if validation_loss is None or best is None or validation_loss < best:
                     best, best_step = validation_loss, step
                     model.save_pretrained(str(run_dir / ADAPTER_DIR))
@@ -768,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("USE_HUB_KERNELS", "0")
     try:
         run_dir, ok = run(load_run_config(args.config, args.overrides), check=args.check)
-    except (ConfigError, TrainError, OSError, ValueError, ImportError) as exc:
+    except (ConfigError, TrainError, GraphStoreError, OSError, ValueError, ImportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     report = run_dir / (CHECK_REPORT if args.check else TRAIN_REPORT)

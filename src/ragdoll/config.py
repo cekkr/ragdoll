@@ -707,6 +707,11 @@ class TrainConfig:
     evaluate_before: bool = False
     #: Multiply the first completion token's contribution during training only.
     first_token_weight: float = 1.0
+    #: Spread examples for each SFT objective across the epoch.
+    mixed_batches: bool = False
+    #: Existing loopback server for the reserved ragdoll_finetune database.
+    #: Otherwise start a private server for the reset.
+    cheetah_port: int | None = None
     #: Load the base in NF4 with BF16 compute (bitsandbytes QLoRA).
     load_in_4bit: bool = False
 
@@ -716,14 +721,18 @@ class TrainConfig:
             "train: set exactly one of sft_dir and sft_run",
         )
         _check(
-            sum(x is not None for x in (self.init_adapter, self.init_run, self.resume_from)) <= 1,
-            "train: set at most one of init_adapter, init_run and resume_from",
+            self.init_adapter is None or self.init_run is None,
+            "train: set at most one of init_adapter and init_run",
         )
         _check(
             self.validation_examples is None or self.validation_examples >= 1,
             "train.validation_examples must be >= 1",
         )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
+        _check(
+            self.cheetah_port is None or 0 < self.cheetah_port < 65536,
+            "train.cheetah_port must be in [1, 65535]",
+        )
         _check(1 <= self.lora_r <= 512, "train.lora_r must be in 1..512")
         _check(self.lora_alpha > 0, "train.lora_alpha must be > 0")
         _check(0 <= self.lora_dropout < 1, "train.lora_dropout must be in [0, 1)")

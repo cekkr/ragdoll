@@ -120,6 +120,9 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
     from ragdoll.dataset import build
     from ragdoll.finetune import sft, train
 
+    # The independent cheetah integration tests exercise the real database.
+    monkeypatch.setattr(train, "reset_training_database", lambda *_: {"reset": True})
+
     real = paths.reference_model_dir()
     if not (real / "config.json").is_file() or (real / "tokenizer.json").stat().st_size < 1_000_000:
         pytest.skip("base model config/tokenizer files missing (setup_env.sh --with-base)")

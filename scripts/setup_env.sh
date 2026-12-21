@@ -15,6 +15,8 @@
 #      build its server (thirds/cheetah/cheetah-server, needs Go >= 1.24) when
 #      the binary is missing or older than its sources, and install its Python
 #      client (cheetah_db) into the virtualenv in editable mode.
+#      Fresh training runs require cheetah for RESET_DB ragdoll_finetune.
+#      Setup itself never resets databases. Resumes and --check skip the reset.
 #
 # Run from anywhere: paths are resolved against the repository root.
 # Model steps contact huggingface.co. Q4_K_M is ~5.7 GB; the base is ~19.3 GB.
@@ -103,6 +105,8 @@ Full-precision base model (${MODEL_ID}, needed for fine-tuning):
   --base-dest DIR   Checkout directory (default: thirds/${MODEL_ID#*/})
 
 Graph database (cheetah, git submodule at thirds/cheetah):
+  New training runs reset the dedicated ragdoll_finetune database.
+  Keep the client and a server available. Setup never resets a database.
   --skip-cheetah    Do not initialize, update, build or install cheetah
   --skip-cheetah-build
                     Initialize/update the submodule and install the client,

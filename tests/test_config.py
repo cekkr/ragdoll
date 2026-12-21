@@ -570,3 +570,19 @@ def test_pitfall_and_code_settings_are_checked(tmp_path):
     evaluation = {"dataset_dir": str(tmp_path), "execute_code": True, "code_timeout": 0}
     with pytest.raises(ConfigError, match="code_timeout"):
         run_config_from_dict({"name": "p", "kind": "eval", "eval": evaluation})
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"cheetah_port": 0},
+        {"cheetah_port": 65536},
+        {"mixed_batches": "yes"},
+        {"init_adapter": "dir", "init_run": "run"},
+    ],
+)
+def test_bad_training_reset_and_mix_settings(setting):
+    with pytest.raises(ConfigError):
+        run_config_from_dict(
+            {"name": "mixed", "kind": "finetune", "train": {"sft_run": "s", **setting}}
+        )

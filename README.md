@@ -41,13 +41,16 @@ loss. See the [roadmap](ROADMAP.md) and [contributor reference](AGENTS.md).
 
 ## Latest ROCm results
 
-The [168-step evidence experiment](docs/FINETUNE.md#paired-evidence-experiment)
-matched 120 of 135 complete reports and both answers in 55 of 70 pairs
-on fictional projects. It handled all 25 revision pairs correctly. It
-also missed every requested personal timeline and regressed on graph
-planning and citation recall in the broader v3 test. The candidate remains
-experimental. Learning mode checks each report against the evidence policy
-before serving it.
+The [385-step mixed experiment](docs/FINETUNE.md#mixed-evidence-and-graph-training)
+restored plan validity from 91.19% to 100% and raised planned citation
+recall from 89.18% to 91.26% (published model 92.30%).
+It matched 45 of 70 evidence pairs, down from 55 in the evidence-only
+run. With evidence supplied, v3 answer accuracy fell from the published
+86.91% to 83.25%. The mixed model remains experimental.
+
+For a fresh run, see the [training wrapper](scripts/train_mixed.sh)
+and [cheetah reset rules](docs/FINETUNE.md#fresh-training-and-cheetah).
+Reserve `ragdoll_finetune` for disposable training data.
 
 The 36-hour fine-tune is the current choice for local inference. On the v3
 held-out split it is the first fine-tune that passes the regression gate

@@ -21,7 +21,7 @@ messages, rendered prompt and completion, ids), never used to make training data
 (``ragdoll.finetune.export``).
 
 Writes ``sft-<split>.jsonl`` (one step a line: ``record``, ``split``, ``step``,
-``kind``, ``prompt_ids``, ``completion_ids``), ``sft.json`` (dataset version,
+``kind``, ``objective``, ``prompt_ids``, ``completion_ids``), ``sft.json`` (dataset version,
 settings, tokenizer identity, counts, length statistics, left-out steps,
 parity samples) and ``chat_template.jinja`` to ``runs/finetune/<UTC>-<name>/``.
 With ``empty_context_share`` a hashed share of train questions also gets
@@ -238,6 +238,19 @@ def empty_context_steps(
     ]
 
 
+def objective(record: Record, kind: str) -> str:
+    """Classify a step before tokenization. Never infer the task from model text."""
+    if kind == "plan":
+        return "plan"
+    if kind == "refusal":
+        return "refusal"
+    if record.provenance.generator == "ragdoll.dataset.histories":
+        return "evidence"
+    if not record.answerable:
+        return "refusal"
+    return "citation" if record.citations else "answer"
+
+
 def export_steps(
     records: Iterable[Record],
     tokenizer: Tokenizer,
@@ -292,6 +305,7 @@ def export_steps(
                     "split": record.split,
                     "step": number,
                     "kind": step["kind"],
+                    "objective": objective(record, step["kind"]),
                     "prompt_ids": ids.prompt_ids,
                     "completion_ids": ids.completion_ids,
                 }

@@ -287,3 +287,42 @@ def test_unrelated_context_skips_contexts_of_excerpts(tmp_path):
     musique = [r for r in read_records(split_path(dataset_dir, "train")) if r.id.startswith("mq.")]
     assert musique
     assert all(sft.unrelated_context(r) is None for r in musique)
+
+
+def test_mixed_recipe_preserves_test_and_exports_each_objective(monkeypatch, tmp_path):
+    from ragdoll.config import load_run_config
+    from ragdoll.dataset.curate import curate
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    configs = paths.REPO_ROOT / "configs"
+    evidence, ok = build.build(load_run_config(configs / "contrast-dataset.toml"))
+    assert ok
+    config = load_run_config(configs / "mixed-dataset.toml")
+    mixed, ok = curate(config)
+    assert ok
+    assert split_path(evidence, "test").read_bytes() == split_path(mixed, "test").read_bytes()
+    settings = load_run_config(configs / "mixed-sft.toml")
+    assert set(settings.sft.splits) == {"train", "validation"}
+    for split, expected in (("train", 144), ("validation", 24)):
+        graph_ids = {r.id for r in read_records(split_path(config.curate.expand.pool_dir, split))}
+        records = read_records(split_path(mixed, split))
+        traces = [r for r in records if r.trace is not None]
+        assert len(traces) == expected
+        assert {r.id for r in traces} <= graph_ids
+        history = next(r for r in records if r.trace is None and r.answerable)
+        trace = next(r for r in traces if r.answerable and r.citations and r.id.startswith("wd."))
+        rows = []
+        report = sft.export_steps(
+            [history, trace],
+            CharTokenizer(),
+            settings.retrieval,
+            settings.planning,
+            replace(settings.sft, empty_context_share=1.0),
+            rows.append,
+        )
+        assert not report["left_out"]
+        objectives = {row["objective"] for row in rows}
+        assert {"evidence", "citation", "plan"} <= objectives
+        assert ("refusal" in objectives) == (split == "train")
+        assert all(row["objective"] == "plan" for row in rows if row["kind"] == "plan")
+        assert all(row["split"] == split for row in rows)

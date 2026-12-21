@@ -71,6 +71,17 @@ including any refusal. A missing or duplicate side excludes that pair
 from the paired denominator. Each record still contributes once to the
 usual overall metrics.
 
+### Mixing evidence with graph traces
+
+The [mixed training recipe](FINETUNE.md#mixed-evidence-and-graph-training)
+keeps the paired test split untouched. `ragdoll.dataset.curate` adds
+144 training and 24 validation traces from the committed v3 release via
+`[curate.expand]`, retaining licences and recording lineage. The pinned
+pool version and split hashes protect the selection. The graph test set
+remains in its original release. No production journal is used. SFT tags
+plans, comparisons, cited answers and refusals so the trainer can spread
+them across batches and report validation losses for each task.
+
 ## Sources
 
 - **Worlds** (`[dataset.worlds]`, `ragdoll.dataset.worlds`): procedurally generated fictional knowledge graphs. Nothing in them exists, so the model cannot answer from pretraining. Every world is one leakage group, so test worlds are unseen in training. Deterministic per seed.

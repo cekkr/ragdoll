@@ -1,0 +1,19 @@
+# New optimizer on the published adapter. One pass over all objectives.
+name = "mixed-train"
+kind = "finetune"
+seed = 46
+
+[train]
+sft_run = "mixed-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+evaluate_before = true
+mixed_batches = true
+first_token_weight = 4.0
+learning_rate = 0.000018
+warmup_ratio = 0.05
+grad_accumulation = 4
+epochs = 1.0
+eval_every = 120
+checkpoint_every = 40

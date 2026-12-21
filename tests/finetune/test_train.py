@@ -148,7 +148,19 @@ def config(tmp_path, sft_dir, base_dir, name="t", **train_settings):
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def resets(monkeypatch):
+    calls = []
+
+    def reset(port, run_dir):
+        calls.append((port, run_dir))
+        return {"database": train.TRAIN_DATABASE, "private": port is None, "reset": True}
+
+    monkeypatch.setattr(train, "reset_training_database", reset)
+    return calls
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch, resets):
     monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
     base = tiny_base(tmp_path / "base")
     tokenizer = transformers.AutoTokenizer.from_pretrained(str(base))
@@ -205,7 +217,7 @@ def test_train_reduces_loss_saves_adapter_and_merges(setup, tmp_path):
     assert not torch.equal(changed, dict(original.named_parameters())[name])
 
 
-def test_check_mode_and_parity_failure(setup, tmp_path):
+def test_check_mode_and_parity_failure(setup, tmp_path, resets):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
     run_dir, ok = train.run(
@@ -219,9 +231,10 @@ def test_check_mode_and_parity_failure(setup, tmp_path):
     run_dir, ok = train.run(config(tmp_path, bad, base, name="bad", max_steps=1))
     report = json.loads((run_dir / train.TRAIN_REPORT).read_text())
     assert not ok and report["parity"]["mismatches"] == ["r0 step 0 prompt"]
+    assert resets == []
 
 
-def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeypatch):
+def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeypatch, resets):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
     original = config(tmp_path, sft_dir, base, max_steps=4, eval_every=2, checkpoint_every=0)
@@ -255,6 +268,7 @@ def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeyp
     assert ok
     report = json.loads((resumed / train.TRAIN_REPORT).read_text())
     assert report["resume"] == {"checkpoint_step": 2, "optimizer": "reinitialized"}
+    assert resets == [(None, source)]
     assert report["steps"] == 4 and report["best_step"] == 2
     log = [json.loads(line) for line in (resumed / train.TRAIN_LOG).read_text().splitlines()]
     assert [row["step"] for row in log] == [1, 2, 3, 4]
@@ -369,7 +383,7 @@ def test_cli_defaults_to_local_kernels(monkeypatch, tmp_path, configured, expect
     assert train.main([str(paths.REPO_ROOT / "configs/agentic-1k-train.toml")]) == 0
 
 
-def test_warm_start_from_another_runs_adapter(setup, tmp_path):
+def test_warm_start_from_another_runs_adapter(setup, tmp_path, resets):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
     first, ok = train.run(config(tmp_path, sft_dir, base, name="first", max_steps=6))
@@ -389,6 +403,8 @@ def test_warm_start_from_another_runs_adapter(setup, tmp_path):
     assert ok
     named_report = json.loads((named / train.TRAIN_REPORT).read_text())
     assert named_report["init_adapter"] == str(first / train.ADAPTER_DIR)
+    assert resets == [(None, first), (None, warm), (None, named)]
+    assert named_report["cheetah"]["reset"]
     with pytest.raises(train.TrainError, match="no LoRA adapter"):
         train.run(config(tmp_path, sft_dir, base, name="bad", init_adapter=str(tmp_path)))
 
@@ -436,9 +452,126 @@ def test_old_checkpoint_requires_uniform_weight(tmp_path):
     original = config(tmp_path, tmp_path / "sft", tmp_path / "base")
     saved = train.config_to_dict(original)
     assert saved["train"].pop("first_token_weight") == 1
+    assert saved["train"].pop("mixed_batches") is False
+    assert saved["train"].pop("cheetah_port") is None
     (tmp_path / train.RUN_RECORD_FILE).write_text(json.dumps({"config": saved}))
     (tmp_path / train.TRAIN_LOG).write_text('{"step": 1}\n')
     assert train.recovery_rows(tmp_path, original, 1) == [{"step": 1}]
     weighted = config(tmp_path, tmp_path / "sft", tmp_path / "base", first_token_weight=6)
     with pytest.raises(train.TrainError, match="original training settings"):
         train.recovery_rows(tmp_path, weighted, 1)
+
+
+def test_mixed_permutation_and_resume():
+    examples = [
+        train.Example([1], [2], str(i), kind)
+        for i, kind in enumerate(["evidence"] * 8 + ["citation"] * 4 + ["plan"] * 4)
+    ]
+
+    def batches(seed):
+        return list(itertools.islice(train.training_batches(examples, 4, seed, mixed=True), 8))
+
+    result = batches(3)
+    assert result == batches(3) and result != batches(4)
+    assert all(
+        sorted(e.objective for e in b) == ["citation", "evidence", "evidence", "plan"]
+        for b in result
+    )
+    for epoch in (result[:4], result[4:]):
+        assert sorted(e.key for b in epoch for e in b) == sorted(e.key for e in examples)
+    resumed = train.training_batches(examples, 4, 3, mixed=True)
+    assert list(itertools.islice(resumed, 3, 8)) == result[3:]
+
+
+def test_mixed_loss_keeps_token_denominator(monkeypatch):
+    examples = [
+        train.Example([1], [1], "a", "plan"),
+        train.Example([2], [1, 2, 3], "b", "evidence"),
+    ]
+    monkeypatch.setattr(
+        train, "evaluate_loss", lambda m, group, d: 1.0 if group[0].key == "a" else 3.0
+    )
+    loss, details = train.validation_losses(None, examples, "cpu", mixed=True)
+    assert details == {"plan": 1.0, "evidence": 3.0} and loss == 2.5
+
+
+def test_mixed_warm_checkpoint_recovery_preserves_order_and_skips_reset(
+    setup, tmp_path, resets, monkeypatch
+):
+    base, tokenizer = setup
+    source = tiny_sft(tmp_path / "sft", tokenizer)
+    with pytest.raises(train.TrainError, match="needs evidence"):
+        train.run(config(tmp_path, source, base, mixed_batches=True))
+    assert not resets
+    first, ok = train.run(config(tmp_path, source, base, name="seed", max_steps=1))
+    assert ok
+    path = source / sft_file("train")
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for i, row in enumerate(rows):
+        row["objective"] = ["evidence", "plan", "citation"][i % 3]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (source / sft_file("validation")).write_text(
+        "".join(json.dumps(row) + "\n" for row in rows[:3])
+    )
+    opts = {
+        "init_run": "seed",
+        "mixed_batches": True,
+        "max_steps": 4,
+        "checkpoint_every": 1,
+        "eval_every": 2,
+        "evaluate_before": True,
+        "cheetah_port": 4000,
+    }
+    full, ok = train.run(config(tmp_path, source, base, name="full", **opts))
+    assert ok
+    optimizer_step = train.optimizer_step
+
+    def interrupt(model, batch, optimizer, scheduler, settings, device):
+        if scheduler.last_epoch == 3:
+            raise train.TrainError("interrupt")
+        return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+
+    monkeypatch.setattr(train, "optimizer_step", interrupt)
+    with pytest.raises(train.TrainError, match="interrupt"):
+        train.run(config(tmp_path, source, base, name="partial", **opts))
+    partial = next(full.parent.glob("*-partial"))
+    monkeypatch.setattr(train, "optimizer_step", optimizer_step)
+    resumed, ok = train.run(
+        config(tmp_path, source, base, name="continue", resume_from=str(partial), **opts)
+    )
+    assert ok and resets == [(None, first), (4000, full), (4000, partial)]
+    report = json.loads((resumed / train.TRAIN_REPORT).read_text())
+    assert report["objectives"]["train"] == {"evidence": 4, "plan": 4, "citation": 4}
+    assert set(report["initial_objective_losses"]) == {"evidence", "plan", "citation"}
+    assert (
+        report["validation_history"]
+        == json.loads((full / train.TRAIN_REPORT).read_text())["validation_history"]
+    )
+    weights = Path(train.LAST_ADAPTER_DIR) / "adapter_model.safetensors"
+    assert (resumed / weights).read_bytes() == (full / weights).read_bytes()
+    with pytest.raises(train.TrainError, match="original training settings"):
+        train.run(
+            config(
+                tmp_path,
+                source,
+                base,
+                name="changed",
+                resume_from=str(partial),
+                **{**opts, "init_run": "unrelated"},
+            )
+        )
+
+
+def test_training_stops_before_model_on_failed_reset(setup, monkeypatch, tmp_path):
+    base, tokenizer = setup
+    source = tiny_sft(tmp_path / "sft", tokenizer)
+
+    def rejected(*args):
+        raise train.GraphStoreError("RESET_DB failed")
+
+    monkeypatch.setattr(train, "reset_training_database", rejected)
+    monkeypatch.setattr(
+        train, "load_base", lambda *args: pytest.fail("loaded model after failed reset")
+    )
+    with pytest.raises(train.GraphStoreError, match="RESET_DB"):
+        train.run(config(tmp_path, source, base, max_steps=1))
