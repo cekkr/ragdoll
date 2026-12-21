@@ -208,18 +208,46 @@ def test_code_answers_are_run_against_every_test_and_checked_for_known_mistakes(
     catalogue = pitfalls(load(catalogue_path))
 
     fields, details = score_code(record, record.answer, execute=True, catalogue=catalogue)
-    assert fields == {"tests_passed": 1.0, "code_correct": True, "pitfall_free": True}
+    assert fields == {
+        "code_entry_point": True,
+        "tests_passed": 1.0,
+        "code_correct": True,
+        "pitfall_free": True,
+    }
     assert list(details["tests"]["results"]) == ["passed", "passed"]
 
     wrong = "```python\ndef merge(first, second=[]):\n    return first\n```"
     fields, details = score_code(record, wrong, execute=True, catalogue=catalogue)
-    assert fields == {"tests_passed": 0.5, "code_correct": False, "pitfall_free": False}
+    assert fields == {
+        "code_entry_point": True,
+        "tests_passed": 0.5,
+        "code_correct": False,
+        "pitfall_free": False,
+    }
     assert details["pitfalls"][0]["pitfall"] == "pit-mutable-default"
 
     fields, _ = score_code(record, "No code here.", execute=True)
-    assert fields == {"tests_passed": 0.0, "code_correct": False}
-    # Without execution only the catalogue check runs; other records get nothing.
-    assert score_code(record, wrong, catalogue=catalogue)[0] == {"pitfall_free": False}
+    assert fields == {"code_entry_point": False, "tests_passed": 0.0, "code_correct": False}
+    for body in (
+        "# def merge(a):",
+        "def merge(:",
+        "def other(): pass",
+        "def merge(): pass\nreturn 1",
+    ):
+        assert not score_code(record, f"```python\n{body}\n```")[0]["code_entry_point"]
+    assert score_code(record, "```python\ndef merge(): pass\nraise RuntimeError\n```")[0] == {
+        "code_entry_point": True
+    }
+    assert score_code(record, wrong, catalogue=catalogue)[0] == {
+        "code_entry_point": True,
+        "pitfall_free": False,
+    }
+    plain = "def merge(first, second=None):\n    return first + (second or [])"
+    fields, details = score_code(record, plain, execute=True)
+    assert fields["code_correct"] and fields["code_entry_point"] and details["format"] == "plain"
+    for text in ("Some prose.\n" + plain, "def wrong(): pass", "def merge(:", "# def merge(a):"):
+        fields, details = score_code(record, text, execute=True)
+        assert not fields["code_entry_point"] and details["tests"] == {"error": "no code"}
     other = next(
         r
         for r in generate_records(

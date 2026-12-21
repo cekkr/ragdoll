@@ -241,3 +241,33 @@ def test_disk_needs_and_check(tmp_path, monkeypatch):
     with pytest.raises(export.ExportError, match="40.0 GB free.*46.4 GB"):
         export.check_disk({tmp_path: 46_400_000_000})
     export.check_disk({tmp_path: 30 * gb})
+
+
+def test_failed_guard_requires_explicit_experimental_export(tmp_path):
+    from ragdoll.config import run_config_from_dict
+
+    def run(**settings):
+        return export.run(
+            run_config_from_dict(
+                {
+                    "name": "candidate",
+                    "kind": "finetune",
+                    "export": {"train_dir": str(tmp_path), **settings},
+                }
+            )
+        )
+
+    path = tmp_path / export.TRAIN_REPORT
+    result = {"settings": {"guarded_selection": True}}
+    path.write_text(json.dumps(result))
+    with pytest.raises(export.ExportError, match="missing guarded"):
+        run(allow_failed_guard=True)
+    path.write_text(json.dumps(result | {"guard_passed": False}))
+    with pytest.raises(export.ExportError, match="failed guarded"):
+        run()
+    # With explicit opt-in, export continues to the adapter check.
+    with pytest.raises(export.ExportError, match="has no adapter"):
+        run(allow_failed_guard=True)
+    path.write_text(json.dumps(result | {"guard_passed": True}))
+    with pytest.raises(export.ExportError, match="has no adapter"):
+        run()

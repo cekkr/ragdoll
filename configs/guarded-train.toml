@@ -1,0 +1,21 @@
+# New optimizer on the published adapter. One pass over all objectives.
+name = "guarded-train"
+kind = "finetune"
+seed = 46
+
+[train]
+sft_run = "guarded-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+evaluate_before = true
+mixed_batches = true
+guarded_selection = true
+average_examples = true
+first_token_weight = 2.0
+learning_rate = 0.000009
+warmup_ratio = 0.05
+grad_accumulation = 4
+epochs = 1.0
+eval_every = 182
+checkpoint_every = 40

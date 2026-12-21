@@ -206,7 +206,7 @@ def test_curate_expansion_preserves_base_and_verifies_pool(dataset_dir):
             "curate": {
                 **settings,
                 "expand": {
-                    "pool_dir": str(pool),
+                    "pool_run": "pool",
                     "pool_version": version,
                     "train_records": 3,
                     "patterns": ["inverse"],

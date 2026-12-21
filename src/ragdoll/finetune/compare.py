@@ -57,6 +57,7 @@ SHOWN = (
     "parametric_leak",
     "tests_passed",
     "code_correct",
+    "code_entry_point",
     "pitfall_free",
 )
 MIN_CHANGE = 0.01
@@ -70,6 +71,8 @@ GATE_METRICS = (
     "plan_valid",
     "query_errors",
     "found_expected",
+    "code_entry_point",
+    "code_correct",
 )
 DEFAULT_TOLERANCE = 0.02
 

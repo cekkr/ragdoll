@@ -29,10 +29,12 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
 - Every fresh run resets the training-only cheetah database after parity
   checks, including warm starts. Recovery and ``--check`` never reset it.
 - ``mixed_batches`` interleaves each objective in proportion to its epoch
-  count. Checkpoint selection uses unweighted validation across all tokens.
+  count. By default the lowest token-average validation loss wins.
+  ``guarded_selection`` prioritizes generated graph accuracy and refusals,
+  then preservation of graph losses, then relative loss across objectives.
 
-Writes to ``runs/finetune/<UTC>-<name>/``: ``adapter/`` (lowest validation
-loss), ``adapter-last/``, ``train_log.jsonl`` (every optimizer step and
+Writes to ``runs/finetune/<UTC>-<name>/``: ``adapter/`` (selected
+checkpoint), ``adapter-last/``, ``train_log.jsonl`` (every optimizer step and
 evaluation), ``train.json`` (settings, data, base model commit, devices,
 library versions, losses, durations). ``--check`` writes ``check.json`` instead:
 LoRA modules, parameter counts, parity, peak memory and seconds for two
@@ -72,6 +74,7 @@ from ragdoll.config import (
 )
 from ragdoll.engine.cheetah import CheetahGraphStore, LocalCheetahServer
 from ragdoll.engine.store import GraphStoreError
+from ragdoll.finetune import selection
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
 from ragdoll.runs import (
     RUN_RECORD_FILE,
@@ -193,6 +196,8 @@ def recovery_rows(
     # Older training runs used uniform completion weights.
     prior["train"].setdefault("first_token_weight", 1.0)
     prior["train"].setdefault("mixed_batches", False)
+    prior["train"].setdefault("guarded_selection", False)
+    prior["train"].setdefault("average_examples", False)
     prior["train"].setdefault("cheetah_port", None)
     current = config_to_dict(config)
     train_settings = current["train"]
@@ -469,7 +474,12 @@ def optimizer_step(
     tokens = sum(len(e.completion_ids) for e in batch) + (weight - 1) * len(batch)
     total = 0.0
     for example in batch:
-        loss = example_loss(model, example, device, first_token_weight=weight) / tokens
+        denominator = (
+            (len(example.completion_ids) + weight - 1) * len(batch)
+            if settings.average_examples
+            else tokens
+        )
+        loss = example_loss(model, example, device, first_token_weight=weight) / denominator
         loss.backward()
         total += float(loss.detach())
     torch.nn.utils.clip_grad_norm_(
@@ -548,6 +558,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     f"mixed_batches needs evidence, plan and citation objectives in {split}. "
                     "Re-export mixed SFT data and check validation_examples."
                 )
+    labels = selection.validation_records(report, validation) if settings.guarded_selection else {}
     accumulation = settings.grad_accumulation
     steps_per_epoch = math.ceil(len(train) / accumulation)
     total_steps = settings.max_steps or max(1, math.ceil(settings.epochs * steps_per_epoch))
@@ -566,6 +577,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         if checkpoint_path.is_file():
             checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         else:
+            if settings.guarded_selection:
+                raise TrainError("guarded_selection recovery requires the rolling checkpoint")
             legacy_adapter = settings.resume_from / ADAPTER_DIR
         previous_rows = recovery_rows(
             settings.resume_from, config, None if checkpoint is None else checkpoint["step"]
@@ -691,17 +704,27 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         )
         return run_dir, ok
 
-    if settings.evaluate_before:
+    initial: dict[str, Any] = {}
+    if settings.guarded_selection and checkpoint is not None:
+        initial = checkpoint["initial"]
+    elif settings.evaluate_before:
         baseline, losses = validation_losses(
             model, validation, device, mixed=settings.mixed_batches
         )
         if baseline is None or not math.isfinite(baseline):
             raise TrainError("evaluate_before requires a finite validation loss")
-        common["initial_validation_loss"] = baseline
+        initial["initial_validation_loss"] = baseline
         if losses:
-            common["initial_objective_losses"] = losses
-        print(json.dumps({"initial_validation_loss": baseline, "objectives": losses}), flush=True)
+            initial["initial_objective_losses"] = losses
+        if settings.guarded_selection:
+            initial["initial_decisions"] = selection.decisions(
+                model, tokenizer, device, validation, labels
+            )
+    if initial:
+        common.update(initial)
+        print(json.dumps(initial), flush=True)
 
+    best_key = None
     best: float | None = None
     best_step = None
     best_weights = None
@@ -709,13 +732,19 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     stale_checks = 0
     stop_reason = "step_limit"
     history = [
-        {k: row[k] for k in ("step", "validation_loss", "objective_losses") if k in row}
+        {
+            k: row[k]
+            for k in ("step", "validation_loss", "objective_losses", "decisions", "selection_key")
+            if k in row
+        }
         for row in previous_rows
         if "validation_loss" in row
     ]
     if history:
         scored = [row for row in history if row["validation_loss"] is not None]
-        best_row = min(scored, key=lambda row: row["validation_loss"]) if scored else history[-1]
+        rank_field = "selection_key" if settings.guarded_selection else "validation_loss"
+        best_row = min(scored, key=lambda row: row[rank_field]) if scored else history[-1]
+        best_key = best_row[rank_field]
         best_step, best = best_row["step"], best_row["validation_loss"]
         if settings.early_stopping_patience:
             stale_checks = previous_rows[history[-1]["step"] - 1]["checks_without_improvement"]
@@ -781,8 +810,16 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 measurement = {"step": step, "validation_loss": validation_loss}
                 if losses:
                     entry["objective_losses"] = measurement["objective_losses"] = losses
+                if settings.guarded_selection:
+                    decisions = selection.decisions(model, tokenizer, device, validation, labels)
+                    key = selection.selection_key(initial, decisions, losses)
+                    entry["decisions"] = measurement["decisions"] = decisions
+                    entry["selection_key"] = measurement["selection_key"] = key
+                else:
+                    key = validation_loss
                 history.append(measurement)
-                if validation_loss is None or best is None or validation_loss < best:
+                if key is None or best_key is None or key < best_key:
+                    best_key = key
                     best, best_step = validation_loss, step
                     model.save_pretrained(str(run_dir / ADAPTER_DIR))
                     if settings.checkpoint_every:
@@ -821,6 +858,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     {
                         "step": step,
                         "identity": identity,
+                        "initial": initial,
                         "adapter": best_weights if step == best_step else adapter_weights(model),
                         "best_adapter": best_weights,
                         "optimizer": optimizer.state_dict(),
@@ -831,6 +869,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             print(json.dumps(entry), flush=True)
             if stop_reason in ("validation_plateau", "time_limit"):
                 break
+    if settings.guarded_selection:
+        common["guard_passed"] = best_key[:2] == [0, 0]
     model.save_pretrained(str(run_dir / LAST_ADAPTER_DIR))
     write_json(
         run_dir / TRAIN_REPORT,

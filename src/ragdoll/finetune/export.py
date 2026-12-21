@@ -320,12 +320,23 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         raise ConfigError('export needs kind = "finetune" and an [export] section')
     settings = config.export
     train_dir: Path | None = None
+    guard_passed = None
     if settings.control:
         sft_dir = locate_sft_run(settings)
         base_dir = settings.base_model_dir or paths.reference_model_dir()
     else:
         train_dir = locate_train(settings)
         train = json.loads((train_dir / TRAIN_REPORT).read_text(encoding="utf-8"))
+        guard_passed = train.get("guard_passed")
+        if train.get("settings", {}).get("guarded_selection") and guard_passed is None:
+            raise ExportError(f"{train_dir}: missing guarded selection result")
+        if guard_passed is False:
+            if not settings.allow_failed_guard:
+                raise ExportError(
+                    "candidate failed guarded validation. For evaluation only, "
+                    "set export.allow_failed_guard=true"
+                )
+            print("Warning: candidate failed guarded validation. Evaluation only.", file=sys.stderr)
         adapter = train_dir / ADAPTER_DIR
         if not adapter.is_dir():
             raise ExportError(f"{train_dir} has no {ADAPTER_DIR}/")
@@ -391,6 +402,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
     )
     report = {
         "control": settings.control,
+        "guard_passed": guard_passed,
         "train_dir": None if train_dir is None else str(train_dir),
         "sft_dir": str(sft_dir),
         "dataset_version": sft.get("dataset_version"),

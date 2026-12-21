@@ -67,6 +67,198 @@ including the original warm-start setting and add
 `--set train.resume_from=/absolute/path/to/the/interrupted-run`.
 Do not rerun the fresh training wrapper to recover a checkpoint.
 
+## Mixed training with OpenCoder
+
+Start with the same base model, reference GGUF and published adapter as
+the [385-step run](#mixed-evidence-and-graph-training). Install the
+`code` extra for the Parquet import and use the pinned [OpenCoder files](CODE.md#code-traces-from-opencoder).
+Run these commands in the activated training environment.
+
+```bash
+python -m ragdoll.dataset.build configs/opc-sft-dataset.toml
+scripts/train_mixed.sh --guarded --set export.bf16_scratch_dir=/dev/shm
+```
+
+The example uses a large Linux tmpfs for the intermediate BF16 file.
+Omit that override on a machine with enough disk space. The wrapper
+accepts `--cheetah-port PORT` after `--guarded` and follows the
+[fresh-run reset rules](#fresh-training-and-cheetah). It never executes
+solutions. A prebuilt, validated OpenCoder run with the pinned version
+can be used directly, including on a training host without PyArrow.
+
+### Dataset and checkpoint selection
+
+The two curation steps keep the paired histories and add the following
+records in their original splits. No private histories enter training.
+
+| Source | Train | Validation |
+| --- | ---: | ---: |
+| Paired histories | 672 | 84 |
+| [v3 graph tasks](../configs/guarded-graph.toml) | 224 | 40 |
+| [OpenCoder](../configs/guarded-dataset.toml) | 80 | 16 |
+
+Each code split has equal numbers of tasks with and without relevant
+pitfalls. The original 140 history test records stay unchanged. This
+explains the single split-coverage warning about missing test traces.
+Graph and code tests come from their original datasets.
+
+[Guarded SFT](../configs/guarded-sft.toml) replays code once, including
+the query and stop plans. It preserves graph answers with complete
+retrieval and with the exact expected evidence. A 5% hash sample gets
+empty or unrelated retrieval negatives where available. Validation
+pairs each answerable graph prompt with the same question after removing
+its evidence. Identical replay and gold prompts are counted once. The
+two naturally unanswerable traces also contribute their distinct
+replayed and gold contexts. Code tasks receive no synthetic refusals.
+
+[Training](../configs/guarded-train.toml) starts a new optimizer on the
+36-hour adapter, with peak learning rate 0.000009 and first-token
+weight 2. Each of four examples contributes its own normalized loss,
+so a long Python completion has the same total weight as a short plan.
+The final batch wraps by one example into the next seeded permutation.
+
+Before training and at each validation check, the NF4 adapter generates
+greedily from the saved graph prompts (up to 128 new tokens). These
+checks use validation data only. The [selector](../src/ragdoll/finetune/selection.py)
+compares candidates in the following order, keeping the earlier step on a tie.
+
+1. Minimize the sum of increases over the starting model in gold answer
+   errors, false refusals and missed refusals. Each increase is counted
+   separately. A false refusal can also cost a correct answer.
+2. Minimize the largest increase beyond 0.02 nats per completion token
+   in gold, refusal, citation or graph-plan validation loss.
+3. Minimize mean relative loss over those four objectives, evidence,
+   code and code plans. Each denominator is the starting loss with a
+   0.02 floor. This gives each skill one vote.
+
+`guard_passed` requires zero on both of the first two criteria. If
+every checkpoint fails, export refuses the candidate by default.
+[guarded-export.toml](../configs/guarded-export.toml) explicitly sets
+`allow_failed_guard = true` for the experiment so that even a rejected
+checkpoint can be measured. Both reports record the failure. The
+starting adapter stays available separately.
+`train.json` reports the selected step's loss even if another step had
+a lower aggregate loss. Rolling recovery restores the original baseline.
+Generation before quantization can differ from GGUF inference, so
+always run the held-out gates before considering deployment.
+
+### ROCm results for the OpenCoder mix
+
+**Keep the published GGUF.** The new run recovered most of the v3
+gold-context deficit and solved many more programming tasks. Excessive
+refusals on evidence histories ruled out promotion.
+
+On 2026-12-21, dataset `20261221T101130Z-guarded-dataset`
+(`23184778d42c26c4`, seed 46) and SFT `20261221T101131Z-guarded-sft`
+produced 2,179 training examples (1,330,565 tokens) and 367 validation
+examples with no replay or length drops. The training counts were 672
+evidence reports, 669 graph plans, 538 graph citations, 60 refusals,
+160 code plans and 80 code answers.
+
+Run `20261221T101152Z-guarded-train` completed 545 NF4 LoRA steps in
+9,724 seconds on the 16 GB RX 7600 XT (PyTorch 2.14.0, ROCm 10.1,
+peak allocation 11.25 GiB). It reset the private training database
+and matched all 24 tokenizer samples. It used the published adapter
+`20261219T021611Z-agentic-long-train` and the working tree based on
+`82ea23d`. The breakdown below uses greedy validation generations
+from the training model and token-average losses.
+
+| Step | Gold correct | False refusals | Required refusals | Overall loss | Evidence loss | Code loss | Code plan loss |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 33/38 | 0 | 42/42 | 0.4799 | 1.0862 | 0.5823 | 0.1730 |
+| 182 | 29/38 | 2 | 42/42 | 0.1640 | 0.0348 | 0.3274 | 0.1308 |
+| 364 | 30/38 | 1 | 42/42 | 0.1391 | 0.0144 | 0.2332 | 0.0429 |
+| 545 | 30/38 | 1 | 42/42 | 0.1350 | 0.0085 | 0.2214 | 0.0408 |
+
+No checkpoint met the generated-answer criteria. Steps 364 and 545 tied
+on the first two criteria. Step 545 won on relative loss (0.6896 versus
+0.6927) and also had the lowest overall loss. Its gold, refusal,
+citation and planning losses were 0.2233, 0.0796, 0.2464 and 0.0938.
+All stayed within the loss allowance. The experiment changed several
+settings together and cannot isolate the effect of selection alone.
+
+Evaluation export `20261221T125358Z-guarded-export` recorded
+`guard_passed = false` and verified all 32 blocks, template, end-of-turn
+token and 24 parity samples. GGUF SHA-256
+`162a3ec14b6db16a4db9eb6773b001d47e5492f65ac5cd12738f67100cf7f740`.
+The matched control and trained exports use base `c202236`, llama.cpp
+`62e9a6c`, Q4_K_M and no importance matrix. The third-party reference
+is from `3885219b`. The [published model hash](#graph-regression-and-earlier-histories)
+was rechecked. All comparisons used identical record IDs and fixed
+prompt hashes. Planning can produce different contexts after a query.
+
+#### Graph and evidence results
+
+V3 run `20261221T130807Z-guarded-v3-eval` passed the two-point gate
+against the matched control, reference, published and previous mixed
+models on the original 200 gold and 193 planning cases. Nine missing
+cases count toward refusal decisions and have no answer keys.
+
+| Model | Gold answer | Planned answer | Planned citation recall | Planned citation precision |
+| --- | ---: | ---: | ---: | ---: |
+| Matched control | 59.69% | 44.02% | 41.12% | 97.34% |
+| Reference | 61.78% | 47.83% | 51.54% | 91.41% |
+| Published | 86.91% | 80.43% | 92.30% | 96.07% |
+| Mixed, 385 steps | 83.25% | 80.43% | 91.26% | 95.99% |
+| Guarded, 545 steps | 86.39% | 79.35% | 92.26% | 95.85% |
+
+The candidate answered 165/191 correctly with gold context and 146/184
+after planning. It refused one answerable gold question (previous mixed
+five, published zero). All 193 plans parsed, with zero query errors.
+Gold citation recall was 98.34% and precision was 100%.
+
+On the [paired histories](#paired-evidence-results),
+`20261221T130451Z-guarded-pairs-eval` matched 50/135 reports exactly
+and 13/70 complete pairs (7/20 source, 2/25 user and 4/25 revision).
+All five required refusals were correct. It also refused 52 answerable
+cases, leaving 88/140 correct decisions versus 111 published and 140
+previous mixed. Citation recall was 57.72% and precision 99.40%.
+The candidate passed against the control and reference, failed against
+published on decisions and recall, and failed against previous mixed.
+It refused all 140 closed-book prompts.
+
+Earlier histories run `20261221T133633Z-guarded-legacy-eval` matched
+0/28 reports with 10/30 correct decisions and 25% citation recall.
+It failed all four comparisons. The validation guard generated graph
+answers and measured evidence by completion loss. The low evidence loss
+did not predict these free-generation failures.
+
+#### OpenCoder functional results
+
+The first 32 test tasks of `d6b9403d8085cf65` each had two visible tests
+and at least one hidden test (103 assertions including 39 hidden).
+All models used `opc-sft-eval.toml`, 512 answer tokens and both modes.
+We rescored the saved predictions with the same [code scorer](CODE.md#learning-and-validation)
+for every model after finding unfenced Python among baseline answers.
+Each accepted answer ran in a separate offline Bubblewrap namespace
+with read-only Python 3.12 and libraries, no project or home mount,
+no child processes, and time and memory limits. Missing code failed all
+assertions. These results cover one small sample of educational tasks.
+
+| Model | Gold tasks passing all tests | Planned tasks passing all tests | Hidden assertions passed, gold / planned | Planned citation recall |
+| --- | ---: | ---: | ---: | ---: |
+| Matched control | 7/32 | 7/32 | 7/39 · 9/39 | 17.60% |
+| Reference | 2/32 | 3/32 | 2/39 · 3/39 | 23.80% |
+| Published | 3/32 | 2/32 | 4/39 · 2/39 | 24.74% |
+| Guarded | 29/32 | 28/32 | 36/39 · 35/39 | 39.43% |
+
+The candidate produced a compilable entry point in all 64 answers and
+passed 97/103 assertions with gold context and 94/103 after planning.
+The catalogue flagged no mistakes. The generic gate passed against
+the matched control and reference but failed against published on
+planned answer-key matches (28 versus 29) and refusal decisions
+(28 versus 30). Four planned responses included refusal language,
+three alongside code that passed every test. We retained both scores.
+
+Generation runs were `20261221T100420Z-guarded-code-agentic-1k-control-export`,
+`20261221T100658Z-guarded-code-reference`,
+`20261221T100941Z-guarded-code-agentic-long-export` and
+`20261221T133251Z-guarded-code-eval`. The corresponding functional reports
+are `20261221T101555Z-verified-agentic-1k-control-export`,
+`20261221T101557Z-verified-reference`,
+`20261221T101558Z-verified-agentic-long-export` and
+`20261221T133733Z-verified-eval`.
+
 ## Mixed evidence and graph training
 
 The [earlier evidence run](#paired-evidence-experiment) lost graph
@@ -405,8 +597,8 @@ therefore spend most of its loss on copying values and citations.
 times the weight of each subsequent token, including the end-of-turn
 token. The loss is divided by the total token weight across the optimizer
 batch. The setting applies to every training example, including plans in
-mixed datasets. The default is 1.0. Validation and checkpoint selection
-always use ordinary completion loss. Resuming requires the same weight.
+mixed datasets. The default is 1.0. Validation loss always uses ordinary completion weights. The guarded
+recipe also measures generated answers during checkpoint selection. Resuming requires the same weight.
 Older checkpoints imply 1.0.
 
 Run `20261221T033855Z-contrast-train` initialized a fresh optimizer on the

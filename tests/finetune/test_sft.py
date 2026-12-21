@@ -326,3 +326,55 @@ def test_mixed_recipe_preserves_test_and_exports_each_objective(monkeypatch, tmp
         assert ("refusal" in objectives) == (split == "train")
         assert all(row["objective"] == "plan" for row in rows if row["kind"] == "plan")
         assert all(row["split"] == split for row in rows)
+
+
+def test_validation_pairs_are_exact_and_code_is_separate():
+    from ragdoll.config import ImportConfig, load_run_config
+    from ragdoll.dataset.importers import import_records
+    from ragdoll.dataset.select import stratum
+
+    config = load_run_config(paths.REPO_ROOT / "configs" / "guarded-sft.toml")
+    trace = next(
+        r
+        for r in read_records(paths.REPO_ROOT / "datasets" / "agentic-1k-v3" / "validation.jsonl")
+        if r.trace and r.answerable and r.id.startswith("wd.")
+    )
+    code, _ = import_records(
+        ImportConfig(
+            format="opc-sft",
+            path=SAMPLE.with_name("opc-sft-sample.jsonl"),
+            pitfalls=paths.REPO_ROOT / "examples" / "pitfalls" / "python-pitfalls.json",
+        )
+    )
+    assert {stratum(r) for r in code} == {"code:pitfall", "code:plain"}
+    tokenizer = CharTokenizer()
+    for split in ("train", "validation"):
+        rows = []
+        report = sft.export_steps(
+            [replace(trace, split=split), replace(code[0], split=split)],
+            tokenizer,
+            config.retrieval,
+            config.planning,
+            replace(config.sft, empty_context_share=1.0, max_tokens=30000),
+            rows.append,
+        )
+        assert not report["left_out"]
+        assert [r["objective"] for r in rows if r["record"] == code[0].id] == [
+            "code_plan",
+            "code_plan",
+            "code",
+        ]
+        gold = [r for r in rows if r["objective"] == "gold"]
+        if split == "train":
+            assert not gold
+            continue
+        (positive,) = gold
+        (negative,) = [r for r in rows if r["objective"] == "refusal"]
+        assert decode(positive["prompt_ids"]) == tokenizer.render_prompt(
+            trace.prompt_messages(), enable_thinking=False
+        )
+        assert sum(r["prompt_ids"] == positive["prompt_ids"] for r in rows) == 1
+        assert decode(negative["prompt_ids"]) == tokenizer.render_prompt(
+            build_messages(trace.question, sft.EMPTY_CONTEXT), enable_thinking=False
+        )
+        assert decode(negative["completion_ids"]) == NOT_IN_CONTEXT + tokenizer.eos_token

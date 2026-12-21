@@ -60,6 +60,9 @@ STRATUM_SHARES: dict[str, float] = {
     "kqapro:count": 0.01,
 }
 
+# Separate weights keep the published graph-only allocation unchanged.
+CODE_SHARES = {"code:pitfall": 0.5, "code:plain": 0.5}
+
 #: KQA Pro question kind by the program's last KoPL function.
 KQAPRO_KINDS = {
     "QueryAttr": "attribute",
@@ -77,6 +80,8 @@ KQAPRO_KINDS = {
 def stratum(record: Record) -> str:
     """The stratum of ``record`` (keys of :data:`STRATUM_SHARES`, or ``other:<task>``)."""
     generator = record.provenance.generator
+    if record.trace is not None and record.trace.pattern == "code":
+        return "code:pitfall" if record.provenance.params.get("pitfalls") else "code:plain"
     if generator == WORLDS:
         kind = record.trace.pattern if record.trace is not None else record.task_type
         return f"worlds:{kind}"
@@ -152,7 +157,8 @@ def select_records(
         strata: dict[str, list[Record]] = defaultdict(list)
         for record in pool:
             strata[stratum(record)].append(record)
-        weights = {k: STRATUM_SHARES[k] for k in strata if k in STRATUM_SHARES}
+        shares = STRATUM_SHARES | CODE_SHARES
+        weights = {k: shares[k] for k in strata if k in shares}
         quotas = apportion(min(targets[split], len(pool)), weights)
         missing = 0
         for key, quota in quotas.items():
@@ -175,6 +181,7 @@ def select_records(
             split: {k: v for (s, k), v in sorted(counts.items()) if s == split} for split in SPLITS
         },
         "shortfalls": shortfalls,
-        "stratum_shares": STRATUM_SHARES,
+        "stratum_shares": STRATUM_SHARES
+        | {k: v for k, v in CODE_SHARES.items() if any(kind == k for _, kind in counts)},
     }
     return kept, summary

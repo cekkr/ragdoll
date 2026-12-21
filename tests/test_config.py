@@ -586,3 +586,39 @@ def test_bad_training_reset_and_mix_settings(setting):
         run_config_from_dict(
             {"name": "mixed", "kind": "finetune", "train": {"sft_run": "s", **setting}}
         )
+
+
+def test_guarded_config_requires_compatible_selection_settings():
+    from ragdoll.config import ExpandConfig, TrainConfig
+
+    assert ExpandConfig(pool_run="code", pool_version="abc").pool_dir is None
+    with pytest.raises(ConfigError, match="pool_dir"):
+        ExpandConfig(pool_run="code", pool_dir=Path("."), pool_version="abc")
+    with pytest.raises(ConfigError, match="pool_dir"):
+        ExpandConfig(pool_version="abc")
+    settings = {
+        "sft_run": "s",
+        "guarded_selection": True,
+        "mixed_batches": True,
+        "evaluate_before": True,
+        "checkpoint_every": 10,
+    }
+    TrainConfig(**settings)
+    for bad in (
+        {"mixed_batches": False},
+        {"evaluate_before": False},
+        {"checkpoint_every": 0},
+        {"early_stopping_patience": 1},
+        {"validation_examples": 10},
+    ):
+        with pytest.raises(ConfigError, match="guarded_selection"):
+            TrainConfig(**(settings | bad))
+
+
+def test_eval_code_wrapper_requires_explicit_execution(tmp_path):
+    settings = {"dataset_dir": str(tmp_path), "code_python": str(tmp_path / "container")}
+    config = {"name": "code", "kind": "eval", "eval": settings}
+    with pytest.raises(ConfigError, match="execute_code"):
+        run_config_from_dict(config)
+    settings["execute_code"] = True
+    assert run_config_from_dict(config).eval.code_python == tmp_path / "container"

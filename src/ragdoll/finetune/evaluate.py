@@ -100,6 +100,7 @@ def code_scorer(settings: EvalConfig) -> CodeScoreFn | None:
             answer,
             execute=settings.execute_code,
             timeout=settings.code_timeout,
+            python=str(settings.code_python) if settings.code_python is not None else None,
             catalogue=catalogue,
         )
 
@@ -365,6 +366,8 @@ def format_table(metrics: dict[str, dict[str, dict[str, Any]]]) -> str:
         "found_expected",
         "parametric_leak",
     )
+    if any(groups["all"].get("code_entry_point") is not None for groups in metrics.values()):
+        columns += ("code_entry_point", "pitfall_free", "tests_passed", "code_correct")
     if "paired_exact" in metrics.get(WITH_CONTEXT, {}).get("all", {}):
         columns += ("paired_exact",)
     header = f"{'mode':<13}{'task':<14}" + "".join(f"{c[:12]:>13}" for c in columns)

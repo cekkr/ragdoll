@@ -1,0 +1,16 @@
+# Keep all evidence pairs and the original evidence test split. Only sample
+# train and validation graph traces from the version-pinned release.
+name = "guarded-graph"
+kind = "dataset"
+seed = 46
+
+[curate]
+base_run = "contrast-dataset"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+
+[curate.expand]
+pool_dir = "../datasets/agentic-1k-v3"
+pool_version = "e7e3ae1ef2c8bd46"
+train_records = 224
+validation_records = 40
+patterns = ["known", "chain", "compare", "missing", "conflict", "inverse", "lookup", "procedure", "decomposed"]

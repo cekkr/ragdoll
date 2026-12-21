@@ -88,3 +88,20 @@ def test_gate_cli_exit_codes(tmp_path, capsys):
     assert compare.main([a, b, "--gate", "--tolerance", "0.3"]) == 0
     assert compare.main([a, b, "--gate", "--gate-metric", "query_errors"]) == 0
     assert compare.main([a, b, "--gate", "--tolerance", "-1"]) == 2
+
+
+def test_code_gate_requires_functional_coverage_when_measured():
+    from ragdoll.finetune.compare import gate
+
+    def metrics(values):
+        return {
+            "dataset": {"dataset_version": "v", "split": "test"},
+            "metrics": {"planned": {"all": values}},
+        }
+
+    baseline = metrics({"code_entry_point": 0.9, "code_correct": 0.5})
+    candidate = metrics({"code_entry_point": 0.7, "answer_correct": 1})
+    failures = gate(baseline, candidate)
+    assert len(failures) == 2
+    assert "code_entry_point" in failures[0] and "code_correct" in failures[1]
+    assert gate(metrics({"code_correct": None}), candidate) == []

@@ -1,0 +1,17 @@
+name = "guarded-sft"
+kind = "finetune"
+seed = 46
+
+[sft]
+dataset_run = "guarded-dataset"
+retrieved_answers = true
+gold_answers = true
+validation_pairs = true
+empty_context_share = 0.05
+empty_context_kinds = ["empty_retrieval", "unrelated_context"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

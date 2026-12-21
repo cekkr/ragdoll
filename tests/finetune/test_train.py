@@ -418,7 +418,8 @@ def test_validation_subset_is_fixed_by_key():
 
 
 @pytest.mark.parametrize("weight", [1.0, 6.0])
-def test_first_token_weight_matches_explicit_completion_gradient(weight):
+@pytest.mark.parametrize("average", [False, True])
+def test_first_token_weight_matches_explicit_completion_gradient(weight, average):
     from types import SimpleNamespace
 
     from ragdoll.config import TrainConfig
@@ -435,6 +436,9 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight):
         before[[1, 2, 3, 4, 5]], torch.tensor([2, 3, 6, 5, 6]), reduction="none"
     )
     weights = torch.tensor([weight, 1, 1, weight, 1])
+    if average:
+        weights[:3] /= weights[:3].sum()
+        weights[3:] /= weights[3:].sum()
     expected = (per_token * weights).sum() / weights.sum()
     expected.backward()
     assert train.evaluate_loss(model, batch, "cpu") == pytest.approx(
@@ -442,7 +446,9 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight):
     )
     optimizer = torch.optim.SGD(model.parameters(), lr=1.0)
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
-    settings = TrainConfig(sft_run="tiny", first_token_weight=weight, max_grad_norm=10)
+    settings = TrainConfig(
+        sft_run="tiny", first_token_weight=weight, max_grad_norm=10, average_examples=average
+    )
     result = train.optimizer_step(model, batch, optimizer, scheduler, settings, "cpu")
     assert result == pytest.approx(expected.item())
     torch.testing.assert_close(model.weight, before - before.grad)
@@ -575,3 +581,62 @@ def test_training_stops_before_model_on_failed_reset(setup, monkeypatch, tmp_pat
     )
     with pytest.raises(train.GraphStoreError, match="RESET_DB"):
         train.run(config(tmp_path, source, base, max_steps=1))
+
+
+def test_guarded_resume_keeps_initial_decisions_and_selected_weights(
+    setup, tmp_path, resets, monkeypatch
+):
+    base, tokenizer = setup
+    source = tiny_sft(tmp_path / "sft", tokenizer)
+    for split in ("train", "validation"):
+        path = source / sft_file(split)
+        row = json.loads(path.read_text().splitlines()[0])
+        path.write_text(
+            "".join(
+                json.dumps(row | {"objective": name}) + "\n" for name in train.selection.OBJECTIVES
+            )
+        )
+    monkeypatch.setattr(train.selection, "validation_records", lambda *args: {})
+    stats = iter([0, 0, 1, 1])
+
+    def decisions(*args):
+        return {"gold_errors": next(stats), "false_refusals": 0, "missed_refusals": 0}
+
+    monkeypatch.setattr(train.selection, "decisions", decisions)
+    losses = iter([0.3, 0.2, 0.1, 0.05])
+
+    def validation(*args, **kwargs):
+        loss = next(losses)
+        return loss, dict.fromkeys(train.selection.OBJECTIVES, loss)
+
+    monkeypatch.setattr(train, "validation_losses", validation)
+    opts = {
+        "mixed_batches": True,
+        "evaluate_before": True,
+        "guarded_selection": True,
+        "eval_every": 1,
+        "max_steps": 3,
+        "checkpoint_every": 1,
+    }
+    original = train.optimizer_step
+
+    def interrupt(model, batch, optimizer, scheduler, settings, device):
+        if scheduler.last_epoch == 2:
+            raise train.TrainError("interrupt")
+        return original(model, batch, optimizer, scheduler, settings, device)
+
+    monkeypatch.setattr(train, "optimizer_step", interrupt)
+    with pytest.raises(train.TrainError, match="interrupt"):
+        train.run(config(tmp_path, source, base, **opts))
+    first = resets[0][1]
+    monkeypatch.setattr(train, "optimizer_step", original)
+    run, ok = train.run(
+        config(tmp_path, source, base, name="continue", resume_from=str(first), **opts)
+    )
+    assert ok and len(resets) == 1
+    result = json.loads((run / train.TRAIN_REPORT).read_text())
+    assert result["guard_passed"] and result["initial_validation_loss"] == 0.3
+    assert result["best_step"] == 1 and result["best_validation_loss"] == 0.2
+    assert result["validation_history"][-1]["validation_loss"] == 0.05
+    weights = Path(train.ADAPTER_DIR) / "adapter_model.safetensors"
+    assert (run / weights).read_bytes() == (first / weights).read_bytes()

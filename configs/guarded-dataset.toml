@@ -1,0 +1,14 @@
+name = "guarded-dataset"
+kind = "dataset"
+seed = 46
+
+[curate]
+base_run = "guarded-graph"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0", "MIT"]
+
+[curate.expand]
+pool_run = "opc-sft-dataset"
+pool_version = "d6b9403d8085cf65"
+patterns = ["code"]
+train_records = 80
+validation_records = 16

@@ -41,12 +41,13 @@ loss. See the [roadmap](ROADMAP.md) and [contributor reference](AGENTS.md).
 
 ## Latest ROCm results
 
-The [385-step mixed experiment](docs/FINETUNE.md#mixed-evidence-and-graph-training)
-restored plan validity from 91.19% to 100% and raised planned citation
-recall from 89.18% to 91.26% (published model 92.30%).
-It matched 45 of 70 evidence pairs, down from 55 in the evidence-only
-run. With evidence supplied, v3 answer accuracy fell from the published
-86.91% to 83.25%. The mixed model remains experimental.
+The [545-step mixed experiment](docs/FINETUNE.md#rocm-results-for-the-opencoder-mix)
+added OpenCoder and checked generated gold answers and refusals during
+checkpoint selection. V3 gold accuracy recovered from 83.25% to 86.39%
+(published 86.91%). False refusals fell from five to one. The candidate
+passed all tests on 28 of 32 planned programming tasks, up from two for
+the published model. It refused 52 answerable evidence questions and
+failed the validation guard. **The published model stays in place.**
 
 For a fresh run, see the [training wrapper](scripts/train_mixed.sh)
 and [cheetah reset rules](docs/FINETUNE.md#fresh-training-and-cheetah).

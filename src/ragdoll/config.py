@@ -481,8 +481,8 @@ class PitfallConfig:
 class ExpandConfig:
     """Add stratified train and validation records from a verified candidate pool."""
 
-    pool_dir: Path
-    pool_version: str
+    pool_dir: Path | None = None
+    pool_version: str = ""
     multiplier: int = 3
     #: Add this many records to each split instead of ``multiplier`` (set either or both;
     #: an unset one adds none).
@@ -493,8 +493,13 @@ class ExpandConfig:
     #: Only pool records whose selection stratum (``ragdoll.dataset.select.stratum``) starts
     #: with one of these, e.g. ``"kqapro:"``.
     strata: tuple[str, ...] = ()
+    pool_run: str | None = None
 
     def __post_init__(self) -> None:
+        _check(
+            (self.pool_dir is None) != (self.pool_run is None) and self.pool_run != "",
+            "curate.expand: set exactly one of pool_dir and pool_run",
+        )
         _check(bool(self.pool_version), "curate.expand.pool_version must not be empty")
         _check(self.multiplier >= 2, "curate.expand.multiplier must be >= 2")
         for key in ("train_records", "validation_records"):
@@ -622,6 +627,8 @@ class SftConfig:
     retrieved_answers: bool = False
     #: Add distinct answers with the complete expected evidence of train traces.
     gold_answers: bool = False
+    #: English graph questions with full evidence and with evidence removed.
+    validation_pairs: bool = False
     #: Share of train questions (by id hash) that also get refusals with no or empty context.
     empty_context_share: float = 0.0
     #: Which of those refusals: ``closed_book`` (no context, ``I do not know.``),
@@ -709,6 +716,10 @@ class TrainConfig:
     first_token_weight: float = 1.0
     #: Spread examples for each SFT objective across the epoch.
     mixed_batches: bool = False
+    #: Bound long completions' influence by averaging per example.
+    average_examples: bool = False
+    #: Compare generated graph answers and refusals against the initial model.
+    guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
     #: Otherwise start a private server for the reset.
     cheetah_port: int | None = None
@@ -728,6 +739,16 @@ class TrainConfig:
             self.validation_examples is None or self.validation_examples >= 1,
             "train.validation_examples must be >= 1",
         )
+        if self.guarded_selection:
+            _check(
+                self.mixed_batches
+                and self.evaluate_before
+                and self.checkpoint_every > 0
+                and self.validation_examples is None
+                and not self.early_stopping_patience,
+                "train.guarded_selection requires mixed_batches, evaluate_before, checkpoint_every "
+                "and full validation without loss-based early stopping",
+            )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
         _check(
             self.cheetah_port is None or 0 < self.cheetah_port < 65536,
@@ -796,9 +817,12 @@ class ExportConfig:
     #: Calibration chunks of ``imatrix_ctx`` tokens.
     imatrix_chunks: int = 128
     imatrix_ctx: int = 512
+    #: Permit evaluation of a candidate that failed guarded validation.
+    allow_failed_guard: bool = False
 
     def __post_init__(self) -> None:
         if self.control:
+            _check(not self.allow_failed_guard, "export.allow_failed_guard requires a training run")
             _check(
                 self.train_dir is None and self.train_run is None,
                 "export: control = true takes no train_dir / train_run",
@@ -844,6 +868,8 @@ class EvalConfig:
     execute_code: bool = False
     #: Seconds one answer's test run may take.
     code_timeout: float = 10.0
+    #: Optional Python-compatible executable, e.g. a trusted isolation wrapper.
+    code_python: Path | None = None
     #: Pitfall catalogue: score ``pitfall_free`` (no catalogued mistake in the answer's code).
     pitfalls: Path | None = None
 
@@ -851,6 +877,10 @@ class EvalConfig:
         _check(
             (self.dataset_dir is None) != (self.dataset_run is None),
             "eval: set exactly one of dataset_dir and dataset_run",
+        )
+        _check(
+            self.code_python is None or self.execute_code,
+            "eval.code_python requires explicit eval.execute_code",
         )
         _check(0 < self.code_timeout <= 300, "eval.code_timeout must be in (0, 300]")
         _check(self.split in SPLITS, f"eval.split must be one of {SPLITS}")

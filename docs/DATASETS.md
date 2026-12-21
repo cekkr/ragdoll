@@ -157,7 +157,11 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 ## Expanding an existing dataset
 
 `[curate.expand]` draws additional train and validation records from a validated
-candidate pool. Pin `pool_dir`, `pool_version` and the desired `multiplier`.
+candidate pool. Set either `pool_dir` or `pool_run` (latest named run).
+Pin `pool_version` even with a named run. Selection checks the manifest and
+split hashes before sampling. The [OpenCoder mix](FINETUNE.md#mixed-training-with-opencoder)
+draws equal shares of code traces with and without relevant pitfalls.
+Set `multiplier` for proportional growth.
 The curator verifies the SHA-256 of both pool inputs and preserves existing
 record IDs, questions and splits. It excludes existing IDs, duplicate base
 questions, conflicting leakage groups and MuSiQue twins. The same source and

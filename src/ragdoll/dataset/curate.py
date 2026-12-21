@@ -377,7 +377,7 @@ def expand_patches(
     records: Sequence[Record], config: ExpandConfig, seed: int
 ) -> tuple[list[Patch], dict[str, Any]]:
     """Select additions while preserving base records and candidate split assignments."""
-    pool = locate_dataset(config.pool_dir, None)
+    pool = locate_dataset(config.pool_dir, config.pool_run)
     manifest = load_manifest(pool)
     if manifest.get("dataset_version") != config.pool_version:
         raise PatchError(f"{pool}: expected pool dataset version {config.pool_version}")

@@ -240,6 +240,8 @@ def empty_context_steps(
 
 def objective(record: Record, kind: str) -> str:
     """Classify a step before tokenization. Never infer the task from model text."""
+    if record.trace is not None and record.trace.pattern == "code" and kind != "refusal":
+        return "code_plan" if kind == "plan" else "code"
     if kind == "plan":
         return "plan"
     if kind == "refusal":
@@ -273,22 +275,40 @@ def export_steps(
             counts["left_out_records"] += 1
             continue
         steps: list[tuple[dict[str, Any], str | None]] = [(step, None) for step in replay.steps]
-        alternatives = {
-            "retrieved_answers": retrieved_answer(record, retrieval, tokenizer)
-            if settings.retrieved_answers
-            else None,
-            "gold_answers": gold_answer(record) if settings.gold_answers else None,
-        }
-        for source, alternative in alternatives.items():
-            if alternative is not None and all(alternative != step for step, _ in steps):
-                steps.append((alternative, source))
-        if record.question not in refused:
-            extra = empty_context_steps(
-                record, settings.empty_context_share, settings.empty_context_kinds
-            )
-            if extra:
-                refused.add(record.question)
-            steps += [(step, "empty_context") for step in extra]
+        code = record.trace is not None and record.trace.pattern == "code"
+        if settings.validation_pairs and record.split == "validation" and record.trace and not code:
+            gold = {"kind": "answer", "messages": record.prompt_messages(), "target": record.answer}
+            # Label identical replay prompts once. Preserve distinct planner contexts.
+            steps = [(step, source) for step, source in steps if step != gold]
+            steps.append((gold, "gold_validation"))
+            if record.answerable:
+                steps.append(
+                    (
+                        {
+                            "kind": "refusal",
+                            "messages": build_messages(record.question, EMPTY_CONTEXT),
+                            "target": NOT_IN_CONTEXT,
+                        },
+                        "empty_validation",
+                    )
+                )
+        if not code:
+            alternatives = {
+                "retrieved_answers": retrieved_answer(record, retrieval, tokenizer)
+                if settings.retrieved_answers
+                else None,
+                "gold_answers": gold_answer(record) if settings.gold_answers else None,
+            }
+            for source, alternative in alternatives.items():
+                if alternative is not None and all(alternative != step for step, _ in steps):
+                    steps.append((alternative, source))
+            if record.question not in refused:
+                extra = empty_context_steps(
+                    record, settings.empty_context_share, settings.empty_context_kinds
+                )
+                if extra:
+                    refused.add(record.question)
+                steps += [(step, "empty_context") for step in extra]
         for number, (step, source) in enumerate(steps):
             ids = tokenize_step(step, tokenizer)
             total = len(ids.prompt_ids) + len(ids.completion_ids)
@@ -305,7 +325,9 @@ def export_steps(
                     "split": record.split,
                     "step": number,
                     "kind": step["kind"],
-                    "objective": objective(record, step["kind"]),
+                    "objective": "gold"
+                    if source == "gold_validation" and record.answerable
+                    else objective(record, step["kind"]),
                     "prompt_ids": ids.prompt_ids,
                     "completion_ids": ids.completion_ids,
                 }
@@ -401,6 +423,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "max_tokens": settings.max_tokens,
             "retrieved_answers": settings.retrieved_answers,
             "gold_answers": settings.gold_answers,
+            "validation_pairs": settings.validation_pairs,
             "empty_context_share": settings.empty_context_share,
             "empty_context_kinds": list(settings.empty_context_kinds),
             "retrieval": config_to_dict(config)["retrieval"],

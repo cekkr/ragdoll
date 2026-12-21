@@ -1,0 +1,9 @@
+name = "guarded-export"
+kind = "finetune"
+seed = 46
+
+[export]
+train_run = "guarded-train"
+# This experiment evaluates the best trained candidate even when all
+# checkpoints regress. Always inspect guard_passed before using the GGUF.
+allow_failed_guard = true

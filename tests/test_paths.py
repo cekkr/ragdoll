@@ -71,7 +71,8 @@ def test_env_overrides(monkeypatch, tmp_path: Path):
     assert paths.runs_dir() == (tmp_path / "runs").resolve()
 
 
-def test_mixed_script_keeps_the_reset_target_separate_from_export(tmp_path, monkeypatch):
+@pytest.mark.parametrize("recipe", ["mixed", "guarded"])
+def test_mixed_script_keeps_the_reset_target_separate_from_export(tmp_path, monkeypatch, recipe):
     import os
     import subprocess
 
@@ -87,6 +88,7 @@ def test_mixed_script_keeps_the_reset_target_separate_from_export(tmp_path, monk
         [
             "bash",
             str(SCRIPT.with_name("train_mixed.sh")),
+            *(["--guarded"] if recipe == "guarded" else []),
             "--cheetah-port",
             "4500",
             "--set",
@@ -96,8 +98,10 @@ def test_mixed_script_keeps_the_reset_target_separate_from_export(tmp_path, monk
     )
     assert result.returncode == 2
     commands = calls.read_text().splitlines()
-    assert len(commands) == 4
+    if recipe == "guarded":
+        assert commands[1] == "-m ragdoll.dataset.curate configs/guarded-graph.toml"
+    assert len(commands) == (5 if recipe == "guarded" else 4)
     assert (
         commands[-1]
-        == "-m ragdoll.finetune.train configs/mixed-train.toml --set train.cheetah_port=4500"
+        == f"-m ragdoll.finetune.train configs/{recipe}-train.toml --set train.cheetah_port=4500"
     )

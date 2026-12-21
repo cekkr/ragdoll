@@ -56,6 +56,7 @@ can be compared against them.
 
 from __future__ import annotations
 
+import ast
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -118,6 +119,7 @@ class Score:
     #: whether it passes all of them, and whether it makes no catalogued mistake.
     tests_passed: float | None = None
     code_correct: bool | None = None
+    code_entry_point: bool | None = None
     pitfall_free: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -285,6 +287,7 @@ METRIC_FIELDS = (
     "parametric_leak",
     "tests_passed",
     "code_correct",
+    "code_entry_point",
     "pitfall_free",
 )
 
@@ -307,12 +310,14 @@ def score_code(
     *,
     execute: bool = False,
     timeout: float = 10.0,
+    python: str | None = None,
     catalogue: Sequence[Pitfall] = (),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Code scores of ``answer`` for a ``code`` trace record, and their details.
 
-    With ``execute`` the answer's Python (its fenced blocks, :func:`ragdoll.code.python_code`)
-    runs against every test of the record (:func:`ragdoll.code.run_tests`: this
+    Prefer fenced Python. Also accept an entire plain Python answer if
+    it compiles and defines the requested top-level function. With
+    ``execute``, that Python runs against every test of the record (:func:`ragdoll.code.run_tests`: this
     executes model output); an answer without code passes none. With a
     ``catalogue``, ``pitfall_free`` says whether that code makes none of its mistakes.
     Returns ``({}, {})`` for other records.
@@ -321,10 +326,27 @@ def score_code(
         return {}, {}
     fields: dict[str, Any] = {}
     details: dict[str, Any] = {}
-    code = python_code(answer)
+    fenced = python_code(answer)
+    code = fenced if fenced is not None else answer
+    # Compile without running. ast.parse alone accepts e.g. top-level return.
+    try:
+        tree = ast.parse(code)
+        compile(tree, "<answer>", "exec")
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        fields["code_entry_point"] = False
+    else:
+        fields["code_entry_point"] = any(
+            isinstance(node, ast.FunctionDef)
+            and node.name == record.provenance.params.get("entry_point")
+            for node in tree.body
+        )
+    if fenced is None and not fields["code_entry_point"]:
+        code = None
+    if code:
+        details["format"] = "fenced" if fenced is not None else "plain"
     tests = code_tests(record)
     if execute and tests:
-        run = run_tests(code, tests, timeout=timeout) if code else None
+        run = run_tests(code, tests, timeout=timeout, python=python) if code else None
         fields["tests_passed"] = run.share if run is not None else 0.0
         fields["code_correct"] = run is not None and run.all_passed
         details["tests"] = run.to_dict() if run is not None else {"error": "no code"}

@@ -11,7 +11,7 @@ ragdoll follows the same split for programming as for facts. The weights learn h
 | Code harness | [`ragdoll.code`](../src/ragdoll/code.py) | Reads fenced code from answers. Optionally runs it against `assert` tests in a child Python. This is not a sandbox. |
 | Interception | [`ragdoll.engine.answer`](../src/ragdoll/engine/answer.py) with `[pitfalls] check` | Checks the code in each answer against the catalogue. On a hit, the engine adds the pitfall's facts to the context and asks for a revision. |
 | Production learning | `python -m ragdoll.engine.pitfalls add`, request worklist reason `pitfall` | Grows the catalogue from reviewed failures |
-| Scoring | `ragdoll.finetune.metrics.score_code`, `[eval] execute_code`, `[eval] pitfalls` | `tests_passed`, `code_correct` (opt-in execution) and `pitfall_free` |
+| Scoring | `ragdoll.finetune.metrics.score_code`, `[eval] execute_code`, `[eval] pitfalls` | `tests_passed`, `code_correct` (opt-in execution) plus `code_entry_point` and `pitfall_free` |
 
 ## The pitfall catalogue
 
@@ -58,10 +58,42 @@ Leakage groups join tasks that share a function name or the same instruction tex
 
 Verified 2026-12-21: `configs/opc-sft-dataset.toml` (5,000 sampled tasks) gave 4,944 code traces (train 3,240, validation 647, test 1,057) in about 15 s, with validation clean (0 errors, 0 warnings), dataset `d6b9403d8085cf65` (~33 MB). The tasks lost to the checks were: 21 examples too long, 7 without an entry point, 3 code too long, and 25 with a catalogued mistake in the reference solution. 1,361 traces look up one or two pitfalls (`sort returns none` 534, `none equality` 216, list changed during iteration 211, and others). `configs/opc-sft-render.toml` replays every trace: 9,720 / 1,941 / 3,171 training steps. Scanning all 118,278 reference solutions (text only, not run) found a catalogued mistake in 742. These were mostly `== None` (197), mutable defaults (172), `is` with a literal, bare `except`, `type(x) ==` and float equality.
 
-No model has been evaluated or trained on these traces yet. To run `configs/opc-sft-eval.toml`:
+### Learning and validation
 
-- `pitfall_free` (static) is scored by default.
-- `--set eval.execute_code=true` also runs each answer against every visible and hidden test (`tests_passed`, `code_correct`). This executes model output.
+The [mixed training run](FINETUNE.md#mixed-training-with-opencoder)
+uses 80 train and 16 validation tasks from this version, with equal
+numbers of plain and pitfall tasks. Each contributes two planning steps
+and a cited answer. The assertion list in provenance is for evaluation.
+Only the example calls chosen by the importer appear in the graph.
+
+For code evaluation, read the metrics in this order.
+
+- `code_correct` measures the fraction of tasks passing **all** assertions.
+  `tests_passed` averages the fraction passed per task. Missing code scores
+  zero on both. Both require explicit execution.
+- `code_entry_point` checks for the requested top-level function in
+  compilable Python without running it. Evaluation takes the Python
+  fences first. It also accepts an unfenced answer if the entire response
+  compiles and defines that function. It never repairs or trims prose.
+- `pitfall_free` checks extracted code against the catalogue and excludes
+  answers without code. Always check its denominator.
+- General `answer_correct` checks the function-name answer key. A stub
+  or quoted signature can satisfy it. Use the functional scores to
+  judge whether a solution works.
+
+`configs/opc-sft-eval.toml` enables static checks. For an explicitly
+authorized functional evaluation on an isolated machine, use a trusted
+Python-compatible wrapper. It receives `-I -c` and the test runner,
+reads JSON from stdin and must return the runner's output. Point
+`eval.code_python` at an absolute executable path. Failure to start that
+executable never falls back to local execution.
+
+```bash
+python -m ragdoll.finetune.evaluate configs/opc-sft-eval.toml \
+  --set inference.gguf_run=guarded-export --set eval.limit=32 \
+  --set inference.max_tokens=512 --set eval.execute_code=true \
+  --set eval.code_python=/absolute/path/to/isolated-python
+```
 
 ## Running code (`ragdoll.code`)
 
