@@ -13,6 +13,10 @@ the graph lacks, or the real-world value where the graph holds another one.
   came from the model, not from the graph. Integers up to
   :data:`MAX_FREE_INTEGER` are allowed (counts and step numbers).
 
+Code (fenced blocks and inline `code` spans) is not checked: it is the model's skill, and its
+identifiers are not claims about the graph (the prose around the code is
+checked like any answer). Citations inside code are not read either.
+
 A refusal (it starts with :data:`~ragdoll.context.NOT_IN_CONTEXT` or
 :data:`~ragdoll.context.DO_NOT_KNOW`) is checked the same way after its first
 sentence, so "not in the context, but X is Y" cannot smuggle in a remembered
@@ -30,11 +34,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+from ragdoll.code import strip_code
 from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle, extract_citations
 from ragdoll.knowledge import Chunk, Fact, Procedure
 
 #: Version of the checks; recorded with every enforced answer.
-GROUNDING_VERSION = "2"
+#: 3: code (fenced blocks, inline spans) is not checked.
+GROUNDING_VERSION = "3"
 #: Integers up to this value need no support (counts, step numbers, list positions).
 MAX_FREE_INTEGER = 12
 
@@ -140,7 +146,7 @@ def grounding_problems(answer: str, bundle: ContextBundle | None, question: str)
     if not refusal and not valid:
         problems.append("no citation of the context")
     allowed = " ".join([question, *(item_texts(bundle, valid) if bundle is not None else [])])
-    extra = unsupported(text, allowed)
+    extra = unsupported(strip_code(text), allowed)
     if extra:
         problems.append(f"names or numbers not in the question or cited items: {extra}")
     return problems

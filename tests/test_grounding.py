@@ -81,3 +81,14 @@ def test_echoed_sub_questions_possessives_and_elisions_are_not_flagged():
     assert unsupported("Wilson led it.", "Jim Wilson's team") == []
     assert unsupported("San Pietro in Ciel d'Oro.", "san pietro in ciel d'oro") == []
     assert unsupported("Based on it, Rome.", "it") == ["Rome"]
+
+
+def test_code_is_not_checked_but_the_prose_around_it_is():
+    fact = a_fact()
+    context = bundle(fact.id)
+    code = "```python\ndef Total(Values):\n    return sum(Values[0:1999])\n```"
+    answer = f"{code}\nIt uses `Counter` from the context [{fact.id}]."
+    assert grounding_problems(answer, context, "question?") == []
+    claims = f"{code}\nIt was written by Grace Hopper in 1959 [{fact.id}]."
+    problems = grounding_problems(claims, context, "question?")
+    assert "Grace" in problems[0] and "1959" in problems[0] and "Total" not in problems[0]

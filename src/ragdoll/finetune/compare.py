@@ -55,6 +55,9 @@ SHOWN = (
     "step_recall",
     "step_order",
     "parametric_leak",
+    "tests_passed",
+    "code_correct",
+    "pitfall_free",
 )
 MIN_CHANGE = 0.01
 #: Metrics the regression gate checks by default (``all`` group of every mode).

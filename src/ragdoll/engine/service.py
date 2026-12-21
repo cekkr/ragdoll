@@ -38,6 +38,7 @@ from ragdoll.engine.retrieval import Retriever, TokenCounter, estimate_tokens
 from ragdoll.engine.session import open_store
 from ragdoll.engine.store import GraphStoreError, kg_info
 from ragdoll.paths import REPO_ROOT
+from ragdoll.pitfalls import PitfallError, pitfalls
 
 #: Per-request log written into the run directory.
 REQUESTS_FILE = "requests.jsonl"
@@ -92,6 +93,8 @@ class ServedAnswer:
         }
         if result.evidence is not None:
             data["evidence"] = result.evidence
+        if result.pitfalls is not None:
+            data["pitfalls"] = {k: v for k, v in result.pitfalls.items() if trace or k != "drafts"}
         if trace:
             data["reasoning"] = result.completion.reasoning
             data["retrieval"] = result.retrieval.to_dict()
@@ -197,6 +200,7 @@ class EngineService:
             "graph": self.graph,
             "model": self.model,
             "planning_rounds": self.engine.planning.max_rounds,
+            "pitfalls": len(self.engine.catalogue) if self.engine.pitfalls.check else None,
             "requests": self.requests,
             "errors": self.errors,
         }
@@ -229,6 +233,10 @@ def open_service(
         raise ConfigError("the engine needs an [engine] section")
     kg = build_engine_kg(config.engine, root=REPO_ROOT)
     try:
+        catalogue = pitfalls(kg) if config.pitfalls.check else ()
+    except PitfallError as exc:
+        raise ConfigError(f"pitfalls: {exc}") from exc
+    try:
         journal = Journal(config.learning, kg) if config.learning else None
     except (OSError, ValueError, sqlite3.Error) as exc:
         raise ConfigError(f"learning: {exc}") from exc
@@ -256,6 +264,8 @@ def open_service(
             chat,
             config.planning,
             config.grounding,
+            config.pitfalls,
+            catalogue,
         )
         service = EngineService(
             engine,

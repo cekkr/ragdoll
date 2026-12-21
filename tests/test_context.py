@@ -113,3 +113,8 @@ def test_citations():
     assert cite("a", "b.c") == "[a][b.c]"
     text = "Open at 42 kPa [f-1]. Then [p-2.s1] and [f-1] again; not [a b] or [-x]."
     assert extract_citations(text) == ["f-1", "p-2.s1"]
+
+
+def test_citations_inside_code_are_not_read():
+    text = "```python\nx = items[0] + table[row-1]\n```\nUses `grid[i]` as [f-1] says [f-2]."
+    assert extract_citations(text) == ["f-1", "f-2"]

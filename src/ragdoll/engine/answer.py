@@ -14,6 +14,13 @@ what the model was shown and resolved to their sources. The model is any
 With an evidence decision, the engine uses the complete scoped context and
 only serves a model report that agrees exactly with the evidence policy.
 
+With ``[pitfalls] check`` the engine looks for the known mistakes of its
+graph (``ragdoll.pitfalls``) in the Python code of the answer. On a hit it
+adds the pitfall's facts to the context and asks the model to rewrite the
+answer (:func:`ragdoll.pitfalls.build_revision_messages`), up to
+``max_revisions`` times; ``EngineAnswer.pitfalls`` records every hit, the
+drafts and the mistakes still left.
+
 The CLI takes a ``kind = "engine"`` config, loads the ``[inference]`` GGUF
 (:func:`ragdoll.engine.service.open_service`), writes nothing to ``runs/`` and
 prints the answer with its sources (or, with ``--json``, the whole result
@@ -27,19 +34,26 @@ import argparse
 import json
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from ragdoll.backends.gguf import Completion
-from ragdoll.config import GroundingConfig, PlanningConfig
+from ragdoll.config import GroundingConfig, PitfallConfig, PlanningConfig
 from ragdoll.context import ContextBundle, build_messages, extract_citations, serialize_context
 from ragdoll.engine.planner import Planner
 from ragdoll.engine.retrieval import Retrieval, Retriever
 from ragdoll.evidence import POLICY_VERSION, Decision
 from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.knowledge import Chunk, Fact, Procedure
+from ragdoll.pitfalls import (
+    PITFALLS_VERSION,
+    REVISION_FORMAT_VERSION,
+    Pitfall,
+    build_revision_messages,
+    detect,
+)
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
 
@@ -98,6 +112,9 @@ class EngineAnswer:
     #: answer was replaced by the refusal, its ``original`` text.
     grounding: dict[str, Any] | None = None
     evidence: dict[str, Any] | None = None
+    #: With ``[pitfalls] check``: ``version``, ``found`` (hits per draft), ``drafts``,
+    #: ``revisions`` and ``remaining`` (hits in the served answer).
+    pitfalls: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +132,7 @@ class EngineAnswer:
             "timings": dict(self.timings),
             "grounding": self.grounding,
             **({"evidence": self.evidence} if self.evidence is not None else {}),
+            **({"pitfalls": self.pitfalls} if self.pitfalls is not None else {}),
             "retrieval": self.retrieval.to_dict(),
         }
 
@@ -128,11 +146,16 @@ class Engine:
         chat: ChatFn,
         planning: PlanningConfig | None = None,
         grounding: GroundingConfig | None = None,
+        pitfalls: PitfallConfig | None = None,
+        catalogue: Sequence[Pitfall] = (),
     ) -> None:
         self.retriever = retriever
         self.chat = chat
         self.planning = planning or PlanningConfig()
         self.grounding = grounding or GroundingConfig()
+        self.pitfalls = pitfalls or PitfallConfig()
+        #: The pitfalls of the engine graph (``ragdoll.pitfalls.pitfalls``).
+        self.catalogue = tuple(catalogue)
 
     def retrieve(self, question: str) -> Retrieval:
         if self.planning.max_rounds > 0:
@@ -148,10 +171,15 @@ class Engine:
         started = time.perf_counter()
         evidence = None
         grounding = None
+        pitfall_report = None
         if decision is None:
             retrieval = self.retrieve(question)
             retrieved = time.perf_counter()
             completion = self.chat(build_messages(question, retrieval.bundle))
+            if self.pitfalls.check:
+                retrieval, completion, pitfall_report = self._intercept(
+                    question, retrieval, completion
+                )
             text = completion.text
         else:
             # Compare the complete set. Never let a top-k or token cutoff hide a conflict.
@@ -209,7 +237,44 @@ class Engine:
             },
             grounding=grounding,
             evidence=evidence,
+            pitfalls=pitfall_report,
         )
+
+    def _intercept(
+        self, question: str, retrieval: Retrieval, completion: Completion
+    ) -> tuple[Retrieval, Completion, dict[str, Any]]:
+        """Revise ``completion`` while its code makes a known mistake (``[pitfalls]``).
+
+        Returns the retrieval with the context the last answer was given (the
+        hit pitfalls' facts added), the served completion and the report.
+        """
+        by_id = {p.id: p for p in self.catalogue}
+        found: list[list[dict[str, Any]]] = []
+        drafts: list[str] = []
+        hits = detect(completion.text, self.catalogue)
+        while hits and len(drafts) < self.pitfalls.max_revisions:
+            found.append([h.to_dict() for h in hits])
+            drafts.append(completion.text)
+            items = list(retrieval.items)
+            for hit in hits:
+                items += [i for i in by_id[hit.pitfall].shown_items() if i not in items]
+            bundle = ContextBundle.from_graph(self.retriever.store.subgraph(items), items)
+            retrieval = replace(
+                retrieval,
+                bundle=bundle,
+                context_tokens=self.retriever.count_tokens(serialize_context(bundle)),
+            )
+            completion = self.chat(build_revision_messages(question, bundle, completion.text, hits))
+            hits = detect(completion.text, self.catalogue)
+        report = {
+            "version": PITFALLS_VERSION,
+            "revision_format": REVISION_FORMAT_VERSION,
+            "found": found,
+            "drafts": drafts,
+            "revisions": len(drafts),
+            "remaining": [h.to_dict() for h in hits],
+        }
+        return retrieval, completion, report
 
 
 def format_answer(result: EngineAnswer) -> str:
@@ -225,6 +290,12 @@ def format_answer(result: EngineAnswer) -> str:
         lines.append(f"planning rounds: {len(result.retrieval.rounds)}")
     if result.invalid_citations:
         lines.append(f"citations not in the context: {', '.join(result.invalid_citations)}")
+    if result.pitfalls and result.pitfalls["revisions"]:
+        names = sorted({h["name"] for hits in result.pitfalls["found"] for h in hits})
+        lines.append(f"revised for known mistakes: {', '.join(names)}")
+    if result.pitfalls and result.pitfalls["remaining"]:
+        names = sorted({h["name"] for h in result.pitfalls["remaining"]})
+        lines.append(f"known mistakes still in the code: {', '.join(names)}")
     if result.grounding and result.grounding.get("problems"):
         lines.append(f"refused, not grounded: {'; '.join(result.grounding['problems'])}")
     return "\n".join(lines)

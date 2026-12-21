@@ -52,6 +52,7 @@ from ragdoll.knowledge import (
     Transition,
     load_kg,
 )
+from ragdoll.pitfalls import catalogue_problems
 
 #: File suffixes ingested from a directory.
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".txt")
@@ -388,23 +389,37 @@ def merge_graphs(base: KnowledgeGraph, extra: KnowledgeGraph) -> KnowledgeGraph:
 
 
 def build_engine_kg(settings: EngineConfig, *, root: Path | None = None) -> KnowledgeGraph:
-    """The engine's graph: ``kg_path`` (if any) plus the ingested ``documents``."""
-    base = None
+    """The engine's graph: ``kg_path`` (if any), the ingested ``documents`` and the
+    ``pitfalls`` catalogues (each checked with :func:`ragdoll.pitfalls.catalogue_problems`)."""
+    graphs: list[KnowledgeGraph] = []
     if settings.kg_path is not None:
         try:
-            base = load_kg(settings.kg_path)
+            graphs.append(load_kg(settings.kg_path))
         except (OSError, KnowledgeGraphError) as exc:
             raise IngestError(f"{settings.kg_path}: {exc}") from exc
-    if not settings.documents:
-        assert base is not None  # EngineConfig requires kg_path or documents
-        return base
-    docs = documents_to_kg(
-        document_files(settings.documents),
-        licence=settings.document_licence or "",
-        chunk_words=settings.chunk_words,
-        root=root,
-    )
-    return docs if base is None else merge_graphs(base, docs)
+    if settings.documents:
+        graphs.append(
+            documents_to_kg(
+                document_files(settings.documents),
+                licence=settings.document_licence or "",
+                chunk_words=settings.chunk_words,
+                root=root,
+            )
+        )
+    for path in settings.pitfalls:
+        try:
+            catalogue = load_kg(path)
+        except (OSError, KnowledgeGraphError) as exc:
+            raise IngestError(f"{path}: {exc}") from exc
+        problems = catalogue_problems(catalogue)
+        if problems:
+            raise IngestError(f"{path}: not a sound pitfall catalogue: {'; '.join(problems)}")
+        graphs.append(catalogue)
+    assert graphs  # EngineConfig requires kg_path, documents or pitfalls
+    kg = graphs[0]
+    for extra in graphs[1:]:
+        kg = merge_graphs(kg, extra)
+    return kg
 
 
 def main(argv: list[str] | None = None) -> int:

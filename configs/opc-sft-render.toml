@@ -1,0 +1,14 @@
+# Render the latest opc-sft-dataset run as training conversations (trace replay).
+# Run: .venv/bin/python -m ragdoll.finetune.traces configs/opc-sft-render.toml
+name = "opc-sft-render"
+kind = "finetune"
+
+[render]
+dataset_run = "opc-sft-dataset"
+
+[retrieval]
+token_budget = 4096  # generous: packing must not depend on the tokenizer
+
+[planning]
+query_limit = 5
+max_entities = 32

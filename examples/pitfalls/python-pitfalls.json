@@ -1,0 +1,1641 @@
+{
+  "format_version": 1,
+  "id": "python-pitfalls",
+  "version": "1",
+  "sources": [
+    {
+      "id": "src-pitfalls",
+      "title": "ragdoll catalogue of classic Python coding mistakes",
+      "licence": "Apache-2.0",
+      "uri": "examples/pitfalls/python-pitfalls.json"
+    }
+  ],
+  "entities": [
+    {
+      "id": "pit-mutable-default",
+      "type": "pitfall",
+      "name": "Mutable default argument",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except",
+      "type": "pitfall",
+      "name": "Bare except clause",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception",
+      "type": "pitfall",
+      "name": "Exception silently ignored",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality",
+      "type": "pitfall",
+      "name": "Comparing with None using ==",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal",
+      "type": "pitfall",
+      "name": "Identity comparison with a literal",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality",
+      "type": "pitfall",
+      "name": "Exact equality on floats",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating",
+      "type": "pitfall",
+      "name": "Changing a list while looping over it",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating",
+      "type": "pitfall",
+      "name": "Changing a dict while looping over it",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality",
+      "type": "pitfall",
+      "name": "Checking types with type() ==",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none",
+      "type": "pitfall",
+      "name": "Using the result of list.sort()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result",
+      "type": "pitfall",
+      "name": "Discarding the result of a string method",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list",
+      "type": "pitfall",
+      "name": "Nested list built with *",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure",
+      "type": "pitfall",
+      "name": "Loop variable captured late by a closure",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow",
+      "type": "pitfall",
+      "name": "Naive UTC time from datetime.utcnow()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection",
+      "type": "pitfall",
+      "name": "Shell command built from data",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data",
+      "type": "pitfall",
+      "name": "eval on data",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load",
+      "type": "pitfall",
+      "name": "yaml.load without a safe loader",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting",
+      "type": "pitfall",
+      "name": "SQL built with string formatting",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout",
+      "type": "pitfall",
+      "name": "HTTP request without a timeout",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index",
+      "type": "pitfall",
+      "name": "True division where an integer is needed",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with",
+      "type": "pitfall",
+      "name": "File opened without with",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration",
+      "type": "pitfall",
+      "name": "Measuring durations with time.time()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret",
+      "type": "pitfall",
+      "name": "random used for secrets",
+      "sources": [
+        "src-pitfalls"
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "id": "pit-mutable-default.applies-to",
+      "subject": "pit-mutable-default",
+      "predicate": "applies to",
+      "value": "functions with default parameter values",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-mutable-default.mistake",
+      "subject": "pit-mutable-default",
+      "predicate": "mistake",
+      "value": "a list, dict or set used as a default value is created once, when the function is defined, so every call that relies on the default shares and changes the same object",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-mutable-default.fix",
+      "subject": "pit-mutable-default",
+      "predicate": "fix",
+      "value": "use `None` as the default and create a new object inside the function when the argument is `None`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-mutable-default.detection-pattern",
+      "subject": "pit-mutable-default",
+      "predicate": "detection pattern",
+      "value": "def\\s+\\w+\\s*\\([^)]*=\\s*(\\[\\s*\\]|\\{\\s*\\}|set\\(\\s*\\)|list\\(\\s*\\)|dict\\(\\s*\\))",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-mutable-default.risk-pattern",
+      "subject": "pit-mutable-default",
+      "predicate": "risk pattern",
+      "value": "def\\s+\\w+\\s*\\([^)]*=",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-mutable-default.wrong-example",
+      "subject": "pit-mutable-default",
+      "predicate": "wrong example",
+      "value": "def add(item, items=[]):\\n    items.append(item)\\n    return items",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-mutable-default.right-example",
+      "subject": "pit-mutable-default",
+      "predicate": "right example",
+      "value": "def add(item, items=None):\\n    if items is None:\\n        items = []\\n    items.append(item)\\n    return items",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.applies-to",
+      "subject": "pit-bare-except",
+      "predicate": "applies to",
+      "value": "code that catches exceptions",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.mistake",
+      "subject": "pit-bare-except",
+      "predicate": "mistake",
+      "value": "a bare `except:` catches every exception, including `KeyboardInterrupt`, `SystemExit` and programming errors such as `NameError`, and hides the real cause",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.fix",
+      "subject": "pit-bare-except",
+      "predicate": "fix",
+      "value": "catch the specific exception types you expect (or at least `Exception`) and handle or re-raise them",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.detection-pattern",
+      "subject": "pit-bare-except",
+      "predicate": "detection pattern",
+      "value": "^\\s*except\\s*:",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.risk-pattern",
+      "subject": "pit-bare-except",
+      "predicate": "risk pattern",
+      "value": "^\\s*try\\s*:",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.wrong-example",
+      "subject": "pit-bare-except",
+      "predicate": "wrong example",
+      "value": "try:\\n    value = int(text)\\nexcept:\\n    value = 0",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-bare-except.right-example",
+      "subject": "pit-bare-except",
+      "predicate": "right example",
+      "value": "try:\\n    value = int(text)\\nexcept ValueError:\\n    value = 0",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.applies-to",
+      "subject": "pit-swallowed-exception",
+      "predicate": "applies to",
+      "value": "code that catches an exception and carries on",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.mistake",
+      "subject": "pit-swallowed-exception",
+      "predicate": "mistake",
+      "value": "an `except` block for every exception (bare, `Exception` or `BaseException`) that only passes hides the failure, so the program continues with missing or wrong data and the cause is lost",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.fix",
+      "subject": "pit-swallowed-exception",
+      "predicate": "fix",
+      "value": "handle the error, log it or re-raise it; ignore only one specific exception you expect, with `contextlib.suppress` and a comment saying why",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.detection-pattern",
+      "subject": "pit-swallowed-exception",
+      "predicate": "detection pattern",
+      "value": "^[ \\t]*except(?:[ \\t]+(?:Exception|BaseException)(?:[ \\t]+as[ \\t]+\\w+)?)?[ \\t]*:[ \\t]*(?:\\n[ \\t]*)?pass\\b",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.risk-pattern",
+      "subject": "pit-swallowed-exception",
+      "predicate": "risk pattern",
+      "value": "^\\s*try\\s*:",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.wrong-example",
+      "subject": "pit-swallowed-exception",
+      "predicate": "wrong example",
+      "value": "try:\\n    config = load(path)\\nexcept Exception:\\n    pass",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-swallowed-exception.right-example",
+      "subject": "pit-swallowed-exception",
+      "predicate": "right example",
+      "value": "try:\\n    config = load(path)\\nexcept OSError as error:\\n    log.warning('cannot read %s: %s', path, error)\\n    raise",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.applies-to",
+      "subject": "pit-none-equality",
+      "predicate": "applies to",
+      "value": "checks whether a value is None",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.mistake",
+      "subject": "pit-none-equality",
+      "predicate": "mistake",
+      "value": "`== None` calls the object's `__eq__`, which a class may override, so the test can give the wrong result",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.fix",
+      "subject": "pit-none-equality",
+      "predicate": "fix",
+      "value": "test identity with `is None` or `is not None`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.detection-pattern",
+      "subject": "pit-none-equality",
+      "predicate": "detection pattern",
+      "value": "[=!]=\\s*None\\b|\\bNone\\s*[=!]=",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.risk-pattern",
+      "subject": "pit-none-equality",
+      "predicate": "risk pattern",
+      "value": "\\bNone\\b",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.wrong-example",
+      "subject": "pit-none-equality",
+      "predicate": "wrong example",
+      "value": "if result == None:\\n    result = default",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-none-equality.right-example",
+      "subject": "pit-none-equality",
+      "predicate": "right example",
+      "value": "if result is None:\\n    result = default",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal.applies-to",
+      "subject": "pit-is-literal",
+      "predicate": "applies to",
+      "value": "comparisons of strings or numbers",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal.mistake",
+      "subject": "pit-is-literal",
+      "predicate": "mistake",
+      "value": "`is` compares object identity, not value; two equal strings or numbers may be different objects, so the result depends on caching and the Python version",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal.fix",
+      "subject": "pit-is-literal",
+      "predicate": "fix",
+      "value": "compare values with `==` and keep `is` for `None`, `True`, `False` and sentinel objects",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal.detection-pattern",
+      "subject": "pit-is-literal",
+      "predicate": "detection pattern",
+      "value": "\\bis\\s+(not\\s+)?(-?\\d|['\"]|\\(\\s*\\)|\\[)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal.wrong-example",
+      "subject": "pit-is-literal",
+      "predicate": "wrong example",
+      "value": "if command is 'quit':\\n    stop()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-is-literal.right-example",
+      "subject": "pit-is-literal",
+      "predicate": "right example",
+      "value": "if command == 'quit':\\n    stop()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.applies-to",
+      "subject": "pit-float-equality",
+      "predicate": "applies to",
+      "value": "comparisons of floating point results",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.mistake",
+      "subject": "pit-float-equality",
+      "predicate": "mistake",
+      "value": "binary floating point cannot represent most decimal fractions exactly, so `0.1 + 0.2 == 0.3` is `False` and exact equality on computed floats fails",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.fix",
+      "subject": "pit-float-equality",
+      "predicate": "fix",
+      "value": "compare with `math.isclose` or an explicit tolerance, or use `decimal.Decimal` or `fractions.Fraction` for exact decimal arithmetic",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.detection-pattern",
+      "subject": "pit-float-equality",
+      "predicate": "detection pattern",
+      "value": "(\\d\\.\\d+|\\bfloat\\((?!\\s*['\"][+-]?inf)[^)]*\\))\\s*[=!]=|[=!]=\\s*-?(\\d+\\.\\d+|float\\((?!\\s*['\"][+-]?inf))",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.risk-pattern",
+      "subject": "pit-float-equality",
+      "predicate": "risk pattern",
+      "value": "\\d\\.\\d",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.wrong-example",
+      "subject": "pit-float-equality",
+      "predicate": "wrong example",
+      "value": "assert 0.1 + 0.2 == 0.3",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-float-equality.right-example",
+      "subject": "pit-float-equality",
+      "predicate": "right example",
+      "value": "import math\\nassert math.isclose(0.1 + 0.2, 0.3)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.applies-to",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "applies to",
+      "value": "loops that remove or insert items in the list they loop over",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.mistake",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "mistake",
+      "value": "removing or inserting items in a list during a for loop over the same list shifts the remaining items, so some are skipped or seen twice",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.fix",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "fix",
+      "value": "build a new list, for example with a comprehension, or loop over a copy such as `list(items)`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.detection-pattern",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "detection pattern",
+      "value": "^([ \\t]*)for\\s+\\w+\\s+in\\s+(\\w+)\\s*:(?:[^\\n]*\\n(?=\\1[ \\t]))*?[^\\n]*?\\b\\2\\.(?:remove|insert|pop|append)\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.risk-pattern",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "risk pattern",
+      "value": "\\.(remove|insert|pop)\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.wrong-example",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "wrong example",
+      "value": "for x in items:\\n    if x == 0:\\n        items.remove(x)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-list-while-iterating.right-example",
+      "subject": "pit-modify-list-while-iterating",
+      "predicate": "right example",
+      "value": "for x in list(items):\\n    if x == 0:\\n        items.remove(x)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.applies-to",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "applies to",
+      "value": "loops that delete or add keys of the dict they loop over",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.mistake",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "mistake",
+      "value": "adding or deleting keys of a dict while looping over it raises `RuntimeError: dictionary changed size during iteration`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.fix",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "fix",
+      "value": "loop over a copy of the keys (`for key in list(data):`) or build a new dict with a comprehension",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.detection-pattern",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "detection pattern",
+      "value": "^([ \\t]*)for\\s+\\w+(?:\\s*,\\s*\\w+)?\\s+in\\s+(\\w+)(?:\\.(?:keys|items)\\(\\))?\\s*:(?:[^\\n]*\\n(?=\\1[ \\t]))*?[^\\n]*?(\\bdel\\s+\\2\\[|\\b\\2\\.pop\\()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.risk-pattern",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "risk pattern",
+      "value": "\\bdel\\s+\\w+\\[|\\.pop\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.wrong-example",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "wrong example",
+      "value": "for key in data:\\n    if data[key] is None:\\n        del data[key]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-modify-dict-while-iterating.right-example",
+      "subject": "pit-modify-dict-while-iterating",
+      "predicate": "right example",
+      "value": "for key in list(data):\\n    if data[key] is None:\\n        del data[key]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.applies-to",
+      "subject": "pit-type-equality",
+      "predicate": "applies to",
+      "value": "code that checks the type of a value",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.mistake",
+      "subject": "pit-type-equality",
+      "predicate": "mistake",
+      "value": "`type(x) == T` rejects subclasses (`bool` is a subclass of `int`, `OrderedDict` of `dict`), so valid values fail the check",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.fix",
+      "subject": "pit-type-equality",
+      "predicate": "fix",
+      "value": "use `isinstance(x, T)`, with a tuple of types when several are allowed",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.detection-pattern",
+      "subject": "pit-type-equality",
+      "predicate": "detection pattern",
+      "value": "\\btype\\([^()]*\\)\\s*(==|!=|is\\b)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.risk-pattern",
+      "subject": "pit-type-equality",
+      "predicate": "risk pattern",
+      "value": "\\btype\\(|\\bisinstance\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.wrong-example",
+      "subject": "pit-type-equality",
+      "predicate": "wrong example",
+      "value": "if type(value) == dict:\\n    walk(value)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-type-equality.right-example",
+      "subject": "pit-type-equality",
+      "predicate": "right example",
+      "value": "if isinstance(value, dict):\\n    walk(value)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.applies-to",
+      "subject": "pit-sort-returns-none",
+      "predicate": "applies to",
+      "value": "code that sorts or reverses a list",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.mistake",
+      "subject": "pit-sort-returns-none",
+      "predicate": "mistake",
+      "value": "`list.sort()` and `list.reverse()` change the list in place and return `None`, so assigning or returning their result gives None",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.fix",
+      "subject": "pit-sort-returns-none",
+      "predicate": "fix",
+      "value": "call `items.sort()` on its own line and keep using `items`, or use `sorted(items)`, which returns a new list",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.detection-pattern",
+      "subject": "pit-sort-returns-none",
+      "predicate": "detection pattern",
+      "value": "(=|\\breturn)[ \\t]*[\\w.\\[\\]]+\\.(sort\\(|reverse\\(\\))",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.risk-pattern",
+      "subject": "pit-sort-returns-none",
+      "predicate": "risk pattern",
+      "value": "\\.sort\\(|\\bsorted\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.wrong-example",
+      "subject": "pit-sort-returns-none",
+      "predicate": "wrong example",
+      "value": "ordered = scores.sort()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sort-returns-none.right-example",
+      "subject": "pit-sort-returns-none",
+      "predicate": "right example",
+      "value": "ordered = sorted(scores)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.applies-to",
+      "subject": "pit-discarded-string-result",
+      "predicate": "applies to",
+      "value": "code that changes strings",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.mistake",
+      "subject": "pit-discarded-string-result",
+      "predicate": "mistake",
+      "value": "strings are immutable: `text.strip()`, `text.replace(a, b)` or `text.lower()` return a new string and leave `text` unchanged when the result is not assigned",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.fix",
+      "subject": "pit-discarded-string-result",
+      "predicate": "fix",
+      "value": "assign the result, for example `text = text.strip()`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.detection-pattern",
+      "subject": "pit-discarded-string-result",
+      "predicate": "detection pattern",
+      "value": "^[ \\t]*\\w+\\.(strip|lstrip|rstrip|replace|lower|upper|title|capitalize)\\([^()\\n]*\\)[ \\t]*$",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.risk-pattern",
+      "subject": "pit-discarded-string-result",
+      "predicate": "risk pattern",
+      "value": "\\.(strip|lstrip|rstrip|replace|lower|upper|title|capitalize)\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.wrong-example",
+      "subject": "pit-discarded-string-result",
+      "predicate": "wrong example",
+      "value": "name = '  Ada '\\nname.strip()\\nprint(name)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-discarded-string-result.right-example",
+      "subject": "pit-discarded-string-result",
+      "predicate": "right example",
+      "value": "name = '  Ada '\\nname = name.strip()\\nprint(name)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.applies-to",
+      "subject": "pit-shared-nested-list",
+      "predicate": "applies to",
+      "value": "creating a two-dimensional list or grid",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.mistake",
+      "subject": "pit-shared-nested-list",
+      "predicate": "mistake",
+      "value": "`[[0] * n] * m` repeats one inner list `m` times, so changing a cell in one row changes that cell in every row",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.fix",
+      "subject": "pit-shared-nested-list",
+      "predicate": "fix",
+      "value": "build each row separately: `[[0] * n for _ in range(m)]`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.detection-pattern",
+      "subject": "pit-shared-nested-list",
+      "predicate": "detection pattern",
+      "value": "\\[\\s*\\[[^\\[\\]]*\\]\\s*\\*\\s*\\w+\\s*\\]\\s*\\*|\\[\\s*\\[[^\\[\\]]*\\]\\s*\\]\\s*\\*",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.risk-pattern",
+      "subject": "pit-shared-nested-list",
+      "predicate": "risk pattern",
+      "value": "\\[\\s*\\[[^\\[\\]]*\\]\\s*\\*",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.wrong-example",
+      "subject": "pit-shared-nested-list",
+      "predicate": "wrong example",
+      "value": "grid = [[0] * width] * height",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shared-nested-list.right-example",
+      "subject": "pit-shared-nested-list",
+      "predicate": "right example",
+      "value": "grid = [[0] * width for _ in range(height)]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.applies-to",
+      "subject": "pit-late-binding-closure",
+      "predicate": "applies to",
+      "value": "functions or lambdas created inside a loop",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.mistake",
+      "subject": "pit-late-binding-closure",
+      "predicate": "mistake",
+      "value": "a lambda or nested function made in a loop reads the loop variable when it is called, not when it is made, so every function sees the last value",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.fix",
+      "subject": "pit-late-binding-closure",
+      "predicate": "fix",
+      "value": "bind the current value as a default argument (`lambda i=i: ...`) or use `functools.partial`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.detection-pattern",
+      "subject": "pit-late-binding-closure",
+      "predicate": "detection pattern",
+      "value": "\\[\\s*lambda\\s*:[^\\]\\n]*\\bfor\\b|^([ \\t]*)for\\s+(\\w+)\\s+in[^\\n]*:(?:[^\\n]*\\n(?=\\1[ \\t]))*?[^\\n]*?lambda\\s*:[^\\n]*\\b\\2\\b",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.risk-pattern",
+      "subject": "pit-late-binding-closure",
+      "predicate": "risk pattern",
+      "value": "\\blambda\\b",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.wrong-example",
+      "subject": "pit-late-binding-closure",
+      "predicate": "wrong example",
+      "value": "handlers = [lambda: i * 2 for i in range(3)]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-late-binding-closure.right-example",
+      "subject": "pit-late-binding-closure",
+      "predicate": "right example",
+      "value": "handlers = [lambda i=i: i * 2 for i in range(3)]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.applies-to",
+      "subject": "pit-naive-utcnow",
+      "predicate": "applies to",
+      "value": "code that records the current time",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.mistake",
+      "subject": "pit-naive-utcnow",
+      "predicate": "mistake",
+      "value": "`datetime.utcnow()` returns a datetime without a time zone, which later code takes for local time; it is deprecated since Python 3.12",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.fix",
+      "subject": "pit-naive-utcnow",
+      "predicate": "fix",
+      "value": "use `datetime.now(timezone.utc)`, which returns an aware datetime",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.detection-pattern",
+      "subject": "pit-naive-utcnow",
+      "predicate": "detection pattern",
+      "value": "\\butcnow\\(\\)|\\butcfromtimestamp\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.risk-pattern",
+      "subject": "pit-naive-utcnow",
+      "predicate": "risk pattern",
+      "value": "\\bdatetime\\b",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.wrong-example",
+      "subject": "pit-naive-utcnow",
+      "predicate": "wrong example",
+      "value": "from datetime import datetime\\nstamp = datetime.utcnow()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-naive-utcnow.right-example",
+      "subject": "pit-naive-utcnow",
+      "predicate": "right example",
+      "value": "from datetime import datetime, timezone\\nstamp = datetime.now(timezone.utc)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.applies-to",
+      "subject": "pit-shell-injection",
+      "predicate": "applies to",
+      "value": "code that runs external commands",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.mistake",
+      "subject": "pit-shell-injection",
+      "predicate": "mistake",
+      "value": "`subprocess` with `shell=True`, `os.system` or `os.popen` hand the string to a shell, so file names or input with spaces, quotes or `;` break the command or run other commands",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.fix",
+      "subject": "pit-shell-injection",
+      "predicate": "fix",
+      "value": "pass the command as a list of arguments without `shell=True`, e.g. `subprocess.run(['ls', path], check=True)`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.detection-pattern",
+      "subject": "pit-shell-injection",
+      "predicate": "detection pattern",
+      "value": "shell\\s*=\\s*True|\\bos\\.system\\(|\\bos\\.popen\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.risk-pattern",
+      "subject": "pit-shell-injection",
+      "predicate": "risk pattern",
+      "value": "\\bsubprocess\\b|\\bos\\.(system|popen)\\b",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.wrong-example",
+      "subject": "pit-shell-injection",
+      "predicate": "wrong example",
+      "value": "import subprocess\\nsubprocess.run(f'ls {path}', shell=True)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-shell-injection.right-example",
+      "subject": "pit-shell-injection",
+      "predicate": "right example",
+      "value": "import subprocess\\nsubprocess.run(['ls', path], check=True)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.applies-to",
+      "subject": "pit-eval-data",
+      "predicate": "applies to",
+      "value": "code that turns text into Python values",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.mistake",
+      "subject": "pit-eval-data",
+      "predicate": "mistake",
+      "value": "`eval` runs any Python expression, so text from a file or a user can execute code",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.fix",
+      "subject": "pit-eval-data",
+      "predicate": "fix",
+      "value": "parse literals with `ast.literal_eval`, JSON with `json.loads` and numbers with `int()` or `float()`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.detection-pattern",
+      "subject": "pit-eval-data",
+      "predicate": "detection pattern",
+      "value": "(?<![\\w.])eval\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.risk-pattern",
+      "subject": "pit-eval-data",
+      "predicate": "risk pattern",
+      "value": "\\beval\\(|literal_eval\\(|json\\.loads\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.wrong-example",
+      "subject": "pit-eval-data",
+      "predicate": "wrong example",
+      "value": "values = eval(text)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-eval-data.right-example",
+      "subject": "pit-eval-data",
+      "predicate": "right example",
+      "value": "import ast\\nvalues = ast.literal_eval(text)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.applies-to",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "applies to",
+      "value": "code that reads YAML",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.mistake",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "mistake",
+      "value": "`yaml.load` with the full loader builds arbitrary Python objects from tags in the document, which can run code",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.fix",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "fix",
+      "value": "use `yaml.safe_load`, or `yaml.load(text, Loader=yaml.SafeLoader)`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.detection-pattern",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "detection pattern",
+      "value": "\\byaml\\.load\\((?![^)]*SafeLoader)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.risk-pattern",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "risk pattern",
+      "value": "\\byaml\\.(safe_)?load",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.wrong-example",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "wrong example",
+      "value": "import yaml\\nconfig = yaml.load(text)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-unsafe-yaml-load.right-example",
+      "subject": "pit-unsafe-yaml-load",
+      "predicate": "right example",
+      "value": "import yaml\\nconfig = yaml.safe_load(text)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.applies-to",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "applies to",
+      "value": "code that runs SQL queries with values",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.mistake",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "mistake",
+      "value": "putting values into SQL text with f-strings, `%`, `+` or `.format` lets quotes in a value change the query (SQL injection) and breaks on names like `O'Brien`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.fix",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "fix",
+      "value": "pass the values as query parameters, e.g. `cursor.execute('SELECT * FROM users WHERE name = ?', (name,))`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.detection-pattern",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "detection pattern",
+      "value": "\\.execute(many)?\\(\\s*(f['\"]|['\"][^'\"]*['\"]\\s*(%|\\.format\\(|\\+))",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.risk-pattern",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "risk pattern",
+      "value": "\\.execute(many)?\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.wrong-example",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "wrong example",
+      "value": "cursor.execute(f\"SELECT * FROM users WHERE name = '{name}'\")",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-sql-string-formatting.right-example",
+      "subject": "pit-sql-string-formatting",
+      "predicate": "right example",
+      "value": "cursor.execute('SELECT * FROM users WHERE name = ?', (name,))",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.applies-to",
+      "subject": "pit-request-without-timeout",
+      "predicate": "applies to",
+      "value": "code that calls web services with `requests`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.mistake",
+      "subject": "pit-request-without-timeout",
+      "predicate": "mistake",
+      "value": "`requests` calls wait forever by default when the server stops answering, so the program hangs",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.fix",
+      "subject": "pit-request-without-timeout",
+      "predicate": "fix",
+      "value": "always pass a timeout, e.g. `requests.get(url, timeout=10)`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.detection-pattern",
+      "subject": "pit-request-without-timeout",
+      "predicate": "detection pattern",
+      "value": "\\brequests\\.(get|post|put|patch|delete|head|request)\\((?![^)]*\\btimeout\\s*=)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.risk-pattern",
+      "subject": "pit-request-without-timeout",
+      "predicate": "risk pattern",
+      "value": "\\brequests\\.",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.wrong-example",
+      "subject": "pit-request-without-timeout",
+      "predicate": "wrong example",
+      "value": "import requests\\nreply = requests.get(url)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-request-without-timeout.right-example",
+      "subject": "pit-request-without-timeout",
+      "predicate": "right example",
+      "value": "import requests\\nreply = requests.get(url, timeout=10)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.applies-to",
+      "subject": "pit-true-division-index",
+      "predicate": "applies to",
+      "value": "indexes, slices and range bounds computed by division",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.mistake",
+      "subject": "pit-true-division-index",
+      "predicate": "mistake",
+      "value": "`/` always returns a float in Python 3, so `range(n / 2)` or `items[n / 2]` raises `TypeError`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.fix",
+      "subject": "pit-true-division-index",
+      "predicate": "fix",
+      "value": "use floor division `//` when the result must be an integer",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.detection-pattern",
+      "subject": "pit-true-division-index",
+      "predicate": "detection pattern",
+      "value": "\\brange\\((?:len\\([^()\\n]*\\)|[^)\\n(])*?[^/\\n(]/(?![/=])|\\w\\[(?:len\\([^()\\n]*\\)|[^\\]\\n(])*?[^/\\n(\\]]/(?![/=])",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.risk-pattern",
+      "subject": "pit-true-division-index",
+      "predicate": "risk pattern",
+      "value": "\\brange\\([^)\\n]*/|\\w\\[[^\\]\\n]*/",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.wrong-example",
+      "subject": "pit-true-division-index",
+      "predicate": "wrong example",
+      "value": "middle = items[len(items) / 2]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-true-division-index.right-example",
+      "subject": "pit-true-division-index",
+      "predicate": "right example",
+      "value": "middle = items[len(items) // 2]",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.applies-to",
+      "subject": "pit-open-without-with",
+      "predicate": "applies to",
+      "value": "code that reads or writes files",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.mistake",
+      "subject": "pit-open-without-with",
+      "predicate": "mistake",
+      "value": "a file opened with `open()` outside a `with` block stays open when an exception happens before `close()`, leaking the handle and possibly losing buffered writes",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.fix",
+      "subject": "pit-open-without-with",
+      "predicate": "fix",
+      "value": "open files in a `with` statement: `with open(path, encoding='utf-8') as handle:`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.detection-pattern",
+      "subject": "pit-open-without-with",
+      "predicate": "detection pattern",
+      "value": "=\\s*open\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.risk-pattern",
+      "subject": "pit-open-without-with",
+      "predicate": "risk pattern",
+      "value": "\\bopen\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.wrong-example",
+      "subject": "pit-open-without-with",
+      "predicate": "wrong example",
+      "value": "handle = open(path)\\ndata = handle.read()\\nhandle.close()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-open-without-with.right-example",
+      "subject": "pit-open-without-with",
+      "predicate": "right example",
+      "value": "with open(path, encoding='utf-8') as handle:\\n    data = handle.read()",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.applies-to",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "applies to",
+      "value": "code that measures how long something takes",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.mistake",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "mistake",
+      "value": "`time.time()` follows the system clock, which can jump when it is adjusted, so differences can be wrong or negative",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.fix",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "fix",
+      "value": "measure durations with `time.perf_counter()` or `time.monotonic()`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.detection-pattern",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "detection pattern",
+      "value": "time\\.time\\(\\)\\s*-|-\\s*time\\.time\\(\\)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.risk-pattern",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "risk pattern",
+      "value": "\\btime\\.(time|perf_counter|monotonic)\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.wrong-example",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "wrong example",
+      "value": "start = time.time()\\nwork()\\nelapsed = time.time() - start",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-wall-clock-duration.right-example",
+      "subject": "pit-wall-clock-duration",
+      "predicate": "right example",
+      "value": "start = time.perf_counter()\\nwork()\\nelapsed = time.perf_counter() - start",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.applies-to",
+      "subject": "pit-random-secret",
+      "predicate": "applies to",
+      "value": "code that generates passwords, tokens or keys",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.mistake",
+      "subject": "pit-random-secret",
+      "predicate": "mistake",
+      "value": "the `random` module is a predictable pseudo-random generator whose state can be reconstructed from its output, so tokens made with it can be guessed",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.fix",
+      "subject": "pit-random-secret",
+      "predicate": "fix",
+      "value": "use the `secrets` module, e.g. `secrets.token_urlsafe(32)` or `secrets.choice(alphabet)`",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.detection-pattern",
+      "subject": "pit-random-secret",
+      "predicate": "detection pattern",
+      "value": "(token|password|passwd|secret|key|salt)\\w*\\s*=[^\\n]*\\brandom\\.(choice|choices|randint|random|getrandbits|sample)\\(",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.risk-pattern",
+      "subject": "pit-random-secret",
+      "predicate": "risk pattern",
+      "value": "\\b(token|password|passwd|secret|salt|api_key)\\w*\\s*=",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.wrong-example",
+      "subject": "pit-random-secret",
+      "predicate": "wrong example",
+      "value": "import random, string\\ntoken = ''.join(random.choices(string.ascii_letters, k=32))",
+      "sources": [
+        "src-pitfalls"
+      ]
+    },
+    {
+      "id": "pit-random-secret.right-example",
+      "subject": "pit-random-secret",
+      "predicate": "right example",
+      "value": "import secrets\\ntoken = secrets.token_urlsafe(32)",
+      "sources": [
+        "src-pitfalls"
+      ]
+    }
+  ]
+}

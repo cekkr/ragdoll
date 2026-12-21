@@ -20,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ragdoll.code import strip_code
 from ragdoll.knowledge import Chunk, Fact, KnowledgeGraph, Procedure
 
 #: Version of the text produced by serialize_context.
@@ -167,5 +168,8 @@ def cite(*ids: str) -> str:
 
 
 def extract_citations(text: str) -> list[str]:
-    """Ids cited in ``text``, in order of first appearance, without duplicates."""
-    return list(dict.fromkeys(CITATION_RE.findall(text)))
+    """Ids cited in ``text``, in order of first appearance, without duplicates.
+
+    Code (fenced blocks and inline spans) is not read: ``items[0]`` in code is no citation.
+    """
+    return list(dict.fromkeys(CITATION_RE.findall(strip_code(text))))

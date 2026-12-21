@@ -189,3 +189,46 @@ def test_parametric_leak_flags_remembered_values_the_context_lacks(records):
     assert leaked.parametric_leak is True
     # In closed-book mode nothing is shown, so a remembered value is a leak too.
     assert score_answer(probe, "1887", mode=CLOSED_BOOK).parametric_leak is True
+
+
+def test_code_answers_are_run_against_every_test_and_checked_for_known_mistakes():
+    from ragdoll.config import ImportConfig
+    from ragdoll.dataset.importers import import_records
+    from ragdoll.finetune.metrics import code_tests, score_code
+    from ragdoll.knowledge import load_kg as load
+    from ragdoll.pitfalls import pitfalls
+
+    catalogue_path = paths.REPO_ROOT / "examples" / "pitfalls" / "python-pitfalls.json"
+    sample = paths.REPO_ROOT / "tests" / "data" / "opc-sft-sample.jsonl"
+    records, _ = import_records(
+        ImportConfig(format="opc-sft", path=sample, pitfalls=catalogue_path)
+    )
+    record = next(r for r in records if r.id.endswith(".109"))
+    assert code_tests(record) == record.provenance.params["tests"]
+    catalogue = pitfalls(load(catalogue_path))
+
+    fields, details = score_code(record, record.answer, execute=True, catalogue=catalogue)
+    assert fields == {"tests_passed": 1.0, "code_correct": True, "pitfall_free": True}
+    assert list(details["tests"]["results"]) == ["passed", "passed"]
+
+    wrong = "```python\ndef merge(first, second=[]):\n    return first\n```"
+    fields, details = score_code(record, wrong, execute=True, catalogue=catalogue)
+    assert fields == {"tests_passed": 0.5, "code_correct": False, "pitfall_free": False}
+    assert details["pitfalls"][0]["pitfall"] == "pit-mutable-default"
+
+    fields, _ = score_code(record, "No code here.", execute=True)
+    assert fields == {"tests_passed": 0.0, "code_correct": False}
+    # Without execution only the catalogue check runs; other records get nothing.
+    assert score_code(record, wrong, catalogue=catalogue)[0] == {"pitfall_free": False}
+    other = next(
+        r
+        for r in generate_records(
+            load(paths.REPO_ROOT / "examples" / "toy-kg.json"),
+            DatasetConfig(
+                allowed_licences=("Apache-2.0",),
+                kg_path=paths.REPO_ROOT / "examples" / "toy-kg.json",
+            ),
+            6,
+        )
+    )
+    assert score_code(other, wrong, execute=True, catalogue=catalogue) == ({}, {})

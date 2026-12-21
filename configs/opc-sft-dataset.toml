@@ -1,0 +1,20 @@
+# OpenCoder programming tasks as code traces (ragdoll.dataset.opcsft): each task's graph
+# holds the function's signature and example calls, and the classic mistakes it risks
+# from the pitfall catalogue; the trace looks them up before answering with code.
+# Download: scripts/setup_env.sh --skip-model --with-opc-sft --extras dev,code
+# (thirds/datasets/opc-sft-stage2/, ignored by git; pyarrow reads the Parquet file).
+# Run: .venv/bin/python -m ragdoll.dataset.build configs/opc-sft-dataset.toml
+name = "opc-sft-dataset"
+kind = "dataset"
+seed = 13
+
+[dataset]
+allowed_licences = ["MIT"]
+
+[[dataset.imports]]
+format = "opc-sft"
+path = "../thirds/datasets/opc-sft-stage2/educational_instruct/train-00000-of-00001.parquet"
+pitfalls = "../examples/pitfalls/python-pitfalls.json"
+limit = 5000
+visible_tests = 2
+execute = false  # true runs every reference solution against its tests (executes dataset code)

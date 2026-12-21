@@ -22,6 +22,8 @@ gguf = ["llama-cpp-python>=0.3.38,<0.4"]
 ml = ["torch>=2.6", "transformers>=5.27", "accelerate", "safetensors", "peft>=0.22"]
 # Optional NF4 loading for fine-tuning on GPUs that cannot hold the full BF16 weights.
 qlora = ["bitsandbytes>=0.51"]
+# Reading Parquet dataset files (the opc-sft importer: OpenCoder opc-sft-stage2).
+code = ["pyarrow>=15"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

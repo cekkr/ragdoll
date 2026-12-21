@@ -62,6 +62,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from ragdoll.code import python_code, run_tests
 from ragdoll.context import (
     DO_NOT_KNOW,
     NOT_IN_CONTEXT,
@@ -70,6 +71,7 @@ from ragdoll.context import (
     serialize_context,
 )
 from ragdoll.knowledge import Procedure
+from ragdoll.pitfalls import Pitfall, detect
 from ragdoll.records import Record
 
 CLOSED_BOOK = "closed_book"
@@ -112,6 +114,11 @@ class Score:
     extra_rounds: int | None = None
     found_expected: float | None = None
     parametric_leak: bool | None = None
+    #: Code records (``score_code``): share of the record's tests the answer's code passes,
+    #: whether it passes all of them, and whether it makes no catalogued mistake.
+    tests_passed: float | None = None
+    code_correct: bool | None = None
+    pitfall_free: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -276,7 +283,56 @@ METRIC_FIELDS = (
     "extra_rounds",
     "found_expected",
     "parametric_leak",
+    "tests_passed",
+    "code_correct",
+    "pitfall_free",
 )
+
+
+def code_tests(record: Record) -> list[str]:
+    """The tests a code record's answer is run against (``provenance.params.tests``).
+
+    Visible and hidden tests alike; only ``assert`` statements. Empty for every
+    record that is not a ``code`` trace.
+    """
+    if record.trace is None or record.trace.pattern != "code":
+        return []
+    tests = record.provenance.params.get("tests") or []
+    return [t for t in tests if isinstance(t, str) and t.startswith("assert ")]
+
+
+def score_code(
+    record: Record,
+    answer: str,
+    *,
+    execute: bool = False,
+    timeout: float = 10.0,
+    catalogue: Sequence[Pitfall] = (),
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Code scores of ``answer`` for a ``code`` trace record, and their details.
+
+    With ``execute`` the answer's Python (its fenced blocks, :func:`ragdoll.code.python_code`)
+    runs against every test of the record (:func:`ragdoll.code.run_tests`: this
+    executes model output); an answer without code passes none. With a
+    ``catalogue``, ``pitfall_free`` says whether that code makes none of its mistakes.
+    Returns ``({}, {})`` for other records.
+    """
+    if record.trace is None or record.trace.pattern != "code":
+        return {}, {}
+    fields: dict[str, Any] = {}
+    details: dict[str, Any] = {}
+    code = python_code(answer)
+    tests = code_tests(record)
+    if execute and tests:
+        run = run_tests(code, tests, timeout=timeout) if code else None
+        fields["tests_passed"] = run.share if run is not None else 0.0
+        fields["code_correct"] = run is not None and run.all_passed
+        details["tests"] = run.to_dict() if run is not None else {"error": "no code"}
+    if catalogue and code:
+        hits = detect(code, catalogue, code=True)
+        fields["pitfall_free"] = not hits
+        details["pitfalls"] = [h.to_dict() for h in hits]
+    return fields, details
 
 
 def contrast_metrics(rows: Iterable[tuple[Record, str, Score]]) -> dict[str, dict[str, Any]]:

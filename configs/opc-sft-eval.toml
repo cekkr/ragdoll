@@ -1,0 +1,28 @@
+# Code tasks on the latest opc-sft-dataset test split: gold context and model planning
+# on each trace graph. pitfall_free scores whether the answer's code makes a catalogued
+# mistake. Running the answers against every test (visible and hidden) executes model
+# output in a child Python (ragdoll.code: not a sandbox), so it is off here:
+#   .venv/bin/python -m ragdoll.finetune.evaluate configs/opc-sft-eval.toml --set eval.execute_code=true
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/opc-sft-eval.toml
+name = "opc-sft-eval"
+kind = "eval"
+
+[inference]
+max_tokens = 1024    # answers are code
+
+[eval]
+dataset_run = "opc-sft-dataset"
+split = "test"
+modes = ["with_context", "planned"]
+limit = 200
+pitfalls = "../examples/pitfalls/python-pitfalls.json"
+execute_code = false
+code_timeout = 10.0
+
+[retrieval]
+token_budget = 4096  # as in opc-sft-render.toml, so prompts match the rendered training data
+
+[planning]
+max_rounds = 3       # code traces have one query round, then the answer
+query_limit = 5
+max_entities = 32

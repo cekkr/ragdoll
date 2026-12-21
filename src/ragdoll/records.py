@@ -90,6 +90,9 @@ REFUSAL_TASK_TYPES = ("unanswerable", "not_in_graph")
 #:               context that needs queries, or a graph that lacks the final fact
 #:   counterfactual  a chain over real entities whose answer fact holds another real
 #:               value than the world's: the answer must follow the graph, not memory
+#:   code        a programming task (``ragdoll.dataset.opcsft``): look up the function's
+#:               signature and example calls, and the known mistakes (pitfalls) the
+#:               task risks, then answer with code that follows them
 TRACE_PATTERNS = (
     "known",
     "chain",
@@ -104,6 +107,7 @@ TRACE_PATTERNS = (
     "evidence_query",
     "evidence_missing",
     "counterfactual",
+    "code",
 )
 
 SPLITS = ("train", "validation", "test")

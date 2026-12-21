@@ -22,6 +22,10 @@ Reasons:
 ``no_citations``       an answer (not a refusal) that cites nothing
 ``truncated``          generation stopped at ``max_tokens``
 ``planning_errors``    a planning round recorded invalid plans or repeated queries
+``pitfall``            the engine found a known mistake in the answer's code
+                       (``[pitfalls] check``): revised, or still there; the entry
+                       lists the pitfalls. Production evidence for the catalogue
+                       (``python -m ragdoll.engine.pitfalls``) and for training
 
 Entries also carry the answer's token log-probabilities (``mean_logprob``,
 ``min_logprob``) for the reviewer. They are not a reason: measured with
@@ -76,6 +80,7 @@ REASONS = (
     "no_citations",
     "truncated",
     "planning_errors",
+    "pitfall",
 )
 _REFUSALS = tuple(s.lower().rstrip(".") for s in (NOT_IN_CONTEXT, DO_NOT_KNOW))
 
@@ -132,7 +137,16 @@ def reasons(entry: dict[str, Any]) -> list[str]:
         found.append("truncated")
     if planning_errors(entry):
         found.append("planning_errors")
+    if pitfall_hits(entry):
+        found.append("pitfall")
     return found
+
+
+def pitfall_hits(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pitfall hits the engine recorded for one request (every draft, then what remained)."""
+    report = entry.get("pitfalls") or {}
+    hits = [h for draft in report.get("found") or () for h in draft or ()]
+    return [h for h in (*hits, *(report.get("remaining") or ())) if isinstance(h, dict)]
 
 
 def planning_errors(entry: dict[str, Any]) -> list[str]:
@@ -182,6 +196,8 @@ def worklist(
                 "finish_reason": entry.get("finish_reason"),
                 "mean_logprob": entry.get("mean_logprob"),
                 "min_logprob": entry.get("min_logprob"),
+                "pitfalls": sorted({str(h.get("pitfall")) for h in pitfall_hits(entry)}),
+                "pitfall_revisions": (entry.get("pitfalls") or {}).get("revisions", 0),
             }
     summary = {
         "requests": total,

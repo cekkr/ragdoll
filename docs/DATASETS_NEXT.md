@@ -46,6 +46,7 @@ Licence status: **verified** means read from the dataset's own page and recorded
 | Source | Use in ragdoll | Data / code | Paper | Licence |
 | --- | --- | --- | --- | --- |
 | MuSiQue | `decomposed` traces (shipped) | https://github.com/StonyBrookNLP/musique (official zip on Google Drive); files used: https://huggingface.co/datasets/bdsaglam/musique (third-party mirror, not compared with the zip) | https://aclanthology.org/2022.tacl-1.31/ | CC BY 4.0, verified (README, "Data"); paragraphs are Wikipedia text (CC BY-SA), so imported records are CC BY-SA 4.0 |
+| OpenCoder SFT stage 2 | `code` traces from `educational_instruct` (shipped 2026-12-21); `package_instruct` for an API-documentation graph (planned) | https://huggingface.co/datasets/OpenCoder-LLM/opc-sft-stage2 @ `7d28f40d579edd7c24402d17d0c7639f991e6f8d` (`scripts/setup_env.sh --with-opc-sft`) | https://arxiv.org/abs/2411.04905 | MIT, verified (dataset card front matter at that revision; recorded in `IMPORTERS`) |
 | BREAK / QDMR | decomposition (step 7) | https://github.com/allenai/Break | https://allenai.github.io/Break/ | to verify |
 | KQA Pro | graph programs → query chains (step 5, shipped) | https://github.com/shijx12/KQAPro_Baselines (code MIT; data zip linked from its README: `train.json`, `val.json`, `test.json`, `kb.json`); files used: mirror https://huggingface.co/datasets/drt/kqa_pro @ `0b26da66` (third-party, not compared with the authors' zip; SHA-256 = LFS oid: `kb.json` 79,341,787 B `04da7408…1a7c`, `train.json` 88,119,411 B `e9fbe4c1…4510`, `val.json` 11,047,970 B `b4aed6ab…f3bb`; 94,376 train and 11,797 val questions, 16,960 entities, 794 concepts) | https://aclanthology.org/2022.acl-long.422/ | CC BY-SA 4.0, verified (authors' README); the mirror's MIT label is not the authors' |
 | GrailQA | graph queries, generalization (step 5) | https://github.com/dki-lab/GrailQA | https://dki-lab.github.io/GrailQA/ | to verify |
@@ -68,5 +69,8 @@ Apart from MuSiQue (checked for `dcb548e`), the entries come from the research n
 | --- | --- | --- | --- |
 | `thirds/datasets/musique/musique_ans_v1.0_train.jsonl` | `bdsaglam/musique` (Hugging Face), fetched 2026-12-10 | 241,046,755 | `83a75b1e11e4e9bb8f8308e72ac40ca617ae4431b3a0d955b61cab259248490a` |
 | `thirds/datasets/musique/musique_ans_v1.0_dev.jsonl` | same | 30,439,728 | `15fa63794d18a94ce12411aca6e2327e65b6e83b0b1490efab3f1962e48abf3b` |
+| `thirds/datasets/opc-sft-stage2/educational_instruct/train-00000-of-00001.parquet` | `OpenCoder-LLM/opc-sft-stage2` @ `7d28f40d`, fetched 2026-12-21 | 53,572,508 | `59cc262e240140ca265655a8d14d2a0f28139164a8e532294308692408095759` |
+| `thirds/datasets/opc-sft-stage2/package_instruct/train-00000-of-00002.parquet` | same | 132,493,300 | `61a371eb5097af4ecba948e3610b8efda32cde3f67cf819dfdf0304f4f0879d8` |
+| `thirds/datasets/opc-sft-stage2/package_instruct/train-00001-of-00002.parquet` | same | 153,557,711 | `0ca80957524d41676243250d1dc6b42af470f20b51e2e0d93a813d61b6d44af4` |
 
 Re-download from the same source and compare the hash before reproducing a dataset version; a different file means a different dataset.

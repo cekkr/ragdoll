@@ -49,6 +49,7 @@ LFS_POINTER = b"version https://git-lfs.github.com/spec/v1"
 IMPORT_FILES = {
     "musique": ("musique_ans_v1.0_train.jsonl", "musique_ans_v1.0_dev.jsonl"),
     "kqapro": ("kb.json", "train.json", "val.json"),
+    "opc-sft-stage2": ("educational_instruct/train-00000-of-00001.parquet",),
 }
 SETUP = "scripts/setup_env.sh"
 
@@ -255,14 +256,15 @@ def check_imports() -> Check:
     have, lack = [], []
     for name, files in IMPORT_FILES.items():
         (have if all((root / name / f).is_file() for f in files) else lack).append(name)
-    needed = "rebuilding agentic-mix / kqapro datasets (releases need nothing)"
+    needed = "rebuilding agentic-mix / kqapro / opc-sft datasets (releases need nothing)"
     if lack:
         return Check(
             "imports",
             MISSING,
             f"have: {', '.join(have) or 'none'}; missing: {', '.join(lack)}",
             needed,
-            "download them as docs/DATASETS_NEXT.md describes",
+            "download them as docs/DATASETS_NEXT.md describes "
+            "(opc-sft-stage2: scripts/setup_env.sh --with-opc-sft)",
         )
     return Check("imports", OK, ", ".join(have), needed)
 
@@ -298,6 +300,12 @@ CHECKS: tuple[Callable[[], Check], ...] = (
             "accelerate": "accelerate",
         },
         f"{SETUP} --skip-model --extras dev,ml,gguf",
+    ),
+    lambda: _packages(
+        "code",
+        "reading Parquet imports (opc-sft)",
+        {"pyarrow": "pyarrow"},
+        f"{SETUP} --skip-model --extras dev,code",
     ),
     check_reference_gguf,
     check_base_model,

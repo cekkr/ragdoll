@@ -40,6 +40,7 @@ from typing import Any
 from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel, ModelLoadError
 from ragdoll.config import (
     ConfigError,
+    EvalConfig,
     PlanningConfig,
     RetrievalConfig,
     RunConfig,
@@ -63,10 +64,13 @@ from ragdoll.finetune.metrics import (
     aggregate,
     contrast_metrics,
     score_answer,
+    score_code,
     score_plan,
 )
 from ragdoll.grounding import GROUNDING_VERSION, enforce
+from ragdoll.knowledge import KnowledgeGraphError, load_kg
 from ragdoll.paths import REPO_ROOT
+from ragdoll.pitfalls import Pitfall, PitfallError, pitfalls
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, write_json
 
@@ -76,6 +80,30 @@ METRICS_FILE = "metrics.json"
 ChatFn = Callable[[list[dict[str, str]]], Completion]
 RetrieveFn = Callable[[str], ContextBundle | Retrieval]
 PlanFn = Callable[[Record], Retrieval]
+CodeScoreFn = Callable[[Record, str], tuple[dict[str, Any], dict[str, Any]]]
+
+
+def code_scorer(settings: EvalConfig) -> CodeScoreFn | None:
+    """``score_code`` with the ``[eval]`` code settings, or None when none is set."""
+    if not settings.execute_code and settings.pitfalls is None:
+        return None
+    catalogue: tuple[Pitfall, ...] = ()
+    if settings.pitfalls is not None:
+        try:
+            catalogue = pitfalls(load_kg(settings.pitfalls))
+        except (OSError, KnowledgeGraphError, PitfallError) as exc:
+            raise ConfigError(f"eval.pitfalls: {settings.pitfalls}: {exc}") from exc
+
+    def score(record: Record, answer: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        return score_code(
+            record,
+            answer,
+            execute=settings.execute_code,
+            timeout=settings.code_timeout,
+            catalogue=catalogue,
+        )
+
+    return score
 
 
 def trace_planner(
@@ -115,6 +143,7 @@ def evaluate_records(
     plan: PlanFn | None = None,
     on_prediction: Callable[[dict[str, Any]], None] | None = None,
     strict_grounding: bool = False,
+    code_score: CodeScoreFn | None = None,
 ) -> dict[str, Any]:
     """Run and score every record in every mode; returns the aggregate metrics.
 
@@ -130,7 +159,9 @@ def evaluate_records(
     ``strict_grounding`` (``[grounding] strict``) an answer that is not grounded
     in the context it was shown becomes the refusal (``ragdoll.grounding``)
     before scoring, in every mode with a context; the model's own answer is kept
-    as ``original_answer``.
+    as ``original_answer``. ``code_score`` (``metrics.score_code`` with the
+    ``[eval]`` settings) adds the code scores of ``code`` traces and their
+    details (``code`` in the prediction).
     """
     if RETRIEVED in modes and retrieve is None and trace_retrieve is None:
         raise ValueError("retrieved mode needs a retrieve function")
@@ -175,6 +206,9 @@ def evaluate_records(
                 shown = record.gold_context() if mode == WITH_CONTEXT else context
                 answer, problems = enforce(completion.text, shown, record.question)
             score = score_answer(record, answer, mode=mode, context=context)
+            code_fields, code_details = code_score(record, answer) if code_score else ({}, {})
+            if code_fields:
+                score = dataclasses.replace(score, **code_fields)
             if mode == PLANNED:
                 assert retrieval is not None
                 score = dataclasses.replace(score, **score_plan(record, retrieval.rounds))
@@ -197,6 +231,8 @@ def evaluate_records(
                     "seconds": round(seconds, 3),
                     "score": score.to_dict(),
                 }
+                if code_details:
+                    prediction["code"] = code_details
                 if problems is not None:
                     prediction["grounding"] = {"version": GROUNDING_VERSION, "problems": problems}
                     if problems:
@@ -287,6 +323,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 plan=plan,
                 on_prediction=save,
                 strict_grounding=config.grounding.strict,
+                code_score=code_scorer(settings),
             )
     write_json(
         run_dir / METRICS_FILE,

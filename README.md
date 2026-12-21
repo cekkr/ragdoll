@@ -80,6 +80,12 @@ scripts/setup_env.sh --help
 
 To see what this checkout can run and how to add what is missing: `.venv/bin/python -m ragdoll.doctor`.
 
+Coding tasks and classic mistakes: `scripts/setup_env.sh --with-opc-sft` downloads OpenCoder
+programming tasks (MIT) for `code` traces that look up a function's signature, examples
+and the known mistakes it risks in the graph. With `[pitfalls] check`, the engine catches
+those mistakes in its own answers and revises them. A reviewed mistake becomes a new entry
+in the pitfall catalogue without retraining. See [`docs/CODE.md`](docs/CODE.md).
+
 ### Use the fine-tuned model
 
 Install the Hugging Face `hf` CLI, then run the following from the repository

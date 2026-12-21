@@ -8,6 +8,8 @@
 #   4. Optionally (--with-base) clone the full BF16 base model, which is what
 #      fine-tuning needs: GGUF files are inference-only.
 #      --with-pretrained downloads the fine-tuned GGUF for inference.
+#      --with-opc-sft downloads two parts of the OpenCoder SFT dataset (code tasks)
+#      into thirds/datasets/opc-sft-stage2 for the opc-sft importer.
 #   5. Check out the cheetah submodule (graph database) in thirds/cheetah if it
 #      is not checked out yet (--update also fast-forwards an existing one),
 #      build its server (thirds/cheetah/cheetah-server, needs Go >= 1.24) when
@@ -30,11 +32,23 @@ PRETRAINED_REVISION="c865d075e32352e9af9247be9850f011076f3f58"
 PRETRAINED_FILE="best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-Q4_K_M.gguf"
 PRETRAINED_SHA256="ac13907dbf87fd5df613780d2a9377da97e5ecbd42930dbb801f3984155e1b50"
 
+# OpenCoder SFT stage-2 data (MIT), read by the opc-sft importer: educational_instruct
+# (tasks with tests) and package_instruct (Python package tasks). The other two parts
+# copy third-party datasets with their own terms and are not downloaded.
+OPC_REPO="OpenCoder-LLM/opc-sft-stage2"
+OPC_REVISION="7d28f40d579edd7c24402d17d0c7639f991e6f8d"
+OPC_FILES=(
+  "educational_instruct/train-00000-of-00001.parquet 59cc262e240140ca265655a8d14d2a0f28139164a8e532294308692408095759"
+  "package_instruct/train-00000-of-00002.parquet 61a371eb5097af4ecba948e3610b8efda32cde3f67cf819dfdf0304f4f0879d8"
+  "package_instruct/train-00001-of-00002.parquet 0ca80957524d41676243250d1dc6b42af470f20b51e2e0d93a813d61b6d44af4"
+)
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${REPO_ROOT}/.venv"
 GGUF_DIR="${REPO_ROOT}/thirds/${GGUF_REPO#*/}"
 BASE_DIR="${REPO_ROOT}/thirds/${MODEL_ID#*/}"
 PRETRAINED_DIR="${REPO_ROOT}/thirds/${PRETRAINED_REPO#*/}"
+OPC_DIR="${REPO_ROOT}/thirds/datasets/${OPC_REPO#*/}"
 CHEETAH_DIR="${REPO_ROOT}/thirds/cheetah"
 CHEETAH_SERVER="${CHEETAH_DIR}/cheetah-server"
 LLAMA_CPP_DIR="${REPO_ROOT}/thirds/llama.cpp"
@@ -48,6 +62,7 @@ DO_VENV=1
 DO_GGUF=1
 DO_BASE=0
 DO_PRETRAINED=0
+DO_OPC=0
 DO_UPDATE=0
 DO_CHEETAH=1
 DO_CHEETAH_BUILD=1
@@ -77,6 +92,11 @@ Fine-tuned model (inference GGUF from ${PRETRAINED_REPO}):
   --with-pretrained Download the evaluated fine-tuned model (~5.7 GB, requires hf).
                     Use --skip-gguf to skip the reference GGUF; with --update,
                     a file left by an earlier release is downloaded again.
+
+Datasets (into thirds/datasets/, git-ignored):
+  --with-opc-sft    Download OpenCoder ${OPC_REPO} (educational_instruct and
+                    package_instruct, ~340 MB, MIT, pinned and checksummed; requires hf).
+                    Read the Parquet files with --extras dev,code (pyarrow).
 
 Full-precision base model (${MODEL_ID}, needed for fine-tuning):
   --with-base       Also clone the BF16 base model (~19.3 GB)
@@ -128,6 +148,7 @@ while [[ $# -gt 0 ]]; do
     --with-base) DO_BASE=1; shift ;;
     --base-dest) BASE_DIR="$(abspath "${2:?--base-dest needs a value}")"; shift 2 ;;
     --with-pretrained) DO_PRETRAINED=1; shift ;;
+    --with-opc-sft) DO_OPC=1; shift ;;
     --skip-model) DO_GGUF=0; DO_BASE=0; DO_PRETRAINED=0; shift ;;
     --skip-cheetah) DO_CHEETAH=0; shift ;;
     --skip-cheetah-build) DO_CHEETAH_BUILD=0; shift ;;
@@ -307,6 +328,44 @@ fetch_pretrained() {
   printf '    export RAGDOLL_REFERENCE_GGUF=%q\n' "$file"
 }
 
+hf_cli() {
+  if [[ -x "${VENV_DIR}/bin/hf" ]]; then
+    printf '%s\n' "${VENV_DIR}/bin/hf"
+  elif command -v hf >/dev/null 2>&1; then
+    command -v hf
+  else
+    return 1
+  fi
+}
+
+# Downloads only the files listed in OPC_FILES at OPC_REVISION and checks each
+# SHA-256; files already present with the right checksum are kept.
+fetch_opc_sft() {
+  local entry rel want file digest hf missing=()
+  for entry in "${OPC_FILES[@]}"; do
+    rel="${entry% *}"; want="${entry#* }"; file="${OPC_DIR}/${rel}"
+    if [[ -e "$file" ]]; then
+      digest="$(sha256_of "$file")"
+      [[ "${digest%% *}" == "$want" ]] && continue
+      log "Replacing ${file} (checksum mismatch)"
+      rm -f -- "$file"
+    fi
+    missing+=("$rel")
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    hf="$(hf_cli)" || die "--with-opc-sft requires the Hugging Face hf CLI (pip install huggingface_hub)"
+    log "Downloading ${#missing[@]} file(s) of ${OPC_REPO} at ${OPC_REVISION:0:12}"
+    "$hf" download "$OPC_REPO" "${missing[@]}" README.md --repo-type dataset \
+      --revision "$OPC_REVISION" --local-dir "$OPC_DIR"
+  fi
+  for entry in "${OPC_FILES[@]}"; do
+    rel="${entry% *}"; want="${entry#* }"; file="${OPC_DIR}/${rel}"
+    digest="$(sha256_of "$file")"
+    [[ "${digest%% *}" == "$want" ]] || die "checksum mismatch for ${file}"
+  done
+  log "Verified ${OPC_REPO} in ${OPC_DIR}"
+}
+
 # --- cheetah (git submodule) -------------------------------------------------
 #
 # The recorded commit lives in ragdoll's index; .gitmodules tracks branch main.
@@ -403,5 +462,6 @@ if [[ "$DO_GGUF" -eq 1 || "$DO_BASE" -eq 1 ]]; then require_git_lfs; fi
 if [[ "$DO_GGUF" -eq 1 ]]; then fetch_gguf; fi
 if [[ "$DO_BASE" -eq 1 ]]; then fetch_base; fi
 if [[ "$DO_PRETRAINED" -eq 1 ]]; then fetch_pretrained; fi
+if [[ "$DO_OPC" -eq 1 ]]; then fetch_opc_sft; fi
 if [[ "$DO_LLAMA_CPP" -eq 1 ]]; then setup_llama_cpp; fi
 log "Done"

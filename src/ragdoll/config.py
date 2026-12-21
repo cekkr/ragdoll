@@ -91,7 +91,9 @@ WORLD_PATTERNS = (
 )
 
 #: External dataset formats ragdoll.dataset.importers reads.
-IMPORT_FORMATS = ("musique", "kqapro")
+IMPORT_FORMATS = ("musique", "kqapro", "opc-sft")
+#: Import formats that read ``pitfalls`` and ``execute``.
+CODE_IMPORT_FORMATS = ("opc-sft",)
 
 _DB_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
@@ -215,9 +217,23 @@ class ImportConfig:
     #: e.g. ``["test"]`` for a source's own held-out set, ``["train", "validation"]``
     #: for its training set.
     splits: tuple[str, ...] = SPLITS
+    #: Code imports (``opc-sft``): pitfall catalogue (KG JSON, ``ragdoll.pitfalls``) whose
+    #: pitfalls the traces look up; without it the traces query only the function.
+    pitfalls: Path | None = None
+    #: Code imports: run each reference solution against its tests in a child Python
+    #: (``ragdoll.code.run_tests``) and skip it unless all pass. Executes dataset code.
+    execute: bool = False
+    #: Code imports: example calls shown in the graph (the other tests stay hidden).
+    visible_tests: int = 2
 
     def __post_init__(self) -> None:
         _check(self.format in IMPORT_FORMATS, f"dataset.imports.format must be in {IMPORT_FORMATS}")
+        _check(
+            self.format in CODE_IMPORT_FORMATS
+            or (self.pitfalls is None and not self.execute and self.visible_tests == 2),
+            f"dataset.imports: pitfalls, execute and visible_tests are for {CODE_IMPORT_FORMATS}",
+        )
+        _check(1 <= self.visible_tests <= 4, "dataset.imports.visible_tests must be in [1, 4]")
         _check(
             bool(self.splits)
             and len(set(self.splits)) == len(self.splits)
@@ -441,6 +457,24 @@ class GroundingConfig:
     """
 
     strict: bool = False
+
+
+@dataclass(frozen=True)
+class PitfallConfig:
+    """Catching known mistakes in answers (``ragdoll.pitfalls``, ``[pitfalls]``).
+
+    With ``check``, the engine looks for every pitfall of its graph (``[engine]
+    pitfalls`` catalogues and any ``pitfall`` entity of ``kg_path``) in the
+    Python code of each answer; when one is found it asks the model to revise
+    the answer with the pitfall's facts added to the context, up to
+    ``max_revisions`` times, and records the hits and drafts.
+    """
+
+    check: bool = False
+    max_revisions: int = 1
+
+    def __post_init__(self) -> None:
+        _check(1 <= self.max_revisions <= 3, "pitfalls.max_revisions must be in [1, 3]")
 
 
 @dataclass(frozen=True)
@@ -796,12 +830,20 @@ class EvalConfig:
     trace_retrieval: bool = False
     #: Evaluate only the first N records of the split.
     limit: int | None = None
+    #: Run the Python of answers to code records against their tests
+    #: (``ragdoll.code.run_tests``: executes model output) and score ``tests_passed``.
+    execute_code: bool = False
+    #: Seconds one answer's test run may take.
+    code_timeout: float = 10.0
+    #: Pitfall catalogue: score ``pitfall_free`` (no catalogued mistake in the answer's code).
+    pitfalls: Path | None = None
 
     def __post_init__(self) -> None:
         _check(
             (self.dataset_dir is None) != (self.dataset_run is None),
             "eval: set exactly one of dataset_dir and dataset_run",
         )
+        _check(0 < self.code_timeout <= 300, "eval.code_timeout must be in (0, 300]")
         _check(self.split in SPLITS, f"eval.split must be one of {SPLITS}")
         _check(bool(self.modes), "eval.modes must not be empty")
         _check(len(set(self.modes)) == len(self.modes), "eval.modes must be unique")
@@ -846,6 +888,8 @@ class EngineConfig:
     documents: tuple[Path, ...] = ()
     #: Licence of the documents; required when ``documents`` is set.
     document_licence: str | None = None
+    #: Pitfall catalogues (KG JSON, ``ragdoll.pitfalls``) merged into the engine graph.
+    pitfalls: tuple[Path, ...] = ()
     #: Target chunk length in words (paragraphs are never split below it).
     chunk_words: int = 60
     #: Store backend: one of :data:`STORE_BACKENDS`.
@@ -858,8 +902,8 @@ class EngineConfig:
 
     def __post_init__(self) -> None:
         _check(
-            self.kg_path is not None or bool(self.documents),
-            "engine: set kg_path and/or documents",
+            self.kg_path is not None or bool(self.documents) or bool(self.pitfalls),
+            "engine: set kg_path, documents and/or pitfalls",
         )
         _check(
             not self.documents or bool(self.document_licence),
@@ -1075,6 +1119,7 @@ class RunConfig:
     teacher: TeacherConfig | None = None
     synth: SynthConfig | None = None
     grounding: GroundingConfig = field(default_factory=GroundingConfig)
+    pitfalls: PitfallConfig = field(default_factory=PitfallConfig)
     sft: SftConfig | None = None
     train: TrainConfig | None = None
     export: ExportConfig | None = None
