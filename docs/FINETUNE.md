@@ -1961,11 +1961,31 @@ with the published model on both held-out synth probes.
 
 ### Score checkpoints during training
 
-Start the scorer in a separate process while the trainer is running. It
-waits for the next rolling save and then scores the newest saved adapter
-every 5,400 seconds. It reads the atomically published checkpoint without
-pausing training. The training run must have reached its first validation
-so the scorer can reuse its PEFT adapter configuration.
+For a new training run, add the following opt-in table to its TOML
+configuration. The trainer launches the CPU scorer, passes its actual LoRA
+configuration and stops the scorer when the trainer exits. The first
+scoring deadline is `every_hours` after the run starts. At each deadline
+the scorer reads the newest atomically published checkpoint. Keep one
+rolling checkpoint interval enabled.
+
+```toml
+[train.checkpoint_eval]
+config = "agentic-checkpoint-eval.toml"
+every_hours = 1.5
+```
+
+Set `config` to an evaluation TOML with a bounded validation sample and
+the base GGUF. Relative paths resolve from the training TOML. For the
+command line, use
+`--set train.checkpoint_eval.config=configs/agentic-checkpoint-eval.toml`
+and `--set train.checkpoint_eval.every_hours=1.5`. An optional
+`scratch_dir` chooses the filesystem for the temporary adapter.
+The scorer's progress is recorded in `checkpoint_scoring.log`.
+
+To attach to an existing run, launch the scorer separately. It waits for the
+next rolling save, then scores every 5,400 seconds by default. Runs created
+without the automatic scorer need their first validation save to supply the
+PEFT adapter configuration.
 
 ```bash
 nice -n 10 python -m ragdoll.finetune.checkpoint_eval \

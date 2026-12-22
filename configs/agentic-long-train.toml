@@ -17,3 +17,8 @@ max_hours = 36.0
 warmup_ratio = 0.03
 eval_every = 150
 validation_examples = 800
+
+# Optional generation scores from the latest rolling checkpoint.
+# [train.checkpoint_eval]
+# config = "agentic-checkpoint-eval.toml"
+# every_hours = 1.5

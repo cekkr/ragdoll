@@ -658,6 +658,21 @@ class SftConfig:
 
 
 @dataclass(frozen=True)
+class CheckpointEvalConfig:
+    """Optional CPU generation scoring of the training run's rolling adapter."""
+
+    config: Path
+    every_hours: float = 1.5
+    scratch_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        _check(
+            1 <= self.every_hours * 3600 < float("inf"),
+            "train.checkpoint_eval.every_hours must be finite and at least one second",
+        )
+
+
+@dataclass(frozen=True)
 class TrainConfig:
     """LoRA fine-tuning of the BF16 base model (``ragdoll.finetune.train``)."""
 
@@ -675,6 +690,8 @@ class TrainConfig:
     checkpoint_every: int = 5
     #: Also write a rolling checkpoint at the next safe step boundary after each interval.
     checkpoint_interval_seconds: int = 0
+    #: Generate on a fixed validation sample in a separate CPU process.
+    checkpoint_eval: CheckpointEvalConfig | None = None
     #: Base model directory (Hugging Face layout); ``None`` = ``ragdoll.paths.reference_model_dir()``.
     base_model_dir: Path | None = None
     #: Regex (full match) of module names that get LoRA adapters.
@@ -775,6 +792,12 @@ class TrainConfig:
         _check(self.checkpoint_every >= 0, "train.checkpoint_every must be >= 0")
         _check(
             self.checkpoint_interval_seconds >= 0, "train.checkpoint_interval_seconds must be >= 0"
+        )
+        _check(
+            self.checkpoint_eval is None
+            or self.checkpoint_every > 0
+            or self.checkpoint_interval_seconds > 0,
+            "train.checkpoint_eval requires rolling checkpoints",
         )
         _check(self.early_stopping_patience >= 0, "train.early_stopping_patience must be >= 0")
         _check(

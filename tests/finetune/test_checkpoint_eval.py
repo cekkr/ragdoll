@@ -77,3 +77,47 @@ def test_snapshot_extracts_current_adapter_from_completed_save(tmp_path):
     step, timestamp, peft = checkpoint_eval.checkpoint_adapter(train_run, saved - 1, scratch)
     assert (step, timestamp) == (31, saved)
     assert safetensors.load_file(peft / "adapter_model.safetensors")["weight"].item() == 2
+
+
+def test_managed_scorer_sets_deadline_cpu_and_cleans_up(tmp_path, monkeypatch):
+    from ragdoll.config import CheckpointEvalConfig
+
+    config = tmp_path / "score.toml"
+    model = tmp_path / "base.gguf"
+    model.touch()
+    (tmp_path / "convert_lora_to_gguf.py").touch()
+    (tmp_path / "manifest.json").touch()
+    config.write_text(
+        'name = "score"\nkind = "eval"\n[inference]\ngguf_path = "base.gguf"\n'
+        '[eval]\ndataset_dir = "."\nsplit = "validation"\nlimit = 2\n'
+    )
+    monkeypatch.setattr(checkpoint_eval.paths, "LLAMA_CPP_DIR", tmp_path)
+    saved = []
+    peft = SimpleNamespace(save_pretrained=saved.append)
+    calls = []
+
+    class Process:
+        def __init__(self, args, *, env, **kwargs):
+            assert env["CUDA_VISIBLE_DEVICES"] == env["HIP_VISIBLE_DEVICES"] == ""
+            assert args[args.index("--interval-seconds") + 1] == "9000"
+            assert args[args.index("--first-due-ns") + 1] == str(9100 * SECOND)
+            calls.append("start")
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            calls.append("terminate")
+
+        def wait(self, *, timeout):
+            assert timeout == 10
+            calls.append("wait")
+
+    monkeypatch.setattr(checkpoint_eval.subprocess, "Popen", Process)
+    settings = CheckpointEvalConfig(config=config, every_hours=2.5, scratch_dir=tmp_path)
+    with checkpoint_eval.scoring_worker(settings, tmp_path, peft, started=100):
+        assert calls == ["start"]
+    assert calls == ["start", "terminate", "wait"]
+    assert saved == [tmp_path / checkpoint_eval.CHECKPOINT_PEFT_CONFIG]
+    assert (tmp_path / checkpoint_eval.SCORING_LOG).is_file()
+    assert not list(tmp_path.glob("ragdoll-score-worker-*"))

@@ -451,6 +451,29 @@ def test_finetune_sections():
         )
 
 
+def test_training_checkpoint_scoring_is_opt_in_and_resolves_paths(tmp_path):
+    path = tmp_path / "train.toml"
+    path.write_text('name = "t"\nkind = "finetune"\n[train]\nsft_run = "s"\n')
+    assert load_run_config(path).train.checkpoint_eval is None
+    settings = load_run_config(
+        path,
+        [
+            "train.checkpoint_eval.config=score.toml",
+            "train.checkpoint_eval.every_hours=2.5",
+        ],
+    ).train.checkpoint_eval
+    assert settings.config == (Path.cwd() / "score.toml").resolve()
+    assert settings.every_hours == 2.5
+    with pytest.raises(ConfigError, match="requires rolling checkpoints"):
+        load_run_config(
+            path, ["train.checkpoint_eval.config=score.toml", "train.checkpoint_every=0"]
+        )
+    with pytest.raises(ConfigError, match="at least one second"):
+        load_run_config(
+            path, ["train.checkpoint_eval.config=score.toml", "train.checkpoint_eval.every_hours=0"]
+        )
+
+
 def test_gguf_run_resolves_latest_export(tmp_path, monkeypatch):
     monkeypatch.setenv("RAGDOLL_RUNS_DIR", str(tmp_path))
     config = InferenceConfig(gguf_run="exp")

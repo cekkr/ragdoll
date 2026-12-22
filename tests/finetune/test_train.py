@@ -311,6 +311,41 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
     assert not (resumed / train.CHECKPOINT).with_suffix(".tmp").exists()
 
 
+def test_opt_in_scoring_wraps_optimizer_and_shuts_down(setup, tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    from ragdoll.finetune import checkpoint_eval
+
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    calls = []
+
+    @contextmanager
+    def worker(settings, run_dir, peft_config, started):
+        assert settings.every_hours == 2.5
+        assert peft_config.r == 4
+        assert not (run_dir / train.TRAIN_LOG).exists()
+        calls.append("started")
+        try:
+            yield
+        finally:
+            assert (run_dir / train.CHECKPOINT).is_file()
+            calls.append("stopped")
+
+    monkeypatch.setattr(checkpoint_eval, "scoring_worker", worker)
+    _, ok = train.run(
+        config(
+            tmp_path,
+            sft_dir,
+            base,
+            max_steps=2,
+            checkpoint_eval={"config": "score.toml", "every_hours": 2.5},
+        )
+    )
+    assert ok
+    assert calls == ["started", "stopped"]
+
+
 def test_time_based_checkpoint_without_step_interval(setup, tmp_path, monkeypatch):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)

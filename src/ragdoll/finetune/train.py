@@ -202,7 +202,12 @@ def recovery_rows(
     prior["train"].setdefault("cheetah_port", None)
     current = config_to_dict(config)
     train_settings = current["train"]
-    recovery_settings = {"resume_from", "checkpoint_every", "checkpoint_interval_seconds"}
+    recovery_settings = {
+        "resume_from",
+        "checkpoint_every",
+        "checkpoint_interval_seconds",
+        "checkpoint_eval",
+    }
     if prior["seed"] != current["seed"] or {
         key: value for key, value in train_settings.items() if key not in recovery_settings
     } != {key: value for key, value in prior["train"].items() if key not in recovery_settings}:
@@ -782,7 +787,16 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     batches = islice(stream, resume_step, total_steps)
     if stop_reason == "validation_plateau":
         batches = iter(())
-    with (run_dir / TRAIN_LOG).open("w", encoding="utf-8") as log:
+    with ExitStack() as stack:
+        if settings.checkpoint_eval is not None and stop_reason != "validation_plateau":
+            from ragdoll.finetune.checkpoint_eval import scoring_worker
+
+            stack.enter_context(
+                scoring_worker(
+                    settings.checkpoint_eval, run_dir, model.peft_config["default"], started
+                )
+            )
+        log = stack.enter_context((run_dir / TRAIN_LOG).open("w", encoding="utf-8"))
         for row in previous_rows:
             log.write(json.dumps(row) + "\n")
         for step, batch in enumerate(batches, start=resume_step + 1):

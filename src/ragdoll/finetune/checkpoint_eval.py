@@ -3,21 +3,32 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ragdoll import paths
 from ragdoll.backends.gguf import GGUFModel
-from ragdoll.config import ConfigError, RunConfig, add_override_argument, load_run_config
+from ragdoll.config import (
+    CheckpointEvalConfig,
+    ConfigError,
+    EvalConfig,
+    RunConfig,
+    add_override_argument,
+    load_run_config,
+)
 from ragdoll.dataset_files import load_dataset, resolve_dataset
 from ragdoll.finetune import evaluate
 from ragdoll.finetune.train import ADAPTER_DIR, CHECKPOINT, TRAIN_REPORT
@@ -25,6 +36,21 @@ from ragdoll.records import Record
 from ragdoll.runs import RUN_RECORD_FILE, create_run_dir, write_json
 
 SCORES_FILE = "checkpoint_scores.jsonl"
+SCORING_LOG = "checkpoint_scoring.log"
+CHECKPOINT_PEFT_CONFIG = "checkpoint-adapter-config"
+
+
+def scoring_settings(config: RunConfig) -> EvalConfig:
+    settings = config.eval
+    if (
+        settings is None
+        or settings.split != "validation"
+        or settings.limit is None
+        or not set(settings.modes) <= {"closed_book", "with_context", "planned"}
+        or settings.execute_code
+    ):
+        raise ConfigError("checkpoint scoring needs a bounded validation generation config")
+    return settings
 
 
 def validation_sample(records: list[Record], limit: int, seed: int) -> list[Record]:
@@ -54,9 +80,10 @@ def checkpoint_adapter(
         state = torch.load(stream, map_location="cpu", weights_only=True)
     peft_dir = work / "peft"
     peft_dir.mkdir()
-    shutil.copyfile(
-        train_run / ADAPTER_DIR / "adapter_config.json", peft_dir / "adapter_config.json"
-    )
+    config_dir = train_run / CHECKPOINT_PEFT_CONFIG
+    if not config_dir.is_dir():
+        config_dir = train_run / ADAPTER_DIR
+    shutil.copyfile(config_dir / "adapter_config.json", peft_dir / "adapter_config.json")
     save_file(state["adapter"], peft_dir / "adapter_model.safetensors")
     return state["step"], saved, peft_dir
 
@@ -69,15 +96,8 @@ def score(
     scratch: Path | None,
 ) -> dict[str, Any] | None:
     """Generate gold-context and planned answers from a checkpoint adapter."""
-    settings = config.eval
-    if (
-        settings is None
-        or settings.split != "validation"
-        or settings.limit is None
-        or not set(settings.modes) <= {"closed_book", "with_context", "planned"}
-        or settings.execute_code
-    ):
-        raise ConfigError("checkpoint scoring needs a bounded validation generation config")
+    settings = scoring_settings(config)
+    assert settings.limit is not None
     dataset_dir = resolve_dataset(settings)
     manifest, records = load_dataset(dataset_dir, settings.split)
     sample = validation_sample(records, settings.limit, config.seed)
@@ -123,6 +143,9 @@ def score(
                 model.chat,
                 plan=plan,
                 strict_grounding=config.grounding.strict,
+                on_prediction=lambda row: print(
+                    f"  [{row['mode']}] {row['record_id']}", flush=True
+                ),
             )
         run_dir = create_run_dir(config)
         report = {
@@ -167,6 +190,7 @@ def watch(
     *,
     after: int,
     interval_seconds: int,
+    first_due_ns: int | None = None,
     scratch: Path | None = None,
     state_file: Path | None = None,
 ) -> None:
@@ -174,7 +198,7 @@ def watch(
     log_path = train_run / SCORES_FILE
     previous = log_path.read_text().splitlines() if log_path.is_file() else []
     interval = interval_seconds * 10**9
-    deadline = None
+    deadline = first_due_ns
     if previous:
         latest = json.loads(previous[-1])
         after = max(after, latest["checkpoint_mtime_ns"])
@@ -206,11 +230,87 @@ def watch(
         time.sleep(10)
 
 
+@contextmanager
+def scoring_worker(
+    settings: CheckpointEvalConfig, train_run: Path, peft_config: Any, started: float
+) -> Iterator[None]:
+    """Run the opt-in scorer alongside the optimizer and reap it before export."""
+    override = "inference.n_gpu_layers=0"
+    config = load_run_config(settings.config, [override])
+    resolve_dataset(scoring_settings(config))
+    if not config.inference.resolved_gguf_path().is_file():
+        raise ConfigError("checkpoint scoring requires a local reference GGUF")
+    convert = paths.LLAMA_CPP_DIR / "convert_lora_to_gguf.py"
+    if not convert.is_file():
+        raise ConfigError(f"checkpoint scoring requires the llama.cpp converter at {convert}")
+    peft_config.save_pretrained(train_run / CHECKPOINT_PEFT_CONFIG)
+    interval = round(settings.every_hours * 3600)
+    first_due = round((started + interval) * 10**9)
+    env = {
+        **os.environ,
+        "CUDA_VISIBLE_DEVICES": "",
+        "HIP_VISIBLE_DEVICES": "",
+        "ROCR_VISIBLE_DEVICES": "",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+    }
+    log_path = train_run / SCORING_LOG
+    with (
+        tempfile.TemporaryDirectory(
+            prefix="ragdoll-score-worker-", dir=settings.scratch_dir
+        ) as scratch,
+        log_path.open("w", encoding="utf-8") as log,
+    ):
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "ragdoll.finetune.checkpoint_eval",
+                str(settings.config),
+                str(train_run),
+                "--after-checkpoint-ns",
+                "0",
+                "--first-due-ns",
+                str(first_due),
+                "--interval-seconds",
+                str(interval),
+                "--scratch",
+                scratch,
+                "--set",
+                override,
+            ],
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        print(f"checkpoint scoring every {interval}s: {log_path}", flush=True)
+        try:
+            yield
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            elif process.returncode:
+                print(
+                    f"checkpoint scorer exited with {process.returncode}: {log_path}",
+                    file=sys.stderr,
+                )
+
+
+def _stop_worker(*_args: object) -> None:
+    raise SystemExit(0)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("train_run", type=Path)
     parser.add_argument("--after-checkpoint-ns", type=int)
+    parser.add_argument("--first-due-ns", type=int)
     parser.add_argument("--interval-seconds", type=int, default=5400)
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--state-file", type=Path)
@@ -219,16 +319,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.interval_seconds <= 0:
         parser.error("--interval-seconds must be positive")
     config = load_run_config(args.config, args.overrides)
+    settings = scoring_settings(config)
+    dataset_dir = resolve_dataset(settings)
+    config = dataclasses.replace(
+        config, eval=dataclasses.replace(settings, dataset_dir=dataset_dir, dataset_run=None)
+    )
     train_run = args.train_run.resolve()
     after = args.after_checkpoint_ns
     if after is None:
         checkpoint = train_run / CHECKPOINT
         after = checkpoint.stat().st_mtime_ns if checkpoint.is_file() else 0
+    signal.signal(signal.SIGTERM, _stop_worker)
     watch(
         config,
         train_run,
         after=after,
         interval_seconds=args.interval_seconds,
+        first_due_ns=args.first_due_ns,
         scratch=args.scratch,
         state_file=args.state_file,
     )
