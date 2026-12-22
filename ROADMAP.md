@@ -146,6 +146,8 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
+- 2026-12-22 — Score the rolling adapter on a fixed sample of validation traces every 90 minutes during long runs. Use CPU generation with the LoRA applied to the reference GGUF so the training GPU can keep working. Keep the final merged GGUF comparisons on the held-out test splits.
+
 - 2026-12-21 — Long fine-tunes can add a wall-clock rolling-checkpoint interval to the optimizer-step interval. The 72-hour recipe in [the runbook](docs/FINETUNE.md#3-check-then-train) uses the validated `agentic-long` data and stops when validation loss plateaus. Promotion requires held-out comparisons against the matched control, reference GGUF and published model.
 
 - 2026-12-21 — Every new full fine-tune resets the dedicated `ragdoll_finetune` cheetah database, including runs initialized from another adapter. Recovery and preflight checks skip the reset. The server is private by default. A configured loopback server must reserve the same database exclusively for training. Inference graph databases and private learning journals stay separate. This prevents stale training state from crossing fresh runs without discarding live user data.

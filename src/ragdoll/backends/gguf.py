@@ -144,6 +144,7 @@ class GGUFModel:
         seed: int = 0,
         verbose: bool = False,
         vocab_only: bool = False,
+        adapter_path: Path | None = None,
     ):
         """Load the GGUF; ``vocab_only`` loads only tokenizer and metadata (no weights:
         ``render_prompt`` and ``tokenize`` work, ``chat`` does not)."""
@@ -153,6 +154,8 @@ class GGUFModel:
                 f"GGUF file not found: {path}. Run scripts/setup_env.sh to download the "
                 "reference model, or set gguf_path / $RAGDOLL_REFERENCE_GGUF."
             )
+        if adapter_path is not None and (vocab_only or not adapter_path.is_file()):
+            raise ModelLoadError(f"cannot load GGUF adapter: {adapter_path}")
         llama_cpp = import_llama_cpp()
         from llama_cpp.llama_chat_format import Jinja2ChatFormatter
 
@@ -167,6 +170,7 @@ class GGUFModel:
             seed=seed,
             verbose=verbose,
             vocab_only=vocab_only,
+            lora_path=str(adapter_path) if adapter_path is not None else None,
         )
         template = self.metadata.get("tokenizer.chat_template")
         if not template:

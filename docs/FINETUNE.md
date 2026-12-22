@@ -1959,6 +1959,30 @@ validation loss selects the export adapter. Compare the export with the
 matched control, the reference GGUF and the published model on v3, and
 with the published model on both held-out synth probes.
 
+### Score checkpoints during training
+
+Start the scorer in a separate process while the trainer is running. It
+waits for the next rolling save and then scores the newest saved adapter
+every 5,400 seconds. It reads the atomically published checkpoint without
+pausing training. The training run must have reached its first validation
+so the scorer can reuse its PEFT adapter configuration.
+
+```bash
+nice -n 10 python -m ragdoll.finetune.checkpoint_eval \
+  configs/agentic-checkpoint-eval.toml /path/to/training-run \
+  --set eval.dataset_run= --set eval.dataset_dir=/path/to/agentic-long
+```
+
+The CPU scorer uses a fixed hash-selected sample of 32 validation traces,
+including eight refusal cases when available. It records answer correctness,
+citation precision and recall, refusal correctness and planning metrics in
+`checkpoint_scores.jsonl` in the training run. Each evaluation's
+`metrics.json` includes the sampled IDs and the checkpoint step and time.
+The scorer extracts the current adapter, converts just its LoRA tensors to
+F16 GGUF and attaches them to the quantized reference GGUF for generation.
+These scores track the adapter during training. Release comparisons still
+use a merged, quantized export and the held-out test sets.
+
 Runs created before rolling checkpoints use `adapter/` at the best logged
 validation step. They initialize AdamW and PyTorch's random state again. In
 both cases the trainer replays progress after the saved checkpoint and records

@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from ragdoll.finetune import checkpoint_eval
+
+SECOND = 10**9
+
+
+def test_validation_sample_is_fixed_and_includes_refusals():
+    records = [SimpleNamespace(id=f"a{i}", trace=True, answerable=True) for i in range(20)] + [
+        SimpleNamespace(id=f"r{i}", trace=True, answerable=False) for i in range(5)
+    ]
+    records.append(SimpleNamespace(id="untraced", trace=None, answerable=True))
+    sample = checkpoint_eval.validation_sample(records, limit=8, seed=11)
+    assert sample == checkpoint_eval.validation_sample(records[::-1], limit=8, seed=11)
+    assert len(sample) == 8
+    assert sum(not row.answerable for row in sample) == 2
+    assert all(row.trace for row in sample)
+
+
+def test_watcher_starts_on_next_save_and_uses_latest_at_the_deadline(tmp_path, monkeypatch):
+    checkpoint = tmp_path / checkpoint_eval.CHECKPOINT
+    checkpoint.touch()
+    os.utime(checkpoint, ns=(100 * SECOND, 100 * SECOND))
+    now = 100 * SECOND
+    scores = []
+
+    def publish_after_sleep(_seconds):
+        nonlocal now
+        now += 10 * SECOND
+        if now in (110 * SECOND, 190 * SECOND):
+            os.utime(checkpoint, ns=(now, now))
+
+    def score_latest(_config, train_run, after, *, scratch):
+        assert train_run == tmp_path
+        saved = checkpoint.stat().st_mtime_ns
+        assert saved > after
+        scores.append((now // SECOND, saved // SECOND))
+        if len(scores) == 2:
+            (tmp_path / checkpoint_eval.TRAIN_REPORT).touch()
+        return {"checkpoint_step": len(scores), "checkpoint_mtime_ns": saved}
+
+    monkeypatch.setattr(checkpoint_eval.time, "time_ns", lambda: now)
+    monkeypatch.setattr(checkpoint_eval.time, "sleep", publish_after_sleep)
+    monkeypatch.setattr(checkpoint_eval, "score", score_latest)
+    checkpoint_eval.watch(None, tmp_path, after=100 * SECOND, interval_seconds=90)
+    assert scores == [(110, 110), (200, 190)]
+    log = (tmp_path / checkpoint_eval.SCORES_FILE).read_text().splitlines()
+    assert [json.loads(row)["scheduled_ns"] // SECOND for row in log] == [110, 200]
+
+
+def test_snapshot_extracts_current_adapter_from_completed_save(tmp_path):
+    torch = pytest.importorskip("torch")
+    safetensors = pytest.importorskip("safetensors.torch")
+    train_run = tmp_path / "train"
+    adapter = train_run / checkpoint_eval.ADAPTER_DIR
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text('{"r": 1}')
+    checkpoint = train_run / checkpoint_eval.CHECKPOINT
+    torch.save(
+        {
+            "step": 31,
+            "adapter": {"weight": torch.tensor([2.0])},
+            "best_adapter": {"weight": torch.tensor([1.0])},
+        },
+        checkpoint,
+    )
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    saved = checkpoint.stat().st_mtime_ns
+    assert checkpoint_eval.checkpoint_adapter(train_run, saved, scratch) is None
+    step, timestamp, peft = checkpoint_eval.checkpoint_adapter(train_run, saved - 1, scratch)
+    assert (step, timestamp) == (31, saved)
+    assert safetensors.load_file(peft / "adapter_model.safetensors")["weight"].item() == 2

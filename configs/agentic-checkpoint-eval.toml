@@ -1,0 +1,21 @@
+# Read the actual training dataset's validation split (override the resolved run path as needed).
+name = "agentic-checkpoint-eval"
+kind = "eval"
+seed = 11
+
+[inference]
+n_gpu_layers = 0
+n_threads = 8
+max_tokens = 256
+
+[eval]
+dataset_run = "agentic-long"
+split = "validation"
+modes = ["with_context", "planned"]
+limit = 32
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5
