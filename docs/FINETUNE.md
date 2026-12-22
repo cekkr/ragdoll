@@ -2007,6 +2007,9 @@ Runs created before rolling checkpoints use `adapter/` at the best logged
 validation step. They initialize AdamW and PyTorch's random state again. In
 both cases the trainer replays progress after the saved checkpoint and records
 the recovered step and optimizer status in `train.json`.
+Use `--set train.max_hours=HOURS_LEFT` on recovery to preserve a total
+training budget. This setting limits the resumed process. Keep the original
+optimizer schedule and seed.
 
 ## 4. Export the GGUF
 

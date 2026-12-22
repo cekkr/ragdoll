@@ -207,6 +207,7 @@ def recovery_rows(
         "checkpoint_every",
         "checkpoint_interval_seconds",
         "checkpoint_eval",
+        "max_hours",
     }
     if prior["seed"] != current["seed"] or {
         key: value for key, value in train_settings.items() if key not in recovery_settings

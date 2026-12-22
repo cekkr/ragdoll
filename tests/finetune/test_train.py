@@ -282,7 +282,13 @@ def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeyp
 def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path, monkeypatch):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
-    settings = {"max_steps": 4, "eval_every": 2, "checkpoint_every": 1, "lora_dropout": 0.15}
+    settings = {
+        "max_steps": 4,
+        "eval_every": 2,
+        "checkpoint_every": 1,
+        "lora_dropout": 0.15,
+        "max_hours": 72.0,
+    }
     uninterrupted, ok = train.run(config(tmp_path, sft_dir, base, name="full", **settings))
     assert ok
     optimizer_step = train.optimizer_step
@@ -299,11 +305,19 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
     assert (source / train.CHECKPOINT).is_file()
     monkeypatch.setattr(train, "optimizer_step", optimizer_step)
     resumed, ok = train.run(
-        config(tmp_path, sft_dir, base, name="exact", resume_from=str(source), **settings)
+        config(
+            tmp_path,
+            sft_dir,
+            base,
+            name="exact",
+            resume_from=str(source),
+            **{**settings, "max_hours": 60.0},
+        )
     )
     assert ok
     report = json.loads((resumed / train.TRAIN_REPORT).read_text())
     assert report["resume"] == {"checkpoint_step": 3, "optimizer": "restored"}
+    assert report["settings"]["max_hours"] == 60.0
     weights = "adapter_model.safetensors"
     assert (resumed / train.LAST_ADAPTER_DIR / weights).read_bytes() == (
         uninterrupted / train.LAST_ADAPTER_DIR / weights
