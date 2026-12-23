@@ -183,8 +183,16 @@ def plan_from_nothing(store, chat, budget=None, **settings):
     )
 
 
-def test_direction_fallback_is_off_by_default(one_way_store):
-    result = plan_from_nothing(one_way_store, Script(about("e-band")), max_rounds=3)
+def test_direction_fallback_is_on_by_default(one_way_store):
+    chat = Script(about("e-band"), {"action": "answer"})
+    result = plan_from_nothing(one_way_store, chat, max_rounds=3)
+    assert result.items == ("f-song-performer",)
+    assert len(result.rounds[0]["fallback"]) == 1
+
+
+def test_direction_fallback_can_be_turned_off(one_way_store):
+    chat = Script(about("e-band"))
+    result = plan_from_nothing(one_way_store, chat, max_rounds=3, direction_fallback=False)
     assert result.items == ()
     assert len(result.rounds) == 1
     assert result.rounds[0]["fallback"] == []

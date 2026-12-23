@@ -21,8 +21,8 @@ capped at ``[planning] query_limit``.
 
 Planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
 plan, when a round finds nothing new, or when the query budget runs out. With
-``[planning] direction_fallback`` a round that found nothing new first repeats
-its ``about`` queries in the other direction (``relation`` ``subject`` <->
+``[planning] direction_fallback`` (on by default) a round that found nothing new
+first repeats its ``about`` queries in the other direction (``relation`` ``subject`` <->
 ``object``): a fact is stored one way round, and a model that guessed the wrong
 way would otherwise lose its remaining rounds. The fallback needs no model call,
 is charged to the same budget, and shows up in the round's ``queries`` and

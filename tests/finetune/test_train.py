@@ -531,12 +531,84 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight, average
     torch.testing.assert_close(model.weight, before - before.grad)
 
 
+def test_training_with_padded_passes_matches_one_by_one(setup, tmp_path):
+    base_dir, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+
+    def losses(name, pass_tokens):
+        settings = {"max_steps": 4, "pass_tokens": pass_tokens}
+        run_dir, ok = train.run(config(tmp_path, sft_dir, base_dir, name=name, **settings))
+        assert ok
+        rows = [json.loads(line) for line in (run_dir / train.TRAIN_LOG).open()]
+        return [r["loss"] for r in rows], rows[-1]["validation_loss"]
+
+    alone, together = losses("alone", 0), losses("together", 64)
+    assert together[0] == pytest.approx(alone[0], rel=2e-2)
+    assert together[1] == pytest.approx(alone[1], rel=2e-2)
+
+
+def test_passes_respect_the_padded_budget():
+    examples = [train.Example([0] * n, [1], str(n)) for n in (9, 1, 4, 2, 29)]
+    assert [[e.key for e in g] for g in train.passes(examples, 0)] == [
+        ["9"],
+        ["1"],
+        ["4"],
+        ["2"],
+        ["29"],
+    ]
+    groups = train.passes(examples, 15)
+    # 3 x 5 tokens fit; 10 does not join them; 30 is over the budget and goes alone.
+    assert [[e.key for e in g] for g in groups] == [["1", "2", "4"], ["9"], ["29"]]
+
+
+@pytest.mark.parametrize("average", [False, True])
+def test_padded_passes_give_the_same_loss_and_gradients(tmp_path, average):
+    """On the real architecture: linear-attention, convolution and full-attention layers."""
+    from ragdoll.config import TrainConfig
+
+    base = tiny_base(tmp_path / "base")
+    generator = torch.Generator().manual_seed(3)
+
+    def ids(n):
+        return torch.randint(4, 22, (n,), generator=generator).tolist()
+
+    # Lengths on both sides of the 64-token chunks of the linear attention.
+    batch = [train.Example(ids(p), ids(c)) for p, c in ((5, 3), (70, 9), (130, 1), (12, 20))]
+
+    def measure(pass_tokens):
+        model = transformers.Qwen3_5ForConditionalGeneration.from_pretrained(
+            str(base), dtype=torch.float32
+        )
+        optimizer = torch.optim.SGD(model.parameters(), lr=1.0)
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
+        settings = TrainConfig(
+            sft_run="t",
+            pass_tokens=pass_tokens,
+            first_token_weight=3,
+            average_examples=average,
+            max_grad_norm=1e9,
+        )
+        validation = train.evaluate_loss(model, batch, "cpu", pass_tokens)
+        before = [p.detach().clone() for p in model.parameters()]
+        loss = train.optimizer_step(model, batch, optimizer, scheduler, settings, "cpu")
+        steps = [b - p.detach() for b, p in zip(before, model.parameters(), strict=True)]
+        return validation, loss, torch.cat([s.flatten() for s in steps])
+
+    assert len(train.passes(batch, 600)) == 1
+    alone, together = measure(0), measure(600)
+    assert together[0] == pytest.approx(alone[0], rel=1e-5)
+    assert together[1] == pytest.approx(alone[1], rel=1e-5)
+    assert alone[2].abs().max() > 1e-3
+    torch.testing.assert_close(together[2], alone[2], rtol=1e-3, atol=1e-5)
+
+
 def test_old_checkpoint_requires_uniform_weight(tmp_path):
     original = config(tmp_path, tmp_path / "sft", tmp_path / "base")
     saved = train.config_to_dict(original)
     assert saved["train"].pop("first_token_weight") == 1
     assert saved["train"].pop("mixed_batches") is False
     assert saved["train"].pop("cheetah_port") is None
+    assert saved["train"].pop("pass_tokens") == 0
     (tmp_path / train.RUN_RECORD_FILE).write_text(json.dumps({"config": saved}))
     (tmp_path / train.TRAIN_LOG).write_text('{"step": 1}\n')
     assert train.recovery_rows(tmp_path, original, 1) == [{"step": 1}]
@@ -572,7 +644,7 @@ def test_mixed_loss_keeps_token_denominator(monkeypatch):
         train.Example([2], [1, 2, 3], "b", "evidence"),
     ]
     monkeypatch.setattr(
-        train, "evaluate_loss", lambda m, group, d: 1.0 if group[0].key == "a" else 3.0
+        train, "evaluate_loss", lambda m, group, *_: 1.0 if group[0].key == "a" else 3.0
     )
     loss, details = train.validation_losses(None, examples, "cpu", mixed=True)
     assert details == {"plan": 1.0, "evidence": 3.0} and loss == 2.5

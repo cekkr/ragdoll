@@ -199,6 +199,7 @@ def recovery_rows(
     prior["train"].setdefault("mixed_batches", False)
     prior["train"].setdefault("guarded_selection", False)
     prior["train"].setdefault("average_examples", False)
+    prior["train"].setdefault("pass_tokens", 0)
     prior["train"].setdefault("cheetah_port", None)
     current = config_to_dict(config)
     train_settings = current["train"]
@@ -449,7 +450,62 @@ def example_loss(
     return losses.sum() + (first_token_weight - 1) * losses[0]
 
 
-def evaluate_loss(model: Any, examples: Sequence[Example], device: str) -> float | None:
+def passes(examples: Sequence[Example], pass_tokens: int) -> list[list[Example]]:
+    """Group ``examples`` for one forward pass each, shortest first.
+
+    A group holds at most ``pass_tokens`` tokens, padding included; a longer
+    example goes alone. With 0 every example goes alone, in the given order.
+    """
+    if not pass_tokens:
+        return [[example] for example in examples]
+    groups: list[list[Example]] = []
+    for example in sorted(examples, key=lambda e: e.tokens):
+        if groups and example.tokens * (len(groups[-1]) + 1) <= pass_tokens:
+            groups[-1].append(example)
+        else:
+            groups.append([example])
+    return groups
+
+
+def group_losses(
+    model: Any, group: Sequence[Example], device: str, *, first_token_weight: float = 1.0
+) -> Any:
+    """:func:`example_loss` of every example of ``group``, from one forward pass (a 1-dim tensor).
+
+    Padding goes on the right and needs no attention mask: every layer is causal
+    (attention, convolution and recurrent state), so no real token sees it, and
+    no loss is taken on it.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    if len(group) == 1:
+        loss = example_loss(model, group[0], device, first_token_weight=first_token_weight)
+        return loss.unsqueeze(0)
+    width = max(e.tokens for e in group)
+    ids = torch.zeros((len(group), width), dtype=torch.long)
+    targets = torch.full((len(group), width), -100)
+    weights = torch.ones((len(group), width))
+    for row, example in enumerate(group):
+        ids[row, : example.tokens] = torch.tensor(example.prompt_ids + example.completion_ids)
+        first = len(example.prompt_ids) - 1
+        targets[row, first : example.tokens - 1] = torch.tensor(example.completion_ids)
+        weights[row, first] = first_token_weight
+    # Vocabulary scores only for completion tokens: ``logits_to_keep`` would score
+    # each kept position in every row, gigabytes for many short examples.
+    scored = targets != -100
+    rows = scored.nonzero()[:, 0].to(device)
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    hidden = base.model(input_ids=ids.to(device)).last_hidden_state
+    logits = base.get_output_embeddings()(hidden[scored.to(device)]).float()
+    losses = F.cross_entropy(logits, targets[scored].to(device), reduction="none")
+    losses = losses * weights[scored].to(device)
+    return torch.zeros(len(group), device=device).index_add(0, rows, losses)
+
+
+def evaluate_loss(
+    model: Any, examples: Sequence[Example], device: str, pass_tokens: int = 0
+) -> float | None:
     """Token-average completion loss over ``examples`` (``None`` without examples)."""
     import torch
 
@@ -459,9 +515,9 @@ def evaluate_loss(model: Any, examples: Sequence[Example], device: str) -> float
     total = 0.0
     tokens = 0
     with torch.no_grad():
-        for example in examples:
-            total += float(example_loss(model, example, device))
-            tokens += len(example.completion_ids)
+        for group in passes(examples, pass_tokens):
+            total += float(group_losses(model, group, device).sum())
+            tokens += sum(len(e.completion_ids) for e in group)
     model.train()
     return total / tokens
 
@@ -480,13 +536,15 @@ def optimizer_step(
     weight = settings.first_token_weight
     tokens = sum(len(e.completion_ids) for e in batch) + (weight - 1) * len(batch)
     total = 0.0
-    for example in batch:
-        denominator = (
-            (len(example.completion_ids) + weight - 1) * len(batch)
+    for group in passes(batch, settings.pass_tokens):
+        denominators = [
+            (len(e.completion_ids) + weight - 1) * len(batch)
             if settings.average_examples
             else tokens
-        )
-        loss = example_loss(model, example, device, first_token_weight=weight) / denominator
+            for e in group
+        ]
+        losses = group_losses(model, group, device, first_token_weight=weight)
+        loss = (losses / torch.tensor(denominators, device=device)).sum()
         loss.backward()
         total += float(loss.detach())
     torch.nn.utils.clip_grad_norm_(
@@ -523,18 +581,18 @@ def reset_training_database(port: int | None, run_dir: Path) -> dict[str, Any]:
 
 
 def validation_losses(
-    model: Any, examples: list[Example], device: str, *, mixed: bool
+    model: Any, examples: list[Example], device: str, *, mixed: bool, pass_tokens: int = 0
 ) -> tuple[float | None, dict[str, float]]:
     """Keep the original token average while reporting each objective in one pass."""
     if not mixed:
-        return evaluate_loss(model, examples, device), {}
+        return evaluate_loss(model, examples, device, pass_tokens), {}
     groups: dict[str, list[Example]] = defaultdict(list)
     for example in examples:
         groups[example.objective].append(example)
     losses = {}
     total = tokens = 0
     for name, group in groups.items():
-        loss = evaluate_loss(model, group, device)
+        loss = evaluate_loss(model, group, device, pass_tokens)
         if loss is None or not math.isfinite(loss):
             raise TrainError(f"invalid validation loss for {name}")
         losses[name] = loss
@@ -719,7 +777,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         initial = checkpoint["initial"]
     elif settings.evaluate_before:
         baseline, losses = validation_losses(
-            model, validation, device, mixed=settings.mixed_batches
+            model,
+            validation,
+            device,
+            mixed=settings.mixed_batches,
+            pass_tokens=settings.pass_tokens,
         )
         if baseline is None or not math.isfinite(baseline):
             raise TrainError("evaluate_before requires a finite validation loss")
@@ -821,7 +883,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 or out_of_time
             ):
                 validation_loss, losses = validation_losses(
-                    model, validation, device, mixed=settings.mixed_batches
+                    model,
+                    validation,
+                    device,
+                    mixed=settings.mixed_batches,
+                    pass_tokens=settings.pass_tokens,
                 )
                 if validation_loss is not None and not math.isfinite(validation_loss):
                     raise TrainError(f"non-finite validation loss at step {step}")

@@ -708,6 +708,11 @@ in the ROCm run directory.
 - **GPU memory.** The BF16 base is about 18.8 GB of weights. LoRA adds 40M float32 parameters (about 0.5 GB with AdamW states). Activations are kept small by gradient checkpointing and one sequence per forward pass. The longest example is 3,400 tokens, the median 755. Plan for at least 24 GB (tight) and preferably 32–48 GB (e.g. Radeon PRO W7800/W7900, Instinct MI-series, RX 7900 XTX at 24 GB with care). `--check` measures the real peak.
 - **Less memory.** Use the `qlora` extra and `load_in_4bit = true` on GPUs such as the 16 GB RX 7600 XT. Training loads supported layers from the full-precision checkpoint in NF4 with BF16 compute. Export still merges the resulting adapter into the original BF16 checkpoint. Driver, PyTorch and bitsandbytes compatibility varies by GPU and ROCm release.
 - **CPU RAM.** The export merges on the CPU in BF16, so it needs at least 32 GB of RAM and about 60 GB of free disk for the merged model, the BF16 GGUF and the quantized GGUF.
+- **Several examples per pass.** `[train] pass_tokens` (0 = off) puts short
+  examples of one optimizer step through the model together, padded on the right,
+  up to that many tokens a pass. Validation loss uses it too. Every layer is
+  causal, so padding changes no real token: the tests find the same loss and
+  gradients as one by one. Not timed on the GPU yet.
 - **Linear-attention kernels.** Qwen3.5 interleaves 24 gated-delta-net (linear-attention) layers with 8 full-attention layers. Without the `flash-linear-attention` and `causal-conv1d` packages, transformers runs those layers with reference PyTorch code. That code is correct but much slower, and it prints a warning on load.
   - `flash-linear-attention` is Triton-based and may work on ROCm's Triton.
   - `causal-conv1d` is CUDA-only.
@@ -1857,6 +1862,9 @@ published one.
 - `20261222T192252Z-agentic-72h-train` was resumed several times and stopped on
   request after 34.5 hours of training, at step 1,951 of 4,200. It kept step
   1950, with validation loss 0.02953 (36-hour run: 0.02784).
+- It never finished its schedule: the learning rate was still at 58% of its peak
+  when it stopped, while the 36-hour run ended near zero. So the result does not
+  show that longer training is useless.
 - Export `20261223T042546Z-agentic-72h-export`, GGUF SHA-256
   `f7ebe0a1b87747ea278a1d36ab0d7649a97b2976ac2b4afddb79a24aaeaf7155`.
 
@@ -1880,7 +1888,7 @@ published one.
 
 A fact is stored one way round. When the model asks `about` an entity in the
 direction that holds nothing new, planning used to stop there. With
-`[planning] direction_fallback = true` the planner first repeats that round's
+`[planning] direction_fallback` (on by default) the planner first repeats that round's
 `about` queries in the other direction. This needs no model call and uses the
 same query budget.
 
@@ -1914,11 +1922,26 @@ Checked once on the 193 `agentic-1k-v3` test traces, after the validation result
 It fired on 7 traces, all KQA Pro, and all 7 answers became right; none became
 wrong. It cost 11 more model calls on top of 758.
 
-The setting is off by default and in every tracked config. It changes the
-prompts that follow such a round, so use the same value for replay, SFT,
-evaluation and serving. The published 36-hour model has not been measured with
-it, so do not compare these numbers with that model's 80.43%, which was measured
-with the setting off.
+The published 36-hour model on the same 309 validation traces:
+
+| Weighted to the validation split | Off | On |
+| --- | ---: | ---: |
+| Answer correctness | 91.77% | 96.16% |
+| Refusal correctness | 96.36% | 99.61% |
+| Citation precision | 98.92% | 99.34% |
+| Citation recall | 94.84% | 99.08% |
+| Context recall | 94.90% | 99.11% |
+
+It fired on 28 traces. 21 answers became right and none became wrong, for 46 more
+model calls on top of 1,101. The setting is therefore on by default since
+2026-12-23.
+
+It changes the prompts that follow such a round, so use the same value for
+replay, SFT, evaluation and serving. Every planned score recorded before that
+date, the published model's 80.43% on v3 included, was measured with it off: use
+`--set planning.direction_fallback=false` to compare with one. Existing training
+data stays valid: 964 v3 traces and 3,290 `agentic-long` traces replay to
+identical steps with the setting off and on.
 
 ## 1. Set up the machine
 

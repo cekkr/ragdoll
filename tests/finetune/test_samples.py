@@ -68,7 +68,7 @@ def test_document_shows_replies_queries_and_outcomes(run, tmp_path):
     assert samples.main(args) == 0
     text = out.read_text()
     assert text.count('<a id="s') == 50
-    assert "**Model:** M" in text and "`direction_fallback` off" in text
+    assert "**Model:** M" in text and "`direction_fallback` on" in text
     assert "Queries already run:" in text
     assert "Answer the question using only the context" in text
     chain = text[text.index("worlds:chain — ") :].split("<a id=")[0]

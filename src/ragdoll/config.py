@@ -755,6 +755,9 @@ class TrainConfig:
     mixed_batches: bool = False
     #: Bound long completions' influence by averaging per example.
     average_examples: bool = False
+    #: Run examples together, right-padded, up to this many padded tokens a pass
+    #: (0: one example a pass). Speed and memory only: the loss stays the same.
+    pass_tokens: int = 0
     #: Compare generated graph answers and refusals against the initial model.
     guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
@@ -787,6 +790,7 @@ class TrainConfig:
                 "and full validation without loss-based early stopping",
             )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
+        _check(0 <= self.pass_tokens <= 65536, "train.pass_tokens must be in [0, 65536]")
         _check(
             self.cheetah_port is None or 0 < self.cheetah_port < 65536,
             "train.cheetah_port must be in [1, 65535]",
@@ -1063,7 +1067,7 @@ class PlanningConfig:
     max_entities: int = 32
     #: When a round finds nothing new, run its ``about`` queries again in the other
     #: direction (``relation`` subject <-> object) before planning stops.
-    direction_fallback: bool = False
+    direction_fallback: bool = True
 
     def __post_init__(self) -> None:
         _check(
