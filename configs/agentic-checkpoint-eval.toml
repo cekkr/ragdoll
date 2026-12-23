@@ -12,7 +12,10 @@ max_tokens = 256
 dataset_run = "agentic-long"
 split = "validation"
 modes = ["with_context", "planned"]
-limit = 32
+# Every checkpoint gets another random 50 of a fixed pool of 500 validation traces;
+# ten consecutive scorings cover the pool.
+limit = 50
+pool = 500
 
 [retrieval]
 token_budget = 4096

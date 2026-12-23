@@ -102,6 +102,14 @@ def compare(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[dict[st
                 f"different {key}: {baseline['dataset'].get(key)} vs "
                 f"{candidate['dataset'].get(key)}"
             )
+    drawn = [
+        run["dataset"].get("sample", {}).get("records_sha256") for run in (baseline, candidate)
+    ]
+    if drawn[0] != drawn[1]:
+        raise CompareError(
+            "the runs scored different validation records; use the same eval.pool, eval.limit, "
+            "eval.draw and seed for both"
+        )
     if (
         "retrieved" in baseline["metrics"]
         and "retrieved" in candidate["metrics"]

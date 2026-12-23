@@ -30,6 +30,7 @@ import argparse
 import dataclasses
 import hashlib
 import json
+import secrets
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -63,10 +64,12 @@ from ragdoll.finetune.metrics import (
     WITH_CONTEXT,
     aggregate,
     contrast_metrics,
+    intervals,
     score_answer,
     score_code,
     score_plan,
 )
+from ragdoll.finetune.validation import sample
 from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.knowledge import KnowledgeGraphError, load_kg
 from ragdoll.paths import REPO_ROOT
@@ -249,6 +252,9 @@ def evaluate_records(
                     prediction["pattern"] = group
                     prediction["plan_replies"] = [r["reply"] for r in retrieval.rounds]
                     prediction["plan_errors"] = [e for r in retrieval.rounds for e in r["errors"]]
+                    prediction["plan_fallbacks"] = [
+                        q for r in retrieval.rounds for q in r["fallback"]
+                    ]
                 on_prediction(prediction)
     metrics = aggregate(rows)
     for group, cell in contrast_metrics(histories).items():
@@ -268,7 +274,12 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
     settings = config.eval
     dataset_dir = resolve_dataset(settings)
     manifest, records = load_dataset(dataset_dir, settings.split)
-    if settings.limit is not None:
+    drawn = None
+    if settings.pool is not None:
+        index = settings.draw if settings.draw is not None else secrets.randbelow(2**31)
+        records, drawn = sample(records, settings, config.seed, index)
+        print(f"validation draw {index}: {len(records)} of a pool of {settings.pool}")
+    elif settings.limit is not None:
         records = records[: settings.limit]
 
     kg = None
@@ -335,15 +346,18 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 "dataset_version": manifest.get("dataset_version"),
                 "split": settings.split,
                 "records": len(records),
+                **({"sample": drawn} if drawn is not None else {}),
             },
             "modes": list(settings.modes),
             "trace_retrieval": settings.trace_retrieval,
             "grounding": {"strict": config.grounding.strict, "version": GROUNDING_VERSION},
             "graph": None if kg is None else kg_info(kg).to_dict(),
             "metrics": metrics,
+            "intervals": intervals(metrics),
         },
     )
     print(format_table(metrics))
+    print(f"95% intervals: {json.dumps(intervals(metrics))}")
     print(f"metrics: {run_dir / METRICS_FILE}")
     return run_dir
 

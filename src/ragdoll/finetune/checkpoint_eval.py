@@ -1,4 +1,9 @@
-"""Score the latest rolling adapter on a fixed validation sample during training."""
+"""Score the latest rolling adapter on validation traces during training.
+
+With ``[eval] pool`` each checkpoint gets the next random draw of ``limit``
+traces from a fixed pool (:mod:`ragdoll.finetune.validation`); without it every
+checkpoint is scored on the same ``limit`` traces.
+"""
 
 from __future__ import annotations
 
@@ -30,7 +35,8 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.dataset_files import load_dataset, resolve_dataset
-from ragdoll.finetune import evaluate
+from ragdoll.finetune import evaluate, validation
+from ragdoll.finetune.metrics import intervals
 from ragdoll.finetune.train import ADAPTER_DIR, CHECKPOINT, TRAIN_REPORT
 from ragdoll.records import Record
 from ragdoll.runs import RUN_RECORD_FILE, create_run_dir, write_json
@@ -94,13 +100,22 @@ def score(
     saved_after: int,
     *,
     scratch: Path | None,
+    draw: int = 0,
 ) -> dict[str, Any] | None:
-    """Generate gold-context and planned answers from a checkpoint adapter."""
+    """Generate gold-context and planned answers from a checkpoint adapter.
+
+    ``draw`` is the number of this training run's earlier scorings; it selects
+    the random draw when ``[eval] pool`` is set.
+    """
     settings = scoring_settings(config)
     assert settings.limit is not None
     dataset_dir = resolve_dataset(settings)
     manifest, records = load_dataset(dataset_dir, settings.split)
-    sample = validation_sample(records, settings.limit, config.seed)
+    drawn = None
+    if settings.pool is not None:
+        sample, drawn = validation.sample(records, settings, config.seed, draw, key=train_run.name)
+    else:
+        sample = validation_sample(records, settings.limit, config.seed)
     if not sample:
         raise ConfigError("checkpoint scoring needs validation query traces")
     training = json.loads((train_run / RUN_RECORD_FILE).read_text())["config"]["train"]
@@ -133,6 +148,12 @@ def score(
             check=True,
         )
         started = time.monotonic()
+        predictions: list[dict[str, Any]] = []
+
+        def keep(row: dict[str, Any]) -> None:
+            predictions.append(row)
+            print(f"  [{row['mode']}] {row['record_id']}", flush=True)
+
         with GGUFModel(config.inference, seed=config.seed, adapter_path=gguf) as model:
             plan = evaluate.trace_planner(
                 model.chat, config.retrieval, config.planning, model.count_tokens
@@ -143,9 +164,7 @@ def score(
                 model.chat,
                 plan=plan,
                 strict_grounding=config.grounding.strict,
-                on_prediction=lambda row: print(
-                    f"  [{row['mode']}] {row['record_id']}", flush=True
-                ),
+                on_prediction=keep,
             )
         run_dir = create_run_dir(config)
         report = {
@@ -164,9 +183,14 @@ def score(
                 "split": settings.split,
                 "records": len(sample),
                 "record_ids": [record.id for record in sample],
+                **({"sample": drawn} if drawn is not None else {}),
             },
             "metrics": metrics,
+            "intervals": intervals(metrics),
         }
+        with (run_dir / evaluate.PREDICTIONS_FILE).open("w", encoding="utf-8") as out:
+            for row in predictions:
+                out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
         write_json(run_dir / evaluate.METRICS_FILE, report)
         return {
             **{
@@ -180,6 +204,8 @@ def score(
                 )
             },
             "metrics_dir": str(run_dir),
+            "sample": drawn,
+            "intervals": report["intervals"],
             "metrics": {mode: groups["all"] for mode, groups in metrics.items()},
         }
 
@@ -199,6 +225,7 @@ def watch(
     previous = log_path.read_text().splitlines() if log_path.is_file() else []
     interval = interval_seconds * 10**9
     deadline = first_due_ns
+    draw = len(previous)
     if previous:
         latest = json.loads(previous[-1])
         after = max(after, latest["checkpoint_mtime_ns"])
@@ -213,8 +240,9 @@ def watch(
             and checkpoint.is_file()
             and checkpoint.stat().st_mtime_ns > after
         ):
-            entry = score(config, train_run, after, scratch=scratch)
+            entry = score(config, train_run, after, scratch=scratch, draw=draw)
             if entry is not None:
+                draw += 1
                 scheduled = entry["checkpoint_mtime_ns"] if deadline is None else deadline
                 entry["scheduled_ns"] = scheduled
                 with log_path.open("a", encoding="utf-8") as log:
@@ -237,7 +265,12 @@ def scoring_worker(
     """Run the opt-in scorer alongside the optimizer and reap it before export."""
     override = "inference.n_gpu_layers=0"
     config = load_run_config(settings.config, [override])
-    resolve_dataset(scoring_settings(config))
+    scoring = scoring_settings(config)
+    dataset_dir = resolve_dataset(scoring)
+    if scoring.pool is not None:  # fail now, not at the first checkpoint
+        validation.validation_pool(
+            load_dataset(dataset_dir, scoring.split)[1], scoring.pool, config.seed
+        )
     if not config.inference.resolved_gguf_path().is_file():
         raise ConfigError("checkpoint scoring requires a local reference GGUF")
     convert = paths.LLAMA_CPP_DIR / "convert_lora_to_gguf.py"

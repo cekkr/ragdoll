@@ -21,4 +21,4 @@ validation_examples = 800
 # Optional generation scores from the latest rolling checkpoint.
 # [train.checkpoint_eval]
 # config = "agentic-checkpoint-eval.toml"
-# every_hours = 1.5
+# every_hours = 2  # 50 traces took longer than 1.5 hours on the CPU of the ROCm machine

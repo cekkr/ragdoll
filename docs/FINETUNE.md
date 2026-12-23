@@ -1848,6 +1848,64 @@ Reading:
   releases; `scripts/setup_env.sh --with-pretrained --update` replaces the file
   of an earlier release.
 
+### 72-hour recipe from the base model (2026-12-23)
+
+The 36-hour run's data with a longer budget (`max_steps = 4200`,
+`max_hours = 72`). It gave no advantage, and the 36-hour model stays the
+published one.
+
+- `20261222T192252Z-agentic-72h-train` was resumed several times and stopped on
+  request after 34.5 hours of training, at step 1,951 of 4,200. It kept step
+  1950, with validation loss 0.02953 (36-hour run: 0.02784).
+- Export `20261223T042546Z-agentic-72h-export`, GGUF SHA-256
+  `f7ebe0a1b87747ea278a1d36ab0d7649a97b2976ac2b4afddb79a24aaeaf7155`.
+
+| Unchanged v3 test | Gold-context answer correctness | Planned answer correctness | Planned refusal correctness | Planned citation precision | Planned citation recall | Planned context recall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 36-hour fine-tune | 86.91% | 80.43% | 97.41% | 96.07% | 92.30% | 95.92% |
+| 72-hour recipe | 84.82% | 77.17% | 96.37% | 96.49% | 90.81% | 94.52% |
+
+- **Gates** (`20261223T043032Z-agentic-72h-v3`): passes against the matched
+  control. Fails against the 36-hour model on answer correctness, planned
+  (−3.3 points) and with the gold context (−2.1).
+- **Probe.** On the new batch's 200 test records it did better than the
+  36-hour model: planned answers 88.79% against 85.05%, planned refusal
+  decisions 94.0% against 91.0%. The first batch's probe was stopped before it
+  finished, so it has no result.
+- **Checkpoint scores** on the fixed 32 traces moved between 71% and 88%
+  without a trend. That sample was too small to show one, which is why
+  scoring now uses [random draws](#random-validation-draws).
+
+### Planner direction fallback (2026-12-23)
+
+A fact is stored one way round. When the model asks `about` an entity in the
+direction that holds nothing new, planning used to stop there. With
+`[planning] direction_fallback = true` the planner first repeats that round's
+`about` queries in the other direction. This needs no model call and uses the
+same query budget.
+
+Measured with the 72-hour model on 309 validation traces of `agentic-long`
+(stratified by source and pattern), the same traces with the setting off and on:
+
+| Weighted to the validation split | Off | On |
+| --- | ---: | ---: |
+| Answer correctness | 90.40% | 94.31% |
+| Refusal correctness | 96.03% | 98.84% |
+| Citation precision | 97.14% | 97.85% |
+| Citation recall | 93.54% | 97.39% |
+| Context recall | 95.65% | 99.58% |
+
+- It fired on 23 traces. 17 answers became right and none became wrong; 15
+  refusal decisions became right and none became wrong.
+- It cost 38 more model calls on top of 1,108, because planning continues after
+  a fallback that finds something.
+- Refusals of questions whose answer the graph lacks all stayed right.
+
+The setting is off by default and in every tracked config. It changes the
+prompts that follow such a round, so use the same value for replay, SFT,
+evaluation and serving. The v3 test with the setting on had not finished when
+this was written, and the published 36-hour model has not been measured with it.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, Go ≥ 1.24.4 for cheetah, cmake and a C++ compiler:
@@ -1971,30 +2029,34 @@ rolling checkpoint interval enabled.
 ```toml
 [train.checkpoint_eval]
 config = "agentic-checkpoint-eval.toml"
-every_hours = 1.5
+every_hours = 2
 ```
 
 Set `config` to an evaluation TOML with a bounded validation sample and
 the base GGUF. Relative paths resolve from the training TOML. For the
 command line, use
 `--set train.checkpoint_eval.config=configs/agentic-checkpoint-eval.toml`
-and `--set train.checkpoint_eval.every_hours=1.5`. An optional
+and `--set train.checkpoint_eval.every_hours=2`. An optional
 `scratch_dir` chooses the filesystem for the temporary adapter.
 The scorer's progress is recorded in `checkpoint_scoring.log`.
 
 To attach to an existing run, launch the scorer separately. It waits for the
-next rolling save, then scores every 5,400 seconds by default. Runs created
+next rolling save, then scores every `--interval-seconds` (5,400 by default). Runs created
 without the automatic scorer need their first validation save to supply the
 PEFT adapter configuration.
 
 ```bash
 nice -n 10 python -m ragdoll.finetune.checkpoint_eval \
   configs/agentic-checkpoint-eval.toml /path/to/training-run \
+  --interval-seconds 7200 \
   --set eval.dataset_run= --set eval.dataset_dir=/path/to/agentic-long
 ```
 
-The CPU scorer uses a fixed hash-selected sample of 32 validation traces,
-including eight refusal cases when available. It records answer correctness,
+Each scoring uses the next random draw of 50 traces from a fixed pool of 500
+([below](#random-validation-draws)). On the ROCm machine's CPU, 32 traces took
+about an hour during the 72-hour run, so expect about 95 minutes for 50. A
+scoring that outlasts the interval skips the deadline it missed, hence two
+hours here instead of the default 1.5. The scorer records answer correctness,
 citation precision and recall, refusal correctness and planning metrics in
 `checkpoint_scores.jsonl` in the training run. Each evaluation's
 `metrics.json` includes the sampled IDs and the checkpoint step and time.
@@ -2002,6 +2064,63 @@ The scorer extracts the current adapter, converts just its LoRA tensors to
 F16 GGUF and attaches them to the quantized reference GGUF for generation.
 These scores track the adapter during training. Release comparisons still
 use a merged, quantized export and the held-out test sets.
+
+### Random validation draws
+
+The 72-hour run was scored on the same 32 traces every time. Only 24 were
+answerable, so one answer moved the score by four points, and the other
+validation traces were never looked at. Two `[eval]` settings replace that
+sample:
+
+```toml
+[eval]
+split = "validation"
+pool = 500    # fixed pool of query traces
+limit = 50    # random traces scored each time (at least 50; pool is a multiple of it)
+# draw = 7    # repeat one draw; without it, evaluate picks one at random
+```
+
+- **The pool is fixed.** It is chosen from the validation split by the seed,
+  with every source and trace pattern in its share of the split. The test split
+  is refused.
+- **Each draw is random, and consecutive draws do not overlap.** The pool is
+  shuffled and cut into ten draws of 50, so ten scorings in a row cover all
+  500 traces. Then it is shuffled again. The checkpoint scorer takes the next
+  draw each time, in an order that depends on the training run's name (a
+  resumed run has its own directory, so it starts a new order).
+- **Every draw can be repeated.** `metrics.json` records the pool, seed, draw
+  number and a hash of the record ids under `dataset.sample`.
+
+Validate any model on a random draw, on the CPU as that config sets it, or
+with `--set inference.n_gpu_layers=-1` on a free GPU:
+
+```bash
+python -m ragdoll.finetune.evaluate configs/agentic-checkpoint-eval.toml \
+  --set inference.gguf_run=agentic-long-export
+```
+
+**Reading the scores.** 50 traces are few: about 38 are answerable, so a
+measured 80% has a 95% interval of roughly 65% to 90%. `metrics.json` and
+`checkpoint_scores.jsonl` list the interval of each rate under `intervals`.
+Differences between two draws inside those intervals are not evidence of
+progress. To compare two models, score both on the same draw
+(`--set eval.draw=N`) or on the whole pool (`--set eval.limit=500`).
+`compare` refuses runs that scored different records.
+
+### Read what the model did
+
+[`CURRENT_REASONING_SAMPLES.md`](CURRENT_REASONING_SAMPLES.md) shows 50
+validation traces step by step: the context, each planning reply, what its
+queries returned, the answer and the reference. Write the same document for
+another evaluation with `planned` mode:
+
+```bash
+python -m ragdoll.finetune.samples configs/agentic-checkpoint-eval.toml \
+  runs/eval/<run> --out samples.md --label "model name"
+```
+
+Use the configuration and overrides of that evaluation. The generator replays
+the recorded replies and stops if it does not reach the same context.
 
 Runs created before rolling checkpoints use `adapter/` at the best logged
 validation step. They initialize AdamW and PyTorch's random state again. In

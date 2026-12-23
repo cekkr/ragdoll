@@ -57,6 +57,7 @@ can be compared against them.
 from __future__ import annotations
 
 import ast
+import math
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -387,6 +388,30 @@ def contrast_metrics(rows: Iterable[tuple[Record, str, Score]]) -> dict[str, dic
         cell["n_paired_exact"] = len(values)
         cell["paired_exact"] = round(sum(values) / len(values), 4) if values else None
     return cells
+
+
+#: Metrics that are yes or no for one answer, so their mean is a proportion.
+RATE_FIELDS = ("answer_correct", "refusal_correct", "first_action_correct", "plan_valid")
+
+
+def wilson(rate: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson score interval of a proportion ``rate`` seen on ``n`` answers."""
+    centre = (rate + z * z / (2 * n)) / (1 + z * z / n)
+    half = z / (1 + z * z / n) * math.sqrt(rate * (1 - rate) / n + z * z / (4 * n * n))
+    return round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)
+
+
+def intervals(metrics: Mapping[str, Mapping[str, Mapping[str, Any]]]) -> dict[str, Any]:
+    """Per mode, the 95% interval of each :data:`RATE_FIELDS` metric over all records."""
+    return {
+        mode: {
+            name: list(wilson(cell[name], cell[f"n_{name}"]))
+            for name in RATE_FIELDS
+            if cell.get(name) is not None
+        }
+        for mode, groups in metrics.items()
+        for cell in (groups["all"],)
+    }
 
 
 def aggregate(rows: Iterable[tuple[str, str, Score]]) -> dict[str, dict[str, dict[str, Any]]]:

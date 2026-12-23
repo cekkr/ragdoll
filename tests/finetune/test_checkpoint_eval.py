@@ -36,8 +36,9 @@ def test_watcher_starts_on_next_save_and_uses_latest_at_the_deadline(tmp_path, m
         if now in (110 * SECOND, 190 * SECOND):
             os.utime(checkpoint, ns=(now, now))
 
-    def score_latest(_config, train_run, after, *, scratch):
+    def score_latest(_config, train_run, after, *, scratch, draw):
         assert train_run == tmp_path
+        assert draw == len(scores)  # every scoring takes the next random draw
         saved = checkpoint.stat().st_mtime_ns
         assert saved > after
         scores.append((now // SECOND, saved // SECOND))
@@ -77,6 +78,24 @@ def test_snapshot_extracts_current_adapter_from_completed_save(tmp_path):
     step, timestamp, peft = checkpoint_eval.checkpoint_adapter(train_run, saved - 1, scratch)
     assert (step, timestamp) == (31, saved)
     assert safetensors.load_file(peft / "adapter_model.safetensors")["weight"].item() == 2
+
+
+def test_managed_scorer_refuses_a_pool_larger_than_the_split(tmp_path, monkeypatch):
+    from ragdoll.config import CheckpointEvalConfig, ConfigError
+
+    config = tmp_path / "score.toml"
+    config.write_text(
+        'name = "score"\nkind = "eval"\n[eval]\ndataset_dir = "."\nsplit = "validation"\n'
+        "limit = 50\npool = 500\n"
+    )
+    monkeypatch.setattr(checkpoint_eval, "resolve_dataset", lambda settings: tmp_path)
+    monkeypatch.setattr(checkpoint_eval, "load_dataset", lambda path, split: ({}, []))
+    settings = CheckpointEvalConfig(config=config, scratch_dir=tmp_path)
+    with (
+        pytest.raises(ConfigError, match="only 0 query traces"),
+        checkpoint_eval.scoring_worker(settings, tmp_path, None, started=0),
+    ):
+        pass
 
 
 def test_managed_scorer_sets_deadline_cpu_and_cleans_up(tmp_path, monkeypatch):

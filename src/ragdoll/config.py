@@ -876,6 +876,10 @@ class ExportConfig:
         _check(64 <= self.imatrix_ctx <= 8192, "export.imatrix_ctx must be in [64, 8192]")
 
 
+#: Fewest records one random validation draw may score (``[eval] pool``).
+MIN_VALIDATION_DRAW = 50
+
+
 @dataclass(frozen=True)
 class EvalConfig:
     """Settings for evaluating a model on a dataset split (ragdoll.finetune.evaluate)."""
@@ -891,6 +895,11 @@ class EvalConfig:
     trace_retrieval: bool = False
     #: Evaluate only the first N records of the split.
     limit: int | None = None
+    #: Validation only: score ``limit`` random query traces of a fixed pool this large
+    #: (ragdoll.finetune.validation) instead of the first ``limit`` records.
+    pool: int | None = None
+    #: Which draw from the pool; ``None`` picks one at random and records it.
+    draw: int | None = None
     #: Run the Python of answers to code records against their tests
     #: (``ragdoll.code.run_tests``: executes model output) and score ``tests_passed``.
     execute_code: bool = False
@@ -917,6 +926,16 @@ class EvalConfig:
         unknown = sorted(set(self.modes) - set(EVAL_MODES))
         _check(not unknown, f"eval.modes: unknown {unknown}; known: {EVAL_MODES}")
         _check(self.limit is None or self.limit > 0, "eval.limit must be > 0")
+        if self.pool is None:
+            _check(self.draw is None, "eval.draw needs eval.pool")
+        else:
+            _check(self.split == "validation", 'eval.pool needs eval.split = "validation"')
+            _check(
+                self.limit is not None and self.limit >= MIN_VALIDATION_DRAW,
+                f"eval.pool needs eval.limit >= {MIN_VALIDATION_DRAW}",
+            )
+            _check(self.pool % self.limit == 0, "eval.pool must be a multiple of eval.limit")
+            _check(self.draw is None or self.draw >= 0, "eval.draw must be >= 0")
 
 
 @dataclass(frozen=True)
@@ -1024,6 +1043,9 @@ class PlanningConfig:
     query_limit: int = 5
     #: Most entities listed in a planning prompt.
     max_entities: int = 32
+    #: When a round finds nothing new, run its ``about`` queries again in the other
+    #: direction (``relation`` subject <-> object) before planning stops.
+    direction_fallback: bool = False
 
     def __post_init__(self) -> None:
         _check(

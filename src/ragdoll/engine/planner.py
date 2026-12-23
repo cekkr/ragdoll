@@ -20,7 +20,13 @@ entities unless the query names ``kinds``; ``search`` and ``about`` limits are
 capped at ``[planning] query_limit``.
 
 Planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
-plan, when a round finds nothing new, or when the query budget runs out. Bad
+plan, when a round finds nothing new, or when the query budget runs out. With
+``[planning] direction_fallback`` a round that found nothing new first repeats
+its ``about`` queries in the other direction (``relation`` ``subject`` <->
+``object``): a fact is stored one way round, and a model that guessed the wrong
+way would otherwise lose its remaining rounds. The fallback needs no model call,
+is charged to the same budget, and shows up in the round's ``queries`` and
+``fallback`` and in the next prompt's list of queries already run. Bad
 queries inside a valid plan are skipped and reported; nothing a model replies
 raises. Every round is recorded in :attr:`Retrieval.rounds` (prompt and reply
 tokens, the reply, the plan, the queries run, errors and new items).
@@ -105,6 +111,7 @@ class Planner:
                 "plan": None,
                 "queries": [],
                 "errors": [],
+                "fallback": [],
                 "new_items": [],
                 "new_entities": [],
             }
@@ -119,34 +126,46 @@ class Planner:
                 break
 
             out_of_budget = False
-            for raw in plan.queries:
-                try:
-                    query = self._query(raw)
-                except QueryError as exc:
-                    record["errors"].append(f"{json.dumps(raw, ensure_ascii=False)}: {exc}")
-                    continue
-                key = json.dumps(query_to_dict(query), sort_keys=True)
-                if key in seen_queries:
-                    record["errors"].append(f"{key}: already run")
-                    continue
-                seen_queries.add(key)
-                queries_run.append(dict(raw))
-                try:
-                    result = runner.run(query)
-                    items, entities = self._classify(result, runner)
-                except BudgetExceeded as exc:
-                    record["errors"].append(str(exc))
-                    out_of_budget = True
+            reversals: list[dict[str, Any]] = []
+            # The model's queries, then their reversals if those found nothing new.
+            for falling_back, batch in ((False, plan.queries), (True, reversals)):
+                if falling_back and (
+                    out_of_budget or record["new_items"] or record["new_entities"]
+                ):
                     break
-                record["queries"].append(result.to_dict())
-                for item in items:
-                    if item not in candidates:
-                        candidates.append(item)
-                        record["new_items"].append(item)
-                for entity in entities:
-                    if entity.id not in found_entities and entity.id not in bundle.graph:
-                        found_entities[entity.id] = entity
-                        record["new_entities"].append(entity.id)
+                for raw in batch:
+                    try:
+                        query = self._query(raw)
+                    except QueryError as exc:
+                        record["errors"].append(f"{json.dumps(raw, ensure_ascii=False)}: {exc}")
+                        continue
+                    key = json.dumps(query_to_dict(query), sort_keys=True)
+                    if key in seen_queries:
+                        if not falling_back:
+                            record["errors"].append(f"{key}: already run")
+                        continue
+                    seen_queries.add(key)
+                    queries_run.append(dict(raw))
+                    try:
+                        result = runner.run(query)
+                        items, entities = self._classify(result, runner)
+                    except BudgetExceeded as exc:
+                        record["errors"].append(str(exc))
+                        out_of_budget = True
+                        break
+                    record["queries"].append(result.to_dict())
+                    if falling_back:
+                        record["fallback"].append(dict(raw))
+                    elif self.settings.direction_fallback and isinstance(query, About):
+                        reversals.append(_reversed(raw, query))
+                    for item in items:
+                        if item not in candidates:
+                            candidates.append(item)
+                            record["new_items"].append(item)
+                    for entity in entities:
+                        if entity.id not in found_entities and entity.id not in bundle.graph:
+                            found_entities[entity.id] = entity
+                            record["new_entities"].append(entity.id)
             if record["new_items"]:
                 bundle, skipped, tokens = self.retriever.pack(candidates)
             if out_of_budget or not (record["new_items"] or record["new_entities"]):
@@ -207,3 +226,14 @@ class Planner:
         listed = list(bundle.graph.entities)
         listed.extend(e for e in found.values() if e.id not in bundle.graph)
         return listed[: self.settings.max_entities]
+
+
+def _reversed(raw: Any, query: About) -> dict[str, Any]:
+    """``raw`` (an ``about`` query as planned) asking for the opposite ``relation``.
+
+    ``subject`` is the default and is left out, as in canonical plans.
+    """
+    data = {k: v for k, v in raw.items() if k != "relation"}
+    if query.relation == "subject":
+        data["relation"] = "object"
+    return data

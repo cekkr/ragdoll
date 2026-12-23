@@ -8,10 +8,10 @@ from ragdoll import paths
 from ragdoll.backends.gguf import Completion
 from ragdoll.config import PlanningConfig, RetrievalConfig
 from ragdoll.engine.planner import Planner
-from ragdoll.engine.query import QueryBudget
+from ragdoll.engine.query import QueryBudget, QueryRunner
 from ragdoll.engine.retrieval import Retriever
 from ragdoll.engine.store import MemoryGraphStore
-from ragdoll.knowledge import load_kg
+from ragdoll.knowledge import KnowledgeGraph, load_kg
 from ragdoll.planning import PLANNER_SYSTEM_PROMPT
 
 TOY_KG = paths.REPO_ROOT / "examples" / "toy-kg.json"
@@ -133,6 +133,109 @@ def test_zero_rounds_is_plain_retrieval(store):
     assert chat.prompts == []
     assert result.rounds == ()
     assert result.items == narrow(store).retrieve(QUESTION).items
+
+
+def about(entity, **extra):
+    return {"action": "query", "queries": [{"op": "about", "entity": entity, **extra}]}
+
+
+@pytest.fixture
+def one_way_store():
+    """``e-song`` points to ``e-band``; nothing is stated about ``e-band`` itself."""
+    source = {"id": "s1", "title": "Notes", "licence": "Apache-2.0"}
+    return MemoryGraphStore(
+        KnowledgeGraph.from_dict(
+            {
+                "format_version": 1,
+                "id": "one-way",
+                "version": "1",
+                "sources": [source],
+                "entities": [
+                    {"id": "e-band", "type": "band", "name": "Velk Trio", "sources": ["s1"]},
+                    {"id": "e-song", "type": "song", "name": "Ondral", "sources": ["s1"]},
+                    {"id": "e-town", "type": "city", "name": "Brask", "sources": ["s1"]},
+                ],
+                "facts": [
+                    {
+                        "id": "f-song-performer",
+                        "subject": "e-song",
+                        "predicate": "performer",
+                        "object": "e-band",
+                        "sources": ["s1"],
+                    },
+                    {
+                        "id": "f-town-population",
+                        "subject": "e-town",
+                        "predicate": "population",
+                        "value": "900",
+                        "sources": ["s1"],
+                    },
+                ],
+            }
+        )
+    )
+
+
+def plan_from_nothing(store, chat, budget=None, **settings):
+    planner = Planner(Retriever(store, RetrievalConfig()), chat, PlanningConfig(**settings))
+    return planner.plan(
+        "What did Velk Trio perform?", [], QueryRunner(store, budget or QueryBudget())
+    )
+
+
+def test_direction_fallback_is_off_by_default(one_way_store):
+    result = plan_from_nothing(one_way_store, Script(about("e-band")), max_rounds=3)
+    assert result.items == ()
+    assert len(result.rounds) == 1
+    assert result.rounds[0]["fallback"] == []
+
+
+@pytest.mark.parametrize(
+    ("entity", "planned", "reverse", "found"),
+    [
+        ("e-band", {}, {"relation": "object"}, "f-song-performer"),
+        ("e-song", {"relation": "object"}, {}, "f-song-performer"),
+        ("e-town", {"relation": "object", "limit": 3}, {"limit": 3}, "f-town-population"),
+    ],
+)
+def test_direction_fallback_reverses_an_empty_about(one_way_store, entity, planned, reverse, found):
+    chat = Script(about(entity, **planned), {"action": "answer"})
+    result = plan_from_nothing(one_way_store, chat, max_rounds=3, direction_fallback=True)
+    first = result.rounds[0]
+    assert result.items == (found,)
+    assert first["fallback"] == [{"op": "about", "entity": entity, **reverse}]
+    assert [q["ids"] for q in first["queries"]] == [[], [found]]
+    assert first["errors"] == []
+    # The next prompt lists both queries, so the model does not ask the second again.
+    run = chat.prompts[1][1]["content"].split("Queries already run:")[1]
+    assert run.count('"op": "about"') == 2
+
+
+def test_direction_fallback_leaves_a_productive_round_alone(one_way_store):
+    chat = Script(about("e-song"), {"action": "answer"})
+    result = plan_from_nothing(one_way_store, chat, max_rounds=3, direction_fallback=True)
+    assert result.rounds[0]["fallback"] == []
+    assert len(result.trace) == 1
+
+
+def test_direction_fallback_that_finds_nothing_stops(one_way_store):
+    chat = Script(about("e-song"), about("e-song", relation="object"))
+    result = plan_from_nothing(one_way_store, chat, max_rounds=4, direction_fallback=True)
+    # Round 2 reverses to round 1's query: not run twice, not an error of the model.
+    assert len(result.rounds) == 2
+    assert result.rounds[1]["fallback"] == []
+    assert result.rounds[1]["errors"] == []
+
+
+def test_direction_fallback_is_charged_to_the_budget(one_way_store):
+    result = plan_from_nothing(
+        one_way_store,
+        Script(about("e-band")),
+        QueryBudget(max_queries=1),
+        max_rounds=3,
+        direction_fallback=True,
+    )
+    assert "query budget exhausted" in result.rounds[0]["errors"][0]
 
 
 @pytest.mark.model
