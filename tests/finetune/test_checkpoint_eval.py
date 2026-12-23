@@ -98,7 +98,8 @@ def test_managed_scorer_refuses_a_pool_larger_than_the_split(tmp_path, monkeypat
         pass
 
 
-def test_managed_scorer_sets_deadline_cpu_and_cleans_up(tmp_path, monkeypatch):
+@pytest.mark.parametrize("share_gpu", [False, True])
+def test_managed_scorer_sets_deadline_device_and_cleans_up(tmp_path, monkeypatch, share_gpu):
     from ragdoll.config import CheckpointEvalConfig
 
     config = tmp_path / "score.toml"
@@ -108,6 +109,7 @@ def test_managed_scorer_sets_deadline_cpu_and_cleans_up(tmp_path, monkeypatch):
     (tmp_path / "manifest.json").touch()
     config.write_text(
         'name = "score"\nkind = "eval"\n[inference]\ngguf_path = "base.gguf"\n'
+        f"gpu_when_free = {str(share_gpu).lower()}\n"
         '[eval]\ndataset_dir = "."\nsplit = "validation"\nlimit = 2\n'
     )
     monkeypatch.setattr(checkpoint_eval.paths, "LLAMA_CPP_DIR", tmp_path)
@@ -117,7 +119,12 @@ def test_managed_scorer_sets_deadline_cpu_and_cleans_up(tmp_path, monkeypatch):
 
     class Process:
         def __init__(self, args, *, env, **kwargs):
-            assert env["CUDA_VISIBLE_DEVICES"] == env["HIP_VISIBLE_DEVICES"] == ""
+            if share_gpu:  # each scoring decides for itself
+                assert env.get("CUDA_VISIBLE_DEVICES") == "0"
+                assert "inference.n_gpu_layers=0" not in args
+            else:
+                assert env["CUDA_VISIBLE_DEVICES"] == env["HIP_VISIBLE_DEVICES"] == ""
+                assert args[-2:] == ["--set", "inference.n_gpu_layers=0"]
             assert args[args.index("--interval-seconds") + 1] == "9000"
             assert args[args.index("--first-due-ns") + 1] == str(9100 * SECOND)
             calls.append("start")
@@ -132,6 +139,7 @@ def test_managed_scorer_sets_deadline_cpu_and_cleans_up(tmp_path, monkeypatch):
             assert timeout == 10
             calls.append("wait")
 
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     monkeypatch.setattr(checkpoint_eval.subprocess, "Popen", Process)
     settings = CheckpointEvalConfig(config=config, every_hours=2.5, scratch_dir=tmp_path)
     with checkpoint_eval.scoring_worker(settings, tmp_path, peft, started=100):

@@ -4,7 +4,8 @@ kind = "eval"
 seed = 11
 
 [inference]
-n_gpu_layers = 0
+# Use the GPU when the model fits next to whatever runs there, the CPU otherwise.
+gpu_when_free = true
 n_threads = 8
 max_tokens = 256
 

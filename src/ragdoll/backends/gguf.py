@@ -18,6 +18,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Self
 
+from ragdoll.backends.gpu import Placement, place
 from ragdoll.config import InferenceConfig
 
 #: GGUF ``general.architecture`` values this module has been verified with.
@@ -162,16 +163,43 @@ class GGUFModel:
         self.config = config
         self.path: Path = path
         self.seed = seed
-        self._llm = llama_cpp.Llama(
-            model_path=str(path),
-            n_ctx=config.n_ctx,
-            n_gpu_layers=config.n_gpu_layers,
-            n_threads=config.n_threads,
-            seed=seed,
-            verbose=verbose,
-            vocab_only=vocab_only,
-            lora_path=str(adapter_path) if adapter_path is not None else None,
+
+        def load(n_gpu_layers: int) -> Any:
+            # With no layers on the GPU llama.cpp would still use a visible one for
+            # long prompts and take about 1.5 GiB of its memory.
+            cpu = {"offload_kqv": False, "op_offload": False} if n_gpu_layers == 0 else {}
+            return llama_cpp.Llama(
+                model_path=str(path),
+                n_ctx=config.n_ctx,
+                n_gpu_layers=n_gpu_layers,
+                n_threads=config.n_threads,
+                seed=seed,
+                verbose=verbose,
+                vocab_only=vocab_only,
+                lora_path=str(adapter_path) if adapter_path is not None else None,
+                **cpu,
+            )
+
+        #: Where the model runs and why.
+        self.placement = Placement(
+            "cpu" if vocab_only or config.n_gpu_layers == 0 else "gpu",
+            f"n_gpu_layers = {config.n_gpu_layers}",
         )
+        if config.gpu_when_free and not vocab_only:
+            size = path.stat().st_size + (adapter_path.stat().st_size if adapter_path else 0)
+            self.placement = place(config, size)
+            if self.placement.device == "gpu" and not llama_cpp.llama_supports_gpu_offload():
+                self.placement = Placement("cpu", "llama.cpp was built without GPU support")
+        try:
+            self._llm = load(0 if self.placement.device == "cpu" else config.n_gpu_layers)
+        except ValueError as exc:  # llama-cpp-python: the model or context was not created
+            if not config.gpu_when_free or self.placement.device == "cpu":
+                raise
+            # Something else took the memory between the check and the load.
+            self.placement = Placement("cpu", f"loading on the GPU failed: {exc}")
+            self._llm = load(0)
+        if config.gpu_when_free and not vocab_only:
+            print(f"model on the {self.placement.device}: {self.placement.reason}", flush=True)
         template = self.metadata.get("tokenizer.chat_template")
         if not template:
             self.close()

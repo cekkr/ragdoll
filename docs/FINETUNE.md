@@ -1901,10 +1901,24 @@ Measured with the 72-hour model on 309 validation traces of `agentic-long`
   a fallback that finds something.
 - Refusals of questions whose answer the graph lacks all stayed right.
 
+Checked once on the 193 `agentic-1k-v3` test traces, after the validation result:
+
+| `planned` on v3 | Off | On |
+| --- | ---: | ---: |
+| Answer correctness | 77.17% | 80.98% |
+| Refusal correctness | 96.37% | 99.48% |
+| Citation precision | 96.49% | 96.77% |
+| Citation recall | 90.81% | 93.98% |
+| Context recall | 94.52% | 97.69% |
+
+It fired on 7 traces, all KQA Pro, and all 7 answers became right; none became
+wrong. It cost 11 more model calls on top of 758.
+
 The setting is off by default and in every tracked config. It changes the
 prompts that follow such a round, so use the same value for replay, SFT,
-evaluation and serving. The v3 test with the setting on had not finished when
-this was written, and the published 36-hour model has not been measured with it.
+evaluation and serving. The published 36-hour model has not been measured with
+it, so do not compare these numbers with that model's 80.43%, which was measured
+with the setting off.
 
 ## 1. Set up the machine
 
@@ -2020,7 +2034,7 @@ with the published model on both held-out synth probes.
 ### Score checkpoints during training
 
 For a new training run, add the following opt-in table to its TOML
-configuration. The trainer launches the CPU scorer, passes its actual LoRA
+configuration. The trainer launches the scorer, passes its actual LoRA
 configuration and stops the scorer when the trainer exits. The first
 scoring deadline is `every_hours` after the run starts. At each deadline
 the scorer reads the newest atomically published checkpoint. Keep one
@@ -2056,7 +2070,8 @@ Each scoring uses the next random draw of 50 traces from a fixed pool of 500
 ([below](#random-validation-draws)). On the ROCm machine's CPU, 32 traces took
 about an hour during the 72-hour run, so expect about 95 minutes for 50. A
 scoring that outlasts the interval skips the deadline it missed, hence two
-hours here instead of the default 1.5. The scorer records answer correctness,
+hours here instead of the default 1.5. On the free GPU, 50 traces took about
+seven minutes ([which one is used](#gpu-when-it-has-room)). The scorer records answer correctness,
 citation precision and recall, refusal correctness and planning metrics in
 `checkpoint_scores.jsonl` in the training run. Each evaluation's
 `metrics.json` includes the sampled IDs and the checkpoint step and time.
@@ -2091,8 +2106,7 @@ limit = 50    # random traces scored each time (at least 50; pool is a multiple 
 - **Every draw can be repeated.** `metrics.json` records the pool, seed, draw
   number and a hash of the record ids under `dataset.sample`.
 
-Validate any model on a random draw, on the CPU as that config sets it, or
-with `--set inference.n_gpu_layers=-1` on a free GPU:
+Validate any model on a random draw:
 
 ```bash
 python -m ragdoll.finetune.evaluate configs/agentic-checkpoint-eval.toml \
@@ -2106,6 +2120,46 @@ Differences between two draws inside those intervals are not evidence of
 progress. To compare two models, score both on the same draw
 (`--set eval.draw=N`) or on the whole pool (`--set eval.limit=500`).
 `compare` refuses runs that scored different records.
+
+### GPU when it has room
+
+`configs/agentic-checkpoint-eval.toml` sets `[inference] gpu_when_free = true`.
+Each time the model is loaded, so before every scoring, the GPU is checked and
+used only if both hold:
+
+- **Memory:** the model file, the adapter and 1 GiB for context and buffers
+  fit, with `gpu_reserve_gib` (2.0) to spare. For the reference model that is
+  about 8.3 GiB free. The reserve is for the training run, whose memory use can
+  still grow; running out would end the training.
+- **Load:** other work keeps the GPU at most `gpu_max_busy` (50) percent busy,
+  averaged over about five seconds. Set 100 to look at memory only.
+
+Otherwise the model runs on the CPU, also when loading on the GPU fails. The
+choice and its reason are printed and stored under `device` in `metrics.json`
+and `checkpoint_scores.jsonl`:
+
+```text
+model on the cpu: 3.7 GiB free, 8.3 needed
+```
+
+- **Next to a 9B training run on a 16 GB card, expect the CPU.** Training
+  peaked at 13.4 GB there and keeps the GPU busy. The GPU is used when training
+  is not running, or on a card with room for both if you raise `gpu_max_busy`.
+- Checked on the RX 7600 XT: the GPU was chosen when free (15.6 GiB free, 8%
+  busy); the CPU with too little memory (3.7 GiB free) and with enough memory
+  but other work on it (9.6 GiB free, 96% busy).
+- **The check is made once per scoring.** A training run started while a
+  scoring is on the GPU finds that memory taken.
+- AMD GPUs are read through the Linux driver's files and NVIDIA GPUs through
+  `nvidia-smi`. The NVIDIA path is tested only with recorded output. Machines
+  with several GPUs use the CPU. Apple Silicon always uses the GPU, which
+  shares the main memory.
+- To decide yourself, add `--set inference.gpu_when_free=false`, and
+  `--set inference.n_gpu_layers=0` for the CPU.
+
+`n_gpu_layers = 0` now really keeps work off the GPU. Before, llama.cpp still
+took about 1.5 GiB of a visible GPU's memory for long prompts; now it takes
+about 0.2 GiB, for the GPU runtime itself.
 
 ### Read what the model did
 

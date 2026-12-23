@@ -348,6 +348,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 "records": len(records),
                 **({"sample": drawn} if drawn is not None else {}),
             },
+            "device": None if model is None else model.placement.to_dict(),
             "modes": list(settings.modes),
             "trace_retrieval": settings.trace_retrieval,
             "grounding": {"strict": config.grounding.strict, "version": GROUNDING_VERSION},

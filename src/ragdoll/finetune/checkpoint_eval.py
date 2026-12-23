@@ -44,6 +44,11 @@ from ragdoll.runs import RUN_RECORD_FILE, create_run_dir, write_json
 SCORES_FILE = "checkpoint_scores.jsonl"
 SCORING_LOG = "checkpoint_scoring.log"
 CHECKPOINT_PEFT_CONFIG = "checkpoint-adapter-config"
+HIDDEN_GPU = {
+    "CUDA_VISIBLE_DEVICES": "",
+    "HIP_VISIBLE_DEVICES": "",
+    "ROCR_VISIBLE_DEVICES": "",
+}
 
 
 def scoring_settings(config: RunConfig) -> EvalConfig:
@@ -146,6 +151,7 @@ def score(
                 str(peft_dir),
             ],
             check=True,
+            env={**os.environ, **HIDDEN_GPU},  # conversion runs on the CPU
         )
         started = time.monotonic()
         predictions: list[dict[str, Any]] = []
@@ -166,6 +172,7 @@ def score(
                 strict_grounding=config.grounding.strict,
                 on_prediction=keep,
             )
+            device = model.placement.to_dict()
         run_dir = create_run_dir(config)
         report = {
             "checkpoint_step": step,
@@ -175,6 +182,7 @@ def score(
             "seconds": round(time.monotonic() - started, 1),
             "train_run": str(train_run),
             "base_model_dir": str(base),
+            "device": device,
             "adapter_format": "f16-lora-on-reference-gguf",
             "dataset": {
                 "dir": str(dataset_dir),
@@ -201,6 +209,7 @@ def score(
                     "checkpoint_utc",
                     "scored_utc",
                     "seconds",
+                    "device",
                 )
             },
             "metrics_dir": str(run_dir),
@@ -262,9 +271,14 @@ def watch(
 def scoring_worker(
     settings: CheckpointEvalConfig, train_run: Path, peft_config: Any, started: float
 ) -> Iterator[None]:
-    """Run the opt-in scorer alongside the optimizer and reap it before export."""
-    override = "inference.n_gpu_layers=0"
-    config = load_run_config(settings.config, [override])
+    """Run the opt-in scorer alongside the optimizer and reap it before export.
+
+    The scorer runs on the CPU, unless its config sets ``[inference] gpu_when_free``:
+    then every scoring checks the GPU and uses it only if training leaves room.
+    """
+    share_gpu = load_run_config(settings.config).inference.gpu_when_free
+    overrides = [] if share_gpu else ["inference.n_gpu_layers=0"]
+    config = load_run_config(settings.config, overrides)
     scoring = scoring_settings(config)
     dataset_dir = resolve_dataset(scoring)
     if scoring.pool is not None:  # fail now, not at the first checkpoint
@@ -281,9 +295,7 @@ def scoring_worker(
     first_due = round((started + interval) * 10**9)
     env = {
         **os.environ,
-        "CUDA_VISIBLE_DEVICES": "",
-        "HIP_VISIBLE_DEVICES": "",
-        "ROCR_VISIBLE_DEVICES": "",
+        **({} if share_gpu else HIDDEN_GPU),
         "HF_HUB_OFFLINE": "1",
         "TRANSFORMERS_OFFLINE": "1",
     }
@@ -309,8 +321,7 @@ def scoring_worker(
                 str(interval),
                 "--scratch",
                 scratch,
-                "--set",
-                override,
+                *(part for override in overrides for part in ("--set", override)),
             ],
             env=env,
             stdout=log,

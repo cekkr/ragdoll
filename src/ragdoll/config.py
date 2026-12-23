@@ -42,6 +42,7 @@ import argparse
 import copy
 import dataclasses
 import ipaddress
+import math
 import os
 import re
 import tomllib
@@ -112,8 +113,16 @@ class InferenceConfig:
     gguf_run: str | None = None
     #: Context window in tokens.
     n_ctx: int = 8192
-    #: Layers offloaded to the GPU (Metal/CUDA); -1 offloads all of them.
+    #: Layers offloaded to the GPU (Metal/CUDA/ROCm); -1 offloads all of them, 0 keeps
+    #: all work off the GPU.
     n_gpu_layers: int = -1
+    #: Offload only if the model fits in free GPU memory when it is loaded, and run on
+    #: the CPU otherwise (``ragdoll.backends.gpu``).
+    gpu_when_free: bool = False
+    #: With ``gpu_when_free``: GPU memory (GiB) that must stay free once the model is loaded.
+    gpu_reserve_gib: float = 2.0
+    #: With ``gpu_when_free``: the highest load (percent) other work may put on the GPU.
+    gpu_max_busy: int = 50
     #: CPU threads; ``None`` lets llama.cpp choose.
     n_threads: int | None = None
     #: Upper bound on generated tokens per request.
@@ -126,6 +135,15 @@ class InferenceConfig:
     def __post_init__(self) -> None:
         _check(self.n_ctx > 0, "inference.n_ctx must be > 0")
         _check(self.n_gpu_layers >= -1, "inference.n_gpu_layers must be >= -1")
+        _check(
+            not (self.gpu_when_free and self.n_gpu_layers == 0),
+            "inference.gpu_when_free needs n_gpu_layers other than 0",
+        )
+        _check(
+            math.isfinite(self.gpu_reserve_gib) and self.gpu_reserve_gib >= 0,
+            "inference.gpu_reserve_gib must be finite and >= 0",
+        )
+        _check(0 <= self.gpu_max_busy <= 100, "inference.gpu_max_busy must be in [0, 100]")
         _check(self.n_threads is None or self.n_threads > 0, "inference.n_threads must be > 0")
         _check(self.max_tokens > 0, "inference.max_tokens must be > 0")
         _check(self.temperature >= 0, "inference.temperature must be >= 0")
