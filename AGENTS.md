@@ -508,7 +508,7 @@ The runtime: graph stores, ingestion, typed queries, retrieval, context assembly
 - **Key modules:**
   - [`learning.py`](src/ragdoll/engine/learning.py) — `Journal.learn`, `refresh` and `lookup` use a local SQLite journal, server-side visibility, explicit evidence filters and narrow English forms. `_annotations` accepts dated sentences, Claim lines and pinned external annotations. `EngineService.answer(..., user=, evidence=)` and `learn(..., user=)` default to the local owner. `EngineAnswer.evidence` holds claims, selection, basis, reason and generation outcome. Tests in [tests/engine/test_learning.py](tests/engine/test_learning.py), [test_serve.py](tests/engine/test_serve.py) and [test_requests.py](tests/dataset/test_requests.py).
   - [`store.py`](src/ragdoll/engine/store.py) — `GraphStore` (abstract: `load`, `info`, `nodes`, `edges(node, direction=, relation=, limit=)`, `search(terms, kinds=, limit=)`, `close`; concrete `subgraph(item_ids)` → minimal valid `KnowledgeGraph`), `MemoryGraphStore` (BM25, k1 1.2, b 0.75), `NodeRecord`, `Edge`, `Hit`, `StoreInfo`, `kg_info`, `kg_node_records`, `kg_edges` (relations `subject`, `object`, `source`; entity→source, fact→subject/object/source, procedure→subject/source, chunk→source), `GraphStoreError`, `NODE_KINDS`, `ITEM_KINDS`, `RELATIONS`.
-  - [`cheetah.py`](src/ragdoll/engine/cheetah.py) — `CheetahGraphStore(host, port, database)` has `reset()` for an unconditional scoped reset and cached count invalidation. It stores nodes with label = kind and props `kind`, `terms`, `record`; typed directed edges written with `edge_set_batch`; store info in kv key `ragdoll:kg`; `search` sends `GRAPH_RECALL` (`hops=1`, `cache=off`, `include_seeds=1`) and keeps directly matched nodes, scored client-side by `_lexical_score` (IDF-weighted sum of per-term activations); `nodes(ids)` reads up to 256 nodes per `GRAPH_NODE_GET ids=…` (cheetah `1cab93b`), falling back to one `GRAPH_NODE_GET` per id when an older server answers `graph_node_get_requires_id`. `LocalCheetahServer(data_dir=None)` starts a private server on a free port (never builds it), `CheetahUnavailableError`, `free_port`.
+  - [`cheetah.py`](src/ragdoll/engine/cheetah.py) — `CheetahGraphStore(host, port, database)` has `reset()` for an unconditional scoped reset and cached count invalidation. It stores nodes with label = kind and props `kind`, `terms`, `record`; typed directed edges written with `edge_set_batch`; store info in kv key `ragdoll:kg`; `search` sends `GRAPH_RECALL` (`hops=1`, `cache=off`, `include_seeds=1`; `type=none budget=1` so the server does not walk to neighbours, which took half of the time) and keeps directly matched nodes, scored client-side by `_lexical_score` (IDF-weighted sum of per-term activations); `nodes(ids)` reads up to 256 nodes per `GRAPH_NODE_GET ids=…` (cheetah `1cab93b`), falling back to one `GRAPH_NODE_GET` per id when an older server answers `graph_node_get_requires_id`. `LocalCheetahServer(data_dir=None)` starts a private server on a free port (never builds it), `CheetahUnavailableError`, `free_port`.
   - [`session.py`](src/ragdoll/engine/session.py) — `open_store(EngineConfig, kg, workdir=)`: memory store, private cheetah server (data under `workdir/cheetah`), or an existing server (reload only on a content-hash change).
   - [`text.py`](src/ragdoll/engine/text.py) — `tokens`, `terms` (stop words removed), `STOPWORDS`, `node_texts(kg)` (the text every backend indexes; sources are not searchable), `node_kind`.
   - [`conditions.py`](src/ragdoll/engine/conditions.py) — numeric branch conditions: `parse_constraint(when)` (the one comparison a text states: `above`/`over`/`more than`/`exceeds` → `gt`, `below`/`under`/`less than` → `lt`, `at least`/`not below`/`N or more` → `ge`, `at most`/`not above`/`up to`/`N or below` → `le`, `between A and B`; several → `None`) → `Constraint(op, bound, unit, upper)`, `parse_reading(condition)` (the one value no comparison governs, e.g. "reads 3 kPa"; a threshold or several values → `None`) → `Quantity(value, unit)`, `Constraint.decide(reading)` (`None` when both sides have different units: no unit conversion), `COMPARISON_WORDS`. Units are the word after the number, lower-cased (`°C` → `°c`); thousands separators are not read.
@@ -680,6 +680,27 @@ Human overview and quick start; planned work and open decisions; Claude Code imp
 - **Cause and invariant:** the reference model is not trained on query traces; with a longer context it sometimes re-asks a satisfied query. The planner deliberately stops after a round without new items (a greedy model would repeat the same reply).
 - **Safe pattern:** read `retrieval.rounds` in the request log (or `--json` / `"trace": true`) before blaming retrieval; the fix is query-trace training data (ROADMAP phase 1), not prompt tweaks tuned on evaluation questions (bump `PLANNING_FORMAT_VERSION` for any prompt change).
 - **Status:** known model limitation.
+
+### Where a planned request spends its time
+
+- **Measured (2026-12-23):** one retrieval on fictional-world graphs, 40 questions, macOS arm64, median ms:
+
+  | Graph nodes | memory | cheetah before | cheetah now |
+  | --- | ---: | ---: | ---: |
+  | 2,019 | 0.5 | 317 | 15 |
+  | 5,036 | 0.7 | not measured | 38 |
+
+  Before, the Python client read replies one byte at a time (317 → 25 ms once it read blocks) and `search` had the server expand neighbours that ragdoll threw away (25 → 15 ms, same hits on every question). `GRAPH_RECALL` is still about 85% of a retrieval, because it returns every matching node.
+- **The model dominates.** On the RX 7600 XT a model call of a planned question takes about 1.1 s: 0.4 s reading a prompt (429 tokens at 1,089 per second) and 0.7 s writing (25 ms per token). ragdoll's own work per token is under 1 ms. A v3 question takes about four calls.
+- **Queries are valid.** The 72-hour model made 398 queries on the 193 v3 test traces, none invalid or repeated. Its remaining planning errors are wrong directions and entities, which `direction_fallback` partly repairs.
+- **Not done:** reusing the prompt text that consecutive rounds share (about half of each later prompt). llama.cpp cannot cut back the state of this hybrid model, so it needs saved states, saves at most about 0.2 s of a call on the GPU, and can change greedy answers. It may be worth it for CPU validation, which was not measured.
+
+### Loading a large graph into cheetah slows down at the open-file cap
+
+- **Symptom:** loading 5,036 nodes takes 36 s, while 4,029 take 15 s: the last edge batches take 2.5 s instead of 0.1 s.
+- **Cause and invariant:** cheetah stores one file per index node (63,785 files for that graph) and keeps at most 7/8 of the process's file limit open (53,760 on macOS). Past that it opens and closes files all the time. Reads stay fast.
+- **Safe pattern:** expect it from about 4,200 nodes on macOS. The fix belongs in cheetah's storage (its `NEXT_STEPS.md`). `pair_bytes=2` cut that load to 7.7 s but still writes 50,042 files, so it only moves the limit.
+- **Status:** known limitation of the cheetah backend.
 
 ### cheetah indexes a bounded number of terms per node
 

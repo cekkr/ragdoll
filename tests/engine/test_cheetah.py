@@ -130,6 +130,25 @@ def test_search_agrees_on_the_best_hit(stores):
 
 
 @pytest.mark.cheetah
+def test_search_does_not_walk_the_graph(stores, monkeypatch):
+    _, _, ch = stores
+    replies = []
+    send = ch._conn.send
+
+    def recording(command):
+        replies.append(send(command))
+        return replies[-1]
+
+    monkeypatch.setattr(ch._conn, "send", recording)
+    # Facts about Kaltra match the word and have edges to other nodes.
+    assert ch.search(["kaltra"], limit=16)
+    [found] = [
+        r.payload()["associations"] for r in replies if "associations" in (r.payload() or {})
+    ]
+    assert found and all(a["distance"] == 0 for a in found)
+
+
+@pytest.mark.cheetah
 def test_retrieval_on_cheetah(stores):
     _, _, ch = stores
     result = Retriever(ch, RetrievalConfig(top_k=4)).retrieve(

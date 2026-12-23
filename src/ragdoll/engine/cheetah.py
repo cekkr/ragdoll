@@ -19,8 +19,9 @@ Mapping (see ``ragdoll.engine.store`` for the graph shape):
 
 ``search`` is ``GRAPH_RECALL`` with the query terms as free-text seeds,
 ``cache=off`` (the association cache learns from every recall, which would make
-results depend on earlier queries) and only the seeds' own matches
-(``distance == 0``) kept.
+results depend on earlier queries) and no walk along edges: only the seeds'
+own matches (``distance == 0``) count, and hydrating their neighbours took
+half of the time and of the reply.
 
 Known limit: cheetah indexes at most ~12 tokens of a node's id and labels plus
 20 property tokens plus 20 reference tokens (``graphNodeIndexTokens``), so only
@@ -67,6 +68,8 @@ _EDGE_BATCH = 256
 #: Most nodes a single search term may match (cheetah caps candidates at 512).
 _SEED_LIMIT = 512
 _MAX_RECALL_LIMIT = 2048
+#: An edge type ragdoll never writes: a search must not walk the graph.
+_NO_RELATION = "none"
 
 
 class CheetahUnavailableError(GraphStoreError):
@@ -248,8 +251,12 @@ class CheetahGraphStore(GraphStore):
         protocol = import_cheetah_db().protocol
         fields = {
             "seeds": ",".join(seeds),
+            # The server insists on one hop; no edge has this type and the budget
+            # ends the walk at once, so only the seeds' own matches come back.
             "hops": 1,
             "direction": "out",
+            "type": _NO_RELATION,
+            "budget": 1,
             "precision": "0.000001",
             "limit": _MAX_RECALL_LIMIT,
             "seed_limit": _SEED_LIMIT,
