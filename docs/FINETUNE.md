@@ -712,7 +712,22 @@ in the ROCm run directory.
   examples of one optimizer step through the model together, padded on the right,
   up to that many tokens a pass. Validation loss uses it too. Every layer is
   causal, so padding changes no real token: the tests find the same loss and
-  gradients as one by one. Not timed on the GPU yet.
+  gradients as one by one in 32-bit precision on the CPU. **Leave it off on the
+  RX 7600 XT.** Measured 2026-12-23 on one step of 12,191 tokens:
+
+  | `pass_tokens` | Passes | Seconds |
+  | ---: | ---: | ---: |
+  | 0 | 16 | 71.3 |
+  | 1,024 | 12 | 78.8 |
+  | 2,048 | 7 | 71.4 |
+  | 3,072 | 6 | 70.8 |
+
+  The GPU is already busy: one example of 500 tokens trains at 203 tokens per
+  second and one of 2,000 at 166. Unpacking the 4-bit weights takes about 30% of
+  the GPU time, matrix products most of the rest. Four examples in one 16-bit
+  pass also gave slightly different gradients (cosine 0.975, loss 0.3% lower)
+  while repeating them one by one gave identical ones. The cause was not
+  isolated.
 - **Linear-attention kernels.** Qwen3.5 interleaves 24 gated-delta-net (linear-attention) layers with 8 full-attention layers. Without the `flash-linear-attention` and `causal-conv1d` packages, transformers runs those layers with reference PyTorch code. That code is correct but much slower, and it prints a warning on load.
   - `flash-linear-attention` is Triton-based and may work on ROCm's Triton.
   - `causal-conv1d` is CUDA-only.
@@ -1935,6 +1950,20 @@ The published 36-hour model on the same 309 validation traces:
 It fired on 28 traces. 21 answers became right and none became wrong, for 46 more
 model calls on top of 1,101. The setting is therefore on by default since
 2026-12-23.
+
+Then checked once on the 193 v3 test traces:
+
+| `planned` on v3, published model | Off | On |
+| --- | ---: | ---: |
+| Answer correctness | 80.43% | 83.70% |
+| Refusal correctness | 97.41% | 99.48% |
+| Citation precision | 96.07% | 97.23% |
+| Citation recall | 92.30% | 95.11% |
+| Context recall | 95.92% | 98.73% |
+
+It fired on 6 traces, all KQA Pro, and all 6 answers became right; none became
+wrong. The off column repeats the recorded result of the 36-hour run exactly.
+The on column is the planned baseline for new models.
 
 It changes the prompts that follow such a round, so use the same value for
 replay, SFT, evaluation and serving. Every planned score recorded before that
