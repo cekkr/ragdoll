@@ -325,6 +325,58 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
     assert not (resumed / train.CHECKPOINT).with_suffix(".tmp").exists()
 
 
+def test_resume_with_new_learning_rate_and_data(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    old = tiny_sft(tmp_path / "old", tokenizer)
+    new = tiny_sft(tmp_path / "new", tokenizer)
+    report = json.loads((new / train.SFT_REPORT).read_text())
+    (new / train.SFT_REPORT).write_text(json.dumps({**report, "dataset_version": "new"}))
+    options = {"max_steps": 6, "eval_every": 2, "checkpoint_every": 1}
+    optimizer_step, evaluate_loss = train.optimizer_step, train.evaluate_loss
+
+    def interrupt_at(last):
+        def step(model, batch, optimizer, scheduler, settings, device):
+            if scheduler.last_epoch == last:
+                raise train.TrainError("interrupted")
+            return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+
+        return step
+
+    # The old validation split gives losses that no later measurement could beat.
+    monkeypatch.setattr(train, "evaluate_loss", lambda *args: 1e-6)
+    monkeypatch.setattr(train, "optimizer_step", interrupt_at(3))
+    with pytest.raises(train.TrainError, match="interrupted"):
+        train.run(config(tmp_path, old, base, name="first", **options))
+    first = next((tmp_path / "runs" / "finetune").glob("*-first"))
+    monkeypatch.setattr(train, "evaluate_loss", evaluate_loss)
+    with pytest.raises(train.TrainError, match="original training settings"):
+        train.run(config(tmp_path, new, base, name="refused", resume_from=str(first), **options))
+
+    changed = {"resume_from": str(first), "resume_new_data": True, "resume_learning_rate": 0.0075}
+    monkeypatch.setattr(train, "optimizer_step", interrupt_at(5))
+    with pytest.raises(train.TrainError, match="interrupted"):
+        train.run(config(tmp_path, new, base, name="second", **options, **changed))
+    second = next((tmp_path / "runs" / "finetune").glob("*-second"))
+    monkeypatch.setattr(train, "optimizer_step", optimizer_step)
+
+    # Recovery of the changed run needs neither option and keeps the new schedule.
+    third, ok = train.run(
+        config(tmp_path, new, base, name="third", resume_from=str(second), **options)
+    )
+    assert ok
+    rows = [json.loads(line) for line in (third / train.TRAIN_LOG).read_text().splitlines()]
+    assert [row["step"] for row in rows] == [1, 2, 3, 4, 5, 6]
+    factor = [train.lr_factor(step, 6, 0) for step in range(7)]
+    assert rows[2]["lr"] == pytest.approx(0.01 * factor[3])
+    for row in rows[3:]:
+        assert row["lr"] == pytest.approx(0.0075 * factor[row["step"]] / factor[3])
+    assert rows[-1]["lr"] == 0
+    assert rows[1]["previous_validation_loss"] == 1e-6 and rows[1]["validation_loss"] > 1e-3
+    final = json.loads((third / train.TRAIN_REPORT).read_text())
+    assert final["dataset_version"] == "new"
+    assert final["best_validation_loss"] == min(r["validation_loss"] for r in rows[1::2])
+
+
 def test_opt_in_scoring_wraps_optimizer_and_shuts_down(setup, tmp_path, monkeypatch):
     from contextlib import contextmanager
 

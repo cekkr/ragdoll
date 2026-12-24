@@ -205,11 +205,15 @@ def recovery_rows(
     train_settings = current["train"]
     recovery_settings = {
         "resume_from",
+        "resume_learning_rate",
+        "resume_new_data",
         "checkpoint_every",
         "checkpoint_interval_seconds",
         "checkpoint_eval",
         "max_hours",
     }
+    if train_settings["resume_new_data"]:
+        recovery_settings |= {"sft_dir", "sft_run"}
     if prior["seed"] != current["seed"] or {
         key: value for key, value in train_settings.items() if key not in recovery_settings
     } != {key: value for key, value in prior["train"].items() if key not in recovery_settings}:
@@ -239,6 +243,35 @@ def recovery_rows(
         raise TrainError(f"{source}: no logged validation checkpoint")
     best = min(valid, key=lambda row: row["validation_loss"])
     return rows[: best["step"]]
+
+
+def rescored_rows(
+    rows: list[dict[str, Any]], best_step: int | None, loss: float | None, losses: dict[str, float]
+) -> list[dict[str, Any]]:
+    """Earlier log rows after a change of data: only the best step keeps a validation loss,
+    measured on the new split. The others move to ``previous_validation_loss``."""
+    changed = []
+    for row in rows:
+        row = dict(row)
+        if "validation_loss" in row:
+            row["previous_validation_loss"] = row.pop("validation_loss")
+            row.pop("objective_losses", None)
+        if row["step"] == best_step:
+            row["validation_loss"] = loss
+            if losses:
+                row["objective_losses"] = losses
+        changed.append(row)
+    return changed
+
+
+def reset_learning_rate(optimizer: Any, scheduler: Any, rate: float, factor: float) -> None:
+    """Continue at ``rate`` where the schedule stands at ``factor``; its shape stays the same."""
+    if factor <= 0:
+        raise TrainError("train.resume_learning_rate: the schedule has already ended")
+    for group in optimizer.param_groups:
+        group["lr"], group["initial_lr"] = rate, rate / factor
+    scheduler.base_lrs = [rate / factor for _ in scheduler.base_lrs]
+    scheduler._last_lr = [rate for _ in scheduler.base_lrs]
 
 
 def adapter_weights(model: Any) -> dict[str, Any]:
@@ -644,6 +677,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         else:
             if settings.guarded_selection:
                 raise TrainError("guarded_selection recovery requires the rolling checkpoint")
+            if settings.resume_learning_rate is not None or settings.resume_new_data:
+                raise TrainError("a new learning rate or new data require the rolling checkpoint")
             legacy_adapter = settings.resume_from / ADAPTER_DIR
         previous_rows = recovery_rows(
             settings.resume_from, config, None if checkpoint is None else checkpoint["step"]
@@ -688,7 +723,12 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         "base_model_commit": common["base_model_commit"],
         "device": device,
     }
-    if checkpoint is not None and checkpoint["identity"] != identity:
+    new_data = {"sft_dir", "dataset_version"} if settings.resume_new_data else set()
+    if checkpoint is not None and any(
+        checkpoint["identity"].get(key) != value
+        for key, value in identity.items()
+        if key not in new_data
+    ):
         raise TrainError("checkpoint dataset, base model, or device differs from this run")
 
     # A resumed warm start retains the original config for the compatibility
@@ -832,6 +872,26 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         if best_weights is not None:
             set_peft_model_state_dict(model, best_weights)
             model.save_pretrained(str(run_dir / ADAPTER_DIR))
+        if settings.resume_new_data:
+            losses = {}
+            if best_weights is not None:
+                best, losses = validation_losses(
+                    model,
+                    validation,
+                    device,
+                    mixed=settings.mixed_batches,
+                    pass_tokens=settings.pass_tokens,
+                )
+                if best is None or not math.isfinite(best):
+                    raise TrainError("resume_new_data requires a finite validation loss")
+                best_key = best
+            previous_rows = rescored_rows(previous_rows, best_step, best, losses)
+            history = [
+                {k: row[k] for k in ("step", "validation_loss", "objective_losses") if k in row}
+                for row in previous_rows
+                if "validation_loss" in row
+            ]
+            print(json.dumps({"rescored_step": best_step, "validation_loss": best}), flush=True)
         set_peft_model_state_dict(model, checkpoint["adapter"])
         optimizer.load_state_dict(checkpoint["optimizer"])
         scheduler.load_state_dict(checkpoint["scheduler"])
@@ -839,6 +899,22 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         if device != "cpu":
             getattr(torch, device).set_rng_state(checkpoint["rng"][device])
         common["resume"] = {"checkpoint_step": resume_step, "optimizer": "restored"}
+        if settings.resume_new_data:
+            common["resume"]["previous_data"] = {
+                key: checkpoint["identity"][key] for key in sorted(new_data)
+            }
+        if settings.resume_learning_rate is not None:
+            previous_rate = scheduler.get_last_lr()[0]
+            reset_learning_rate(
+                optimizer,
+                scheduler,
+                settings.resume_learning_rate,
+                lr_factor(resume_step, total_steps, warmup),
+            )
+            common["resume"]["learning_rate"] = {
+                "before": previous_rate,
+                "after": settings.resume_learning_rate,
+            }
         print(f"Restored training state at step {resume_step}", flush=True)
         del checkpoint
 

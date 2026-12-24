@@ -699,6 +699,12 @@ class TrainConfig:
     sft_run: str | None = None
     #: Prior training run supplying a recovery checkpoint or its saved validation adapter.
     resume_from: Path | None = None
+    #: With ``resume_from``: learning rate at the resumed step. The rest of the schedule keeps
+    #: its shape and still ends at zero. Leave it out when that run is itself resumed.
+    resume_learning_rate: float | None = None
+    #: With ``resume_from``: accept other token data than the saved run used. The best adapter
+    #: is scored again on the new validation split and earlier losses are set aside.
+    resume_new_data: bool = False
     #: Warm start: a LoRA adapter directory, or a training run directory (its ``adapter/``),
     #: whose weights (and LoRA shape) initialize this run; AdamW starts fresh.
     init_adapter: Path | None = None
@@ -778,6 +784,20 @@ class TrainConfig:
         _check(
             self.validation_examples is None or self.validation_examples >= 1,
             "train.validation_examples must be >= 1",
+        )
+        _check(
+            self.resume_from is not None
+            or (self.resume_learning_rate is None and not self.resume_new_data),
+            "train.resume_learning_rate and train.resume_new_data require resume_from",
+        )
+        _check(
+            self.resume_learning_rate is None or 0 < self.resume_learning_rate < 1,
+            "train.resume_learning_rate must be in (0, 1)",
+        )
+        _check(
+            not self.resume_new_data
+            or not (self.guarded_selection or self.early_stopping_patience),
+            "train.resume_new_data does not work with guarded_selection or early stopping",
         )
         if self.guarded_selection:
             _check(

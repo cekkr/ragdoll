@@ -2065,6 +2065,43 @@ checkpoint written at the next optimizer boundary. The trainer also
 checkpoints around validation whenever either interval is enabled.
 Set both intervals to zero to disable rolling checkpoints.
 
+### Change the learning rate or the data when resuming
+
+A resume normally refuses any change to the training settings or the data.
+Two options allow one on purpose. Both need `train.resume_from` and its
+rolling checkpoint.
+
+- `train.resume_learning_rate` sets the rate at the resumed step. The rest
+  of the schedule keeps its shape, so it still reaches zero at the last
+  step. `train.json` records the rate before and after under `resume`.
+- `train.resume_new_data = true` accepts another `sft_dir` or `sft_run`.
+  Losses on two validation splits cannot be compared, so the best adapter
+  is scored again on the new split and the earlier losses move to
+  `previous_validation_loss` in the log. It does not work with
+  `guarded_selection` or early stopping.
+
+The step count continues, and the batches come from the same position in a
+new shuffle of the new data. Some examples the model has already seen come
+back, and some of the new ones are never used.
+
+If the changed run is interrupted, resume it from its own directory with the
+new `sft_dir` and without these two options. Its checkpoint holds the new
+schedule. Passing the rate again would raise it again.
+
+### Heat and memory on a 16 GB card
+
+Measured on the RX 7600 XT with its 170 W limit:
+
+- The hotspot sensor reaches 109 to 110 °C. The critical limit is 110 °C and
+  the driver shuts the card down at 115 °C. Pausing the training process for a
+  few seconds whenever the sensor stays at 108 °C (`SIGSTOP`, then `SIGCONT`)
+  kept a 19-hour stretch running at a cost of about 5% of the time. A lower
+  power limit or better airflow is the real fix.
+- Set `PYTORCH_ALLOC_CONF=per_process_memory_fraction:0.85`. Without a cap,
+  PyTorch's cache fills the card and the driver starts swapping. At 0.83 the
+  run failed with an out-of-memory error at step 638.
+- After an out-of-memory error, resume from the rolling checkpoint.
+
 To run the long recipe for up to 72 hours with a 30-minute rolling checkpoint
 and early stopping, use the existing `agentic-long-sft` output:
 
