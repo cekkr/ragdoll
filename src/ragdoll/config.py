@@ -742,6 +742,10 @@ class TrainConfig:
     #: With ``resume_from``: learning rate at the resumed step. The rest of the schedule keeps
     #: its shape and still ends at zero. Leave it out when that run is itself resumed.
     resume_learning_rate: float | None = None
+    #: With ``resume_from``: from the resumed step on, the share of the rate the schedule would
+    #: still have is raised to this power. Above 1 the rate falls faster and still ends at zero.
+    #: The checkpoint keeps it, so leave it out when that run is itself resumed.
+    resume_lr_decay: float | None = None
     #: With ``resume_from``: accept other token data than the saved run used. The best adapter
     #: is scored again on the new validation split and earlier losses are set aside.
     resume_new_data: bool = False
@@ -827,8 +831,17 @@ class TrainConfig:
         )
         _check(
             self.resume_from is not None
-            or (self.resume_learning_rate is None and not self.resume_new_data),
-            "train.resume_learning_rate and train.resume_new_data require resume_from",
+            or (
+                self.resume_learning_rate is None
+                and self.resume_lr_decay is None
+                and not self.resume_new_data
+            ),
+            "train.resume_learning_rate, train.resume_lr_decay and train.resume_new_data "
+            "require resume_from",
+        )
+        _check(
+            self.resume_lr_decay is None or 0 < self.resume_lr_decay <= 10,
+            "train.resume_lr_decay must be in (0, 10]",
         )
         _check(
             self.resume_learning_rate is None or 0 < self.resume_learning_rate < 1,

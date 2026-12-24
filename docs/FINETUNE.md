@@ -2068,12 +2068,17 @@ Set both intervals to zero to disable rolling checkpoints.
 ### Change the learning rate or the data when resuming
 
 A resume normally refuses any change to the training settings or the data.
-Two options allow one on purpose. Both need `train.resume_from` and its
+Three options allow one on purpose. All need `train.resume_from` and its
 rolling checkpoint.
 
 - `train.resume_learning_rate` sets the rate at the resumed step. The rest
   of the schedule keeps its shape, so it still reaches zero at the last
   step. `train.json` records the rate before and after under `resume`.
+- `train.resume_lr_decay` makes the rate fall faster from the resumed step
+  on. The share of the rate the schedule would still have is raised to this
+  power. With 1.5, where the plain schedule keeps 60% of the resumed rate
+  this one keeps 46%, and 15% instead of 28% halfway through a late resume.
+  It starts at the same rate and still ends at zero.
 - `train.resume_new_data = true` accepts another `sft_dir` or `sft_run`.
   Losses on two validation splits cannot be compared, so the best adapter
   is scored again on the new split and the earlier losses move to
@@ -2085,8 +2090,8 @@ new shuffle of the new data. Some examples the model has already seen come
 back, and some of the new ones are never used.
 
 If the changed run is interrupted, resume it from its own directory with the
-new `sft_dir` and without these two options. Its checkpoint holds the new
-schedule. Passing the rate again would raise it again.
+new `sft_dir` and without these options. Its checkpoint holds the new
+schedule, including the faster decay. Passing the rate again would raise it again.
 
 ### Heat and memory on a 16 GB card
 

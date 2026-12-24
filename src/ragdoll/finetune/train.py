@@ -161,6 +161,21 @@ def lr_factor(step: int, total: int, warmup: int) -> float:
     return 0.5 * (1 + math.cos(math.pi * min(1.0, (step - warmup) / span)))
 
 
+def schedule_factor(
+    step: int, total: int, warmup: int, decay: dict[str, float] | None = None
+) -> float:
+    """:func:`lr_factor`, bent from a resumed step on (``[train] resume_lr_decay``).
+
+    ``decay`` holds that ``step``, the factor there (``start``) and the ``power`` its
+    remaining share is raised to.
+    """
+    factor = lr_factor(step, total, warmup)
+    if decay is None or step < decay["step"]:
+        return factor
+    share = factor / lr_factor(int(decay["step"]), total, warmup)
+    return decay["start"] * share ** decay["power"]
+
+
 def interleave(shuffled: list[Example]) -> list[Example]:
     """Space each objective evenly through a permutation without dropping or repeating rows."""
     sizes = Counter(e.objective for e in shuffled)
@@ -206,6 +221,7 @@ def recovery_rows(
     recovery_settings = {
         "resume_from",
         "resume_learning_rate",
+        "resume_lr_decay",
         "resume_new_data",
         "checkpoint_every",
         "checkpoint_interval_seconds",
@@ -677,7 +693,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         else:
             if settings.guarded_selection:
                 raise TrainError("guarded_selection recovery requires the rolling checkpoint")
-            if settings.resume_learning_rate is not None or settings.resume_new_data:
+            if (
+                settings.resume_learning_rate is not None
+                or settings.resume_lr_decay is not None
+                or settings.resume_new_data
+            ):
                 raise TrainError("a new learning rate or new data require the rolling checkpoint")
             legacy_adapter = settings.resume_from / ADAPTER_DIR
         previous_rows = recovery_rows(
@@ -788,8 +808,18 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         lr=settings.learning_rate,
         weight_decay=settings.weight_decay,
     )
+    decay = None if checkpoint is None else checkpoint.get("lr_decay")
+    if settings.resume_lr_decay is not None:
+        start = schedule_factor(resume_step, total_steps, warmup, decay)
+        if start <= 0:
+            raise TrainError("train.resume_lr_decay: the schedule has already ended")
+        decay = {"step": resume_step, "start": start, "power": settings.resume_lr_decay}
+    if decay is not None:
+        common["lr_decay"] = decay
     scheduler = torch.optim.lr_scheduler.LambdaLR(
-        optimizer, lambda step: lr_factor(step, total_steps, warmup), last_epoch=resume_step - 1
+        optimizer,
+        lambda step: schedule_factor(step, total_steps, warmup, decay),
+        last_epoch=resume_step - 1,
     )
     model.train()
 
@@ -923,7 +953,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 optimizer,
                 scheduler,
                 settings.resume_learning_rate,
-                lr_factor(resume_step, total_steps, warmup),
+                schedule_factor(resume_step, total_steps, warmup, decay),
             )
             common["resume"]["learning_rate"] = {
                 "before": previous_rate,
@@ -1041,6 +1071,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                         "best_adapter": best_weights,
                         "optimizer": optimizer.state_dict(),
                         "scheduler": scheduler.state_dict(),
+                        "lr_decay": decay,
                     },
                     device,
                 )

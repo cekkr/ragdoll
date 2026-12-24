@@ -387,6 +387,51 @@ def test_resume_with_new_learning_rate_and_data(setup, tmp_path, monkeypatch):
         assert [(Path(s["sft_dir"]), s["after_step"]) for s in segments] == [(old, 0), (new, 3)]
 
 
+def test_resume_with_faster_decay_is_kept_by_later_resumes(setup, tmp_path, monkeypatch):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    options = {"max_steps": 8, "eval_every": 4, "checkpoint_every": 1}
+    optimizer_step = train.optimizer_step
+
+    def interrupted(name, last, **more):
+        def step(model, batch, optimizer, scheduler, settings, device):
+            if scheduler.last_epoch == last:
+                raise train.TrainError("interrupted")
+            return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+
+        monkeypatch.setattr(train, "optimizer_step", step)
+        with pytest.raises(train.TrainError, match="interrupted"):
+            train.run(config(tmp_path, sft_dir, base, name=name, **options, **more))
+        monkeypatch.setattr(train, "optimizer_step", optimizer_step)
+        return str(next((tmp_path / "runs" / "finetune").glob(f"*-{name}")))
+
+    first = interrupted("first", 3)
+    second = interrupted("second", 5, resume_from=first, resume_lr_decay=2.0)
+    # A new rate on top of a bent schedule starts at that rate and keeps the bend.
+    third, ok = train.run(
+        config(
+            tmp_path,
+            sft_dir,
+            base,
+            name="third",
+            resume_from=second,
+            resume_learning_rate=0.002,
+            **options,
+        )
+    )
+    assert ok
+    rows = [json.loads(line) for line in (third / train.TRAIN_LOG).read_text().splitlines()]
+    factor = [train.lr_factor(step, 8, 0) for step in range(9)]
+    bent = [factor[3] * (f / factor[3]) ** 2 for f in factor]
+    rates = [row["lr"] for row in rows]
+    assert rates[:3] == pytest.approx([0.01 * f for f in factor[1:4]])
+    assert rates[3:5] == pytest.approx([0.01 * bent[4], 0.01 * bent[5]])
+    assert rates[5:] == pytest.approx([0.002 * bent[s] / bent[5] for s in (6, 7, 8)])
+    assert rates[-1] == 0 and all(bent[s] < factor[s] for s in range(4, 8))
+    report = json.loads((third / train.TRAIN_REPORT).read_text())
+    assert report["lr_decay"] == {"step": 3, "start": pytest.approx(factor[3]), "power": 2.0}
+
+
 def test_opt_in_scoring_wraps_optimizer_and_shuts_down(setup, tmp_path, monkeypatch):
     from contextlib import contextmanager
 
