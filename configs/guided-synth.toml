@@ -1,0 +1,17 @@
+# Fresh fictional worlds for guided planning. See docs/REASONING.md.
+name = "guided-synth"
+kind = "teacher"
+seed = 23
+
+[synth]
+sources = ["worlds"]
+worlds_start = 100000
+worlds_count = 100
+chains_per_world = 2
+min_hops = 3
+max_hops = 4
+distractors = 3
+
+[planning]
+guided = true
+max_rounds = 6

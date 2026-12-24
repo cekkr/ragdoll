@@ -129,3 +129,20 @@ def test_render_repair_curate_render_loop(monkeypatch, tmp_path):
     other = tmp_path / "other.toml"  # the render run replayed another dataset
     other.write_text(config.read_text().replace(str(dataset_dir), str(curated)))
     assert curate.main([str(other)]) == 2
+
+
+def test_replay_rejects_guided_notes_citing_future_items():
+    from dataclasses import replace
+
+    from ragdoll.config import PlanningConfig, RetrievalConfig, WorldsConfig
+    from ragdoll.dataset.worlds import generate_worlds_records
+    from ragdoll.records import TraceRound
+
+    records = generate_worlds_records(WorldsConfig(count=1, patterns=("chain",)), seed=5)
+    record = records[0]
+    first, *rest = record.trace.rounds
+    note = f"The result is already available [{first.expect[0]}]."
+    bad = TraceRound({**first.reply, "note": note}, first.expect)
+    trace = replace(record.trace, planning_format=2, rounds=(bad, *rest))
+    replay = traces.replay_record(replace(record, trace=trace), RetrievalConfig(), PlanningConfig())
+    assert any("unseen items" in p for p in replay.problems)

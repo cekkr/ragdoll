@@ -209,3 +209,42 @@ def test_training_reset_always_clears_only_the_reserved_database(cheetah_server,
             with cheetah.CheetahGraphStore(host, port, TRAIN_DATABASE) as cleared:
                 assert cleared.info() is None and not cleared.nodes(["f-kaltra-hq"])
             assert serving.info() is not None and serving.nodes(["f-kaltra-hq"])
+
+
+@pytest.mark.cheetah
+def test_guided_plans_match_memory_and_cheetah(stores):
+    from ragdoll.backends.gguf import Completion
+    from ragdoll.config import PlanningConfig
+    from ragdoll.engine.planner import Planner
+    from ragdoll.engine.query import QueryRunner
+
+    _, memory, ch = stores
+
+    def exchange(store):
+        replies = iter(
+            [
+                '{"action":"query","note":"Check the maker.","queries":[{"op":"about","entity":"e-kaltra"}]}',
+                (
+                    '{"action":"query","note":"Ignore the headquarters.","discard":["f-kaltra-hq"],'
+                    '"queries":[{"op":"get","ids":["f-kaltra-hq"]}]}'
+                ),
+                '{"action":"answer","note":"The year is available."}',
+            ]
+        )
+
+        def chat(messages):
+            text = next(replies)
+            return Completion(text, None, text, "", 1, 1, "stop")
+
+        planner = Planner(
+            Retriever(store, RetrievalConfig()), chat, PlanningConfig(guided=True, max_rounds=4)
+        )
+        result = planner.plan(
+            "When was the maker founded?", ["f-zorvex7-maker"], QueryRunner(store)
+        )
+        assert not any(r["errors"] for r in result.rounds)
+        assert len(result.rounds) == 3 and result.rounds[1]["discarded"] == ["f-kaltra-hq"]
+        assert "f-kaltra-founded" in result.items and "f-kaltra-hq" not in result.items
+        return result.items, result.rounds
+
+    assert exchange(memory) == exchange(ch)

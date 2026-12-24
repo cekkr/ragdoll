@@ -99,6 +99,12 @@ from ragdoll.knowledge import (
     KnowledgeGraphError,
     Source,
 )
+from ragdoll.planning import (
+    LEGACY_PLANNING_FORMAT,
+    MAX_DISCARD,
+    MAX_NOTE_CHARS,
+    PLANNING_FORMAT_VERSION,
+)
 from ragdoll.records import (
     PATCH_FORMAT_VERSION,
     SPLITS,
@@ -113,11 +119,11 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, model_state, write_json
 
 GENERATOR = "ragdoll.dataset.synth"
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 #: Version of the two teacher prompts (question, answer).
-SYNTH_PROMPT_VERSION = f"1+references{reasoning.REFERENCES_VERSION}"
+SYNTH_PROMPT_VERSION = f"2+references{reasoning.REFERENCES_VERSION}"
 #: Version of the question and answer checks.
-SYNTH_CHECKS_VERSION = "1"
+SYNTH_CHECKS_VERSION = "2"
 PATCHES_FILE = "patches.jsonl"
 RESULTS_FILE = "results.jsonl"
 REPORT_FILE = "synth.json"
@@ -130,6 +136,10 @@ QUESTION_SYSTEM = (
     "You write multi-step questions for a dataset that teaches a model to answer by querying a "
     "knowledge graph step by step. You get a chain of facts in reasoning order: the first fact "
     "is about the start entity, and each next fact is about the entity the previous step found. "
+    "Follow each stated direction exactly. For a reverse link ask which subject points to the "
+    "current object. Each line says which endpoint is known and gives its type. "
+    "Preserve entity types and all relations in the combined question. "
+    "In the sub-questions refer to previous results by role, without revealing their names. "
     "First write the sub-question each fact answers, in order, each building on the previous "
     "answer. Then write one natural question a person would ask whose answer needs every step. "
     "The question must name the start entity exactly as written and must not name any other "
@@ -429,6 +439,159 @@ def query_rounds(
     return rounds, found
 
 
+def inverse_world_question(kg: KnowledgeGraph, chain: Chain) -> dict[str, Any]:
+    """Compose the direction of each fictional link without reversing nested clauses."""
+    subject = kg.entity(chain.start).name
+    steps, clauses = [], []
+    for fact, direction, next_id in zip(
+        chain.facts[:-1], chain.directions, chain.entities[1:], strict=True
+    ):
+        kind = kg.entity(next_id).type
+        if direction == "object":
+            target = f"the {kind} whose {fact.predicate} is {subject}"
+            steps.append(f"Which {kind} has {subject} as its {fact.predicate}?")
+        else:
+            target = f"the {fact.predicate} of {subject}"
+            steps.append(f"What is {target}?")
+        clauses.append(f"{'Then' if clauses else 'First'} find {target}.")
+        subject = f"that {kind}"
+    steps.append(f"What is the {chain.answer.predicate} of {subject}?")
+    if len(clauses) == 1:
+        question = f"What is the {chain.answer.predicate} of {target}?"
+    else:
+        question = " ".join([*clauses, steps[-1]])
+    return {"question": question, "steps": steps}
+
+
+def _lookup_goal(question: str, step: str, predicate: str, final: bool) -> str:
+    """Only reuse a sub-question if its vocabulary is already in the question."""
+    words = set(_norm(question + " " + _QUESTION_WORDS).split())
+    if (
+        0 < len(step) <= 100
+        and step.endswith("?")
+        and step.count("?") == 1
+        and re.fullmatch(r"[A-Za-z0-9 ,.'?-]+", step)
+        and set(_norm(step).split()) <= words
+        and asks_for(step, predicate)
+    ):
+        return step
+    if _contains(question, predicate):
+        return f"Look for “{predicate}”."
+    return "Find the requested attribute." if final else "Identify the next link."
+
+
+def guided_rounds(
+    kg: KnowledgeGraph,
+    chain: Chain,
+    first: Sequence[str],
+    max_facts: int,
+    absent: bool,
+    question: str,
+    direction_fallback: bool,
+    steps: Sequence[str],
+) -> tuple[list[TraceRound], list[str]]:
+    """Build retrieval notes from visible links, never from a future endpoint or value.
+
+    On inverse paths with competing outgoing evidence, inspect that branch first.
+    After each observation, keep the path and retire distractors. The retained graph
+    still contains *all* results, including the ones discarded during replay.
+    """
+    visible = list(first)
+    found: list[str] = []
+    rounds: list[TraceRound] = []
+    support = {f.id for f in chain.facts}
+
+    def lookup(query: About) -> tuple[str, ...]:
+        ids, cut = reference_ids(kg, dataclasses.replace(query, limit=max_facts))
+        if cut:
+            raise _Skip("truncated")
+        return ids
+
+    def emit(note: str, query: About | None = None, expect: tuple[str, ...] = ()) -> None:
+        note = " ".join(note.split())
+        if len(note) > MAX_NOTE_CHARS or not note.isprintable():
+            raise _Skip("note")
+        reply: dict[str, Any] = {"action": "answer" if query is None else "query", "note": note}
+        # Keep the initial anchor through exploration. Only prune after observing results.
+        discard = [i for i in visible if i not in support][:MAX_DISCARD] if rounds else []
+        if discard:
+            reply["discard"] = discard
+            visible[:] = [i for i in visible if i not in discard]
+        if query is not None:
+            raw = {"op": "about", "entity": query.entity}
+            if query.relation == "object":
+                raw["relation"] = "object"
+            reply["queries"] = [raw]
+            ids = lookup(query)
+            if not set(expect) <= set(ids):
+                raise _Skip("expect")
+            if not set(ids).difference(first, found):
+                if expect:
+                    raise _Skip("stops")
+                # The engine tries the reverse direction before reporting a dead end.
+                if direction_fallback:
+                    ids += lookup(About(query.entity, relation="object"))
+            for item in ids:
+                if item not in found:
+                    found.append(item)
+                    if item not in first:
+                        visible.append(item)
+        rounds.append(TraceRound(reply, expect))
+
+    for index, entity in enumerate(chain.entities):
+        name = kg.entity(entity).name
+        final = index == len(chain.entities) - 1
+        direction = "subject" if final else chain.directions[index]
+        if index == 0:
+            focus = f"The question starts with {name}."
+        else:
+            link = chain.facts[index - 1]
+            if link.id not in visible:
+                raise _Skip("missing_link")
+            previous = chain.entities[index - 1]
+            focus = f"The “{link.predicate}” link [{link.id}] identifies {name}."
+            for item in visible:
+                other = kg.node(item)
+                if not isinstance(other, Fact) or item in support or other.object is None:
+                    continue
+                if previous in (other.subject, other.object):
+                    peer = other.object if previous == other.subject else other.subject
+                    if peer != entity:
+                        focus += (
+                            f" {kg.entity(peer).name} is linked by “{other.predicate}” [{item}]."
+                        )
+                        break
+
+        if index == 0 and direction == "object":
+            probe = About(entity)
+            ids, cut = reference_ids(kg, dataclasses.replace(probe, limit=max_facts))
+            if not cut and set(ids).difference(first):
+                emit(
+                    f"{name} could be the source or the target of the link. "
+                    "Check its own facts first.",
+                    probe,
+                )
+                focus = f"The facts about {name} do not establish the requested link."
+
+        goal = _lookup_goal(question, steps[index], chain.facts[index].predicate, final)
+        if direction == "object":
+            goal += f" Check facts pointing to {name} as their object."
+        else:
+            goal += f" Check facts with {name} as their subject."
+        expect = () if final and absent else (chain.facts[index].id,)
+        emit(f"{focus} {goal}", About(entity, relation=direction), expect)
+
+    if absent:
+        emit(
+            f"The lookup for {name} did not supply the requested attribute. Stop and report the gap."
+        )
+    else:
+        emit(
+            f"[{chain.answer.id}] supplies the requested attribute for {name}. The chain is complete."
+        )
+    return rounds, found
+
+
 def first_context(
     kg: KnowledgeGraph, chain: Chain, distractors: Sequence[Fact], rng: random.Random
 ) -> list[str]:
@@ -469,7 +632,12 @@ def reference_chain(ref: reasoning.Reference) -> tuple[KnowledgeGraph, Chain]:
 
 def _question_user(kg: KnowledgeGraph, chain: Chain) -> str:
     names = {e.id: e.name for e in kg.entities}
-    lines = "\n".join(f"{i}. {fact_line(kg, f)}" for i, f in enumerate(chain.facts, 1))
+    lines = "\n".join(
+        f"{i}. Known {direction} ({kg.entity(entity).type}): {fact_line(kg, fact)}"
+        for i, (direction, entity, fact) in enumerate(
+            zip((*chain.directions, "subject"), chain.entities, chain.facts, strict=True), 1
+        )
+    )
     return (
         f"Start entity: {names[chain.start]}\nFacts:\n{lines}\n"
         f"Answer: {chain.answer.value}\n\nJSON:"
@@ -967,6 +1135,8 @@ class Synthesizer:
     chat: ChatFn
     teacher_model: str
     max_facts: int
+    guided: bool = False
+    direction_fallback: bool = True
     counts: Counter[str] = field(default_factory=Counter)
     numbers: Counter[str] = field(default_factory=Counter)
 
@@ -997,8 +1167,9 @@ class Synthesizer:
         # Every variant's trace must hold before the teacher is asked.
         traces = {}
         try:
+            shared_first = first_context(kg, chain, distractors, rng) if self.guided else None
             for variant in made:
-                first = first_context(variant.kg, chain, distractors, rng)
+                first = shared_first or first_context(variant.kg, chain, distractors, rng)
                 rounds, found = query_rounds(
                     variant.kg, chain, first, self.max_facts, variant.value is None
                 )
@@ -1010,19 +1181,41 @@ class Synthesizer:
         question = None
         steps: list[str] = []
         attempts = []
-        for number in range(self.settings.attempts):
-            completion = self.ask(question_messages(kg, chain), number)
-            question, steps, problems = check_question(
-                kg, chain, parse_reply(completion.text), answers
-            )
-            attempts.append({"text": completion.text, "problems": problems})
+        typed = self.guided and not episode.real and chain.pattern == "inverse"
+        for number in range(1 if typed else self.settings.attempts):
+            if typed:
+                raw = json.dumps(inverse_world_question(kg, chain))
+            else:
+                raw = self.ask(question_messages(kg, chain), number).text
+            question, steps, problems = check_question(kg, chain, parse_reply(raw), answers)
+            attempts.append({"text": raw, "problems": problems})
             if question is not None or "skipped by the teacher" in problems:
                 break
+        result["question_writer"] = "typed" if typed else "teacher"
         result["question_attempts"] = attempts
         if question is None:
             skipped = "skipped by the teacher" in attempts[-1]["problems"]
             result["outcome"] = "teacher_skipped" if skipped else "question_rejected"
             return [], result
+
+        if self.guided:
+            try:
+                for variant in made:
+                    first = traces[variant.name][0]
+                    rounds, found = guided_rounds(
+                        variant.kg,
+                        chain,
+                        first,
+                        self.max_facts,
+                        variant.value is None,
+                        question,
+                        self.direction_fallback,
+                        steps,
+                    )
+                    traces[variant.name] = (first, rounds, found)
+            except _Skip as exc:
+                result["outcome"] = f"skipped_{exc}"
+                return [], result
 
         answer = None
         answer_attempts = []
@@ -1058,6 +1251,7 @@ class Synthesizer:
                 "hops": len(chain.facts),
                 "directions": list(chain.directions),
                 "steps": steps,
+                "question_writer": result["question_writer"],
                 "answer_writer": writer if variant.name != "absent" else "template",
                 "checks_version": SYNTH_CHECKS_VERSION,
             }
@@ -1089,7 +1283,14 @@ class Synthesizer:
                     ),
                     citations=tuple(citations),
                     answer_keys=keys,
-                    trace=Trace(pattern=pattern, graph=graph, rounds=tuple(rounds)),
+                    trace=Trace(
+                        pattern=pattern,
+                        graph=graph,
+                        rounds=tuple(rounds),
+                        planning_format=PLANNING_FORMAT_VERSION
+                        if self.guided
+                        else LEGACY_PLANNING_FORMAT,
+                    ),
                 )
             )
         result["outcome"] = "ok"
@@ -1142,7 +1343,15 @@ def synthesize(
 ) -> tuple[list[Record], dict[str, Any]]:
     settings = config.synth
     assert settings is not None
-    synth = Synthesizer(settings, config.seed, chat, teacher_model, config.planning.query_limit)
+    synth = Synthesizer(
+        settings,
+        config.seed,
+        chat,
+        teacher_model,
+        config.planning.query_limit,
+        guided=config.planning.guided,
+        direction_fallback=config.planning.direction_fallback,
+    )
     excluded = excluded_entities(settings)
     episodes: list[Iterator[Episode]] = []
     for source in settings.sources:
@@ -1171,6 +1380,10 @@ def synthesize(
         "by_split": dict(Counter(r.split for r in records)),
         "answer_writer": dict(Counter(r.provenance.params["answer_writer"] for r in records)),
         "excluded_entities": len(excluded),
+        "by_rounds": dict(Counter(len(r.trace.rounds) for r in records)),
+        "discarded_items": sum(
+            len(step.reply.get("discard", ())) for r in records for step in r.trace.rounds
+        ),
     }
     return records, summary
 

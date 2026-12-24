@@ -1068,6 +1068,8 @@ class PlanningConfig:
     #: When a round finds nothing new, run its ``about`` queries again in the other
     #: direction (``relation`` subject <-> object) before planning stops.
     direction_fallback: bool = True
+    #: Version 2 planning with retrieval notes and request-local context pruning.
+    guided: bool = False
 
     def __post_init__(self) -> None:
         _check(

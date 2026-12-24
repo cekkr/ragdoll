@@ -8,7 +8,7 @@ Compact plan for the next dataset work, with stable references. Baseline: commit
 | --- | --- | --- |
 | Record schema | 2 (reads 1) | `ragdoll.records.RECORD_SCHEMA_VERSION` |
 | Context text / answer prompt | 1 / 1 | `ragdoll.context` |
-| Planning prompt and reply | 1 | `ragdoll.planning.PLANNING_FORMAT_VERSION` |
+| Planning prompt and reply | 1 (default), 2 ([guided](REASONING.md#guided-planning-and-evidence-selection)) | `ragdoll.planning.PLANNING_FORMAT_VERSION` |
 | Patch files | 1 | `ragdoll.records.PATCH_FORMAT_VERSION` |
 | Training conversations | 1 | `ragdoll.finetune.traces.CONVERSATION_VERSION` |
 | World generator / importers | 1 / 3 | `GENERATOR_VERSION` in `ragdoll.dataset.worlds` / `importers` |

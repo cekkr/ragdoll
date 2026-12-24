@@ -133,6 +133,10 @@ def reading(sample: Sample) -> str:
     record, score = sample.record, sample.prediction["score"]
     missing = [c for c in record.citations if c not in sample.retrieval.bundle.citable_ids()]
     absent = ", ".join(f"`{c}`" for c in missing)
+    lost = set(missing).intersection(sample.prediction.get("discarded_items", ()))
+    if lost:
+        outcome = "Wrong" if sample.wrong else "Right"
+        return f"**{outcome}.** The planner discarded reference evidence {', '.join(sorted(lost))}."
     if not record.answerable:
         if sample.wrong:
             return "**Wrong.** The graph lacks the answer, but the model did not refuse."
@@ -179,10 +183,13 @@ def render_sample(number: int, sample: Sample, max_rounds: int) -> list[str]:
         lines += [f"- Error: {error}" for error in step["errors"]]
         if step["fallback"]:
             lines.append(f"- Added by `direction_fallback`: {len(step['fallback'])} query(ies)")
+        if step["discarded"]:
+            removed = ", ".join(f"`{i}`" for i in step["discarded"])
+            lines.append(f"- Discarded from context: {removed}")
         if step["new_entities"]:
             found = ", ".join(f"`{e}`" for e in step["new_entities"])
             lines.append(f"- New entities: {found}")
-        if step["queries"] or step["errors"] or step["new_entities"]:
+        if step["queries"] or step["errors"] or step["new_entities"] or step["discarded"]:
             lines.append("")
         if step["new_items"]:
             added = serialize_context(ContextBundle.from_graph(graph, step["new_items"]))
@@ -307,7 +314,7 @@ def build(config: RunConfig, predictions: Path, count: int, label: str) -> str:
         (
             f"**Settings:** up to {planning.max_rounds} planning rounds, {planning.query_limit} "
             f"results a query, `direction_fallback` {'on' if planning.direction_fallback else 'off'}, "
-            f"{config.retrieval.token_budget} context tokens"
+            f"`guided` {'on' if planning.guided else 'off'}, {config.retrieval.token_budget} context tokens"
         ),
         (
             f"**Selection:** {len(samples)} of {len(rows)} scored traces, spread over sources and "

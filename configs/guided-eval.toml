@@ -1,0 +1,16 @@
+# Use --set planning.guided=false for the original prompt on the same records.
+name = "guided-eval"
+kind = "eval"
+seed = 23
+
+[eval]
+dataset_run = "guided-synth"
+split = "validation"
+modes = ["planned"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 6

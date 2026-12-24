@@ -23,6 +23,7 @@ Checks (issue codes):
     trace_repeat          a trace runs the same query twice               error
     trace_unlisted        ``about`` on an entity the prompt does not list error
     trace_expect          a structural round cannot return an expected id error
+    trace_discard         a discard is invisible or removes evidence     error
     trace_stops           a structural round adds nothing, so the planner
                           would stop before the trace's next round        error
 
@@ -57,6 +58,7 @@ from ragdoll.graph_query import (
     reference_ids,
 )
 from ragdoll.knowledge import Chunk, Fact, Procedure
+from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import Record
 
 _SHINGLE = 5
@@ -222,12 +224,22 @@ def trace_problems(record: Record) -> Iterable[tuple[str, str, str]]:
     candidates = list(record.context.items)
     exact = True  # False once a search made the context store-dependent
     seen: set[str] = set()
+    retired: set[str] = set()
+    stalled = False
     for number, step in enumerate(trace.rounds, 1):
-        if step.action != "query":
-            continue
         where = f"round {number}"
         if exact:
             listed = {e.id for e in ContextBundle.from_graph(graph, candidates).graph.entities}
+        discard = set(step.reply.get("discard", ()))
+        if discard:
+            if exact and not discard.issubset(candidates):
+                yield "trace_discard", rid, f"{where}: cannot discard an item outside context"
+            if discard.intersection(record.citations):
+                yield "trace_discard", rid, f"{where}: discards cited evidence"
+            retired.update(discard)
+            candidates = [i for i in candidates if i not in retired]
+        if step.action != "query":
+            continue
         found: list[str] = []
         structural = True
         for raw in step.queries:
@@ -262,9 +274,19 @@ def trace_problems(record: Record) -> Iterable[tuple[str, str, str]]:
         if missing:
             yield "trace_expect", rid, f"{where}: queries cannot return {missing}"
         items = [i for i in found if isinstance(graph.node(i), (Fact, Procedure, Chunk))]
-        new = [i for i in items if i not in candidates]
-        if exact and not new and number < len(trace.rounds):
+        new = [i for i in items if i not in candidates and i not in retired]
+        stops = trace.planning_format == LEGACY_PLANNING_FORMAT or stalled
+        if exact and not new and stops and number < len(trace.rounds):
             yield "trace_stops", rid, f"{where}: adds nothing, so planning stops here"
+        # Direction fallback may have added reverse links that the recorded plan
+        # did not ask for. As for search, replay checks visibility from here on.
+        if (
+            not new
+            and trace.planning_format != LEGACY_PLANNING_FORMAT
+            and any(q.get("op") == "about" for q in step.queries)
+        ):
+            exact = False
+        stalled = not new
         candidates += new
 
 

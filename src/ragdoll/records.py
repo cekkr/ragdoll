@@ -42,7 +42,14 @@ from ragdoll.knowledge import (
     KnowledgeGraphError,
     Procedure,
 )
-from ragdoll.planning import PLAN_OPS, PLANNING_FORMAT_VERSION, PlanError, format_plan, parse_plan
+from ragdoll.planning import (
+    LEGACY_PLANNING_FORMAT,
+    PLAN_OPS,
+    READABLE_PLANNING_FORMATS,
+    PlanError,
+    format_plan,
+    parse_plan,
+)
 
 #: Version of the record layout. Bump it on incompatible changes.
 RECORD_SCHEMA_VERSION = 2
@@ -220,7 +227,7 @@ class Trace:
     pattern: str
     graph: KnowledgeGraph
     rounds: tuple[TraceRound, ...]
-    planning_format: int = PLANNING_FORMAT_VERSION
+    planning_format: int = LEGACY_PLANNING_FORMAT
 
     def __post_init__(self) -> None:
         def check(ok: bool, message: str) -> None:
@@ -228,11 +235,16 @@ class Trace:
                 raise RecordError(f"trace: {message}")
 
         check(self.pattern in TRACE_PATTERNS, f"pattern must be one of {TRACE_PATTERNS}")
-        check(self.planning_format == PLANNING_FORMAT_VERSION, "unsupported planning_format")
+        check(
+            type(self.planning_format) is int and self.planning_format in READABLE_PLANNING_FORMATS,
+            "unsupported planning_format",
+        )
         check(bool(self.rounds), "needs at least one round")
         for number, step in enumerate(self.rounds, 1):
             try:
-                plan = parse_plan(format_plan(step.reply))
+                plan = parse_plan(
+                    format_plan(step.reply), guided=self.planning_format != LEGACY_PLANNING_FORMAT
+                )
             except (PlanError, TypeError, AttributeError) as exc:
                 raise RecordError(f"trace: round {number}: invalid reply: {exc}") from exc
             check(
@@ -280,7 +292,7 @@ class Trace:
             raise RecordError("trace.rounds must be objects with keys reply, expect")
         return cls(
             pattern=data.get("pattern"),
-            planning_format=data.get("planning_format", PLANNING_FORMAT_VERSION),
+            planning_format=data.get("planning_format", LEGACY_PLANNING_FORMAT),
             graph=KnowledgeGraph.from_dict(data["graph"]),
             rounds=tuple(
                 TraceRound(reply=r["reply"], expect=tuple(r.get("expect", ()))) for r in rounds
@@ -376,12 +388,14 @@ class Record:
         if self.trace is None or self.context is None:
             return self.context
         items = list(self.context.items)
+        discarded: set[str] = set()
         for step in self.trace.rounds:
+            discarded.update(step.reply.get("discard", ()))
             for node_id in step.expect:
                 node = self.trace.graph.node(node_id)
                 if isinstance(node, (Fact, Procedure, Chunk)) and node_id not in items:
                     items.append(node_id)
-        return ContextBundle.from_graph(self.trace.graph, items)
+        return ContextBundle.from_graph(self.trace.graph, [i for i in items if i not in discarded])
 
     def prompt_messages(self, *, with_context: bool = True) -> list[dict[str, str]]:
         """Messages up to the question (shared prompt builder)."""

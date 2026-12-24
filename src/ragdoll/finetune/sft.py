@@ -75,7 +75,7 @@ from ragdoll.finetune.metrics import key_found, normalize
 from ragdoll.finetune.traces import replay_record
 from ragdoll.grounding import item_texts
 from ragdoll.knowledge import Fact, KnowledgeGraph
-from ragdoll.planning import PLANNING_FORMAT_VERSION
+from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, model_state, write_json
 
@@ -432,7 +432,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
                 "sft": SFT_VERSION,
                 "context": CONTEXT_FORMAT_VERSION,
                 "prompt": PROMPT_FORMAT_VERSION,
-                "planning": PLANNING_FORMAT_VERSION,
+                "planning": manifest["formats"].get("planning", LEGACY_PLANNING_FORMAT),
             },
             "tokenizer": {
                 "architecture": getattr(tokenizer, "architecture", None),

@@ -331,3 +331,15 @@ def test_synth_run_patches_are_added(dataset_dir, monkeypatch):
                 }
             ).curate
         )
+
+
+def test_edit_preserves_guided_format(dataset_dir, tmp_path):
+    record = next(r for r in records_of(dataset_dir) if r.trace and r.trace.pattern == "known")
+    record = dataclasses.replace(record, trace=dataclasses.replace(record.trace, planning_format=2))
+    rounds = [{"reply": {"action": "answer", "note": "The evidence is present."}}]
+    path = write_patches(
+        tmp_path / "edit.jsonl", [patch("edit", "edit", record=record.id, set={"rounds": rounds})]
+    )
+    (edited,), (status,) = apply_patches([record], read_patches(path))
+    assert status["status"] == "applied"
+    assert edited.trace.planning_format == 2 and edited.trace.rounds[0].reply == rounds[0]["reply"]

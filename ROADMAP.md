@@ -27,6 +27,9 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 
 ## Phase 1 — Data model and dataset pipeline (`ragdoll.dataset`)
 
+- [x] [Guided planning](docs/REASONING.md#guided-planning-and-evidence-selection) with per-round retrieval notes, inverse exploration, request-local discards and bounded follow-up after an empty result. Replay and export use each trace's format.
+- [ ] Train a mixed candidate with guided traces. Compare it with the matched control and published model with fallback enabled. Track lost reference citations, context recall, answer correctness, refusals, repeated queries and latency. Include independently worded inverse questions and evidence that conflicts or becomes useful later.
+
 Exit criteria: a versioned dataset with train/validation/test splits, a validation report, and full provenance, produced by one reproducible command.
 
 Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`](docs/DATASETS_NEXT.md).
@@ -147,6 +150,7 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
+- 2026-12-24 — Keep format 1 as the default for published models. Opt into format 2 with `[planning] guided` for synthesis and runtime. A manifest records the highest format it contains. Each trace records its exact format so old releases can be replayed unchanged. Only the current request can retire evidence. Prompting or trace replay alone cannot establish an accuracy gain.
 - 2026-12-23 — Turn `[planning] direction_fallback` on by default. Reason: on the published 36-hour model it corrected 21 of 309 validation answers and broke none ([results](docs/FINETUNE.md#planner-direction-fallback-2026-12-23)). Replay gives the same training steps either way.
 - 2026-12-23 — Add `[planning] direction_fallback`, off by default at first: a planning round that finds nothing new repeats its `about` queries in the other direction before planning stops. Reason: wrong-direction queries caused six of the eight wrong answers in [the reasoning samples](docs/CURRENT_REASONING_SAMPLES.md), and on 309 validation traces the fallback corrected 17 answers and broke none ([results](docs/FINETUNE.md#planner-direction-fallback-2026-12-23)). On the v3 test it corrected 7 and broke none.
 - 2026-12-23 — Keep the 36-hour GGUF published. The 72-hour recipe on the same data fails its gate on answer correctness ([results](docs/FINETUNE.md#72-hour-recipe-from-the-base-model-2026-12-23)).

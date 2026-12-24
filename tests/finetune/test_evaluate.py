@@ -332,3 +332,25 @@ def test_contrast_scoring_requires_complete_pairs_in_one_project():
     run = {"metrics": metrics, "dataset": {"dataset_version": "test", "split": "test"}}
     paired = [r for r in compare(run, run) if r["metric"] == "paired_exact" and r["group"] == "all"]
     assert len(paired) == 1 and paired[0]["n"] == 2
+
+
+def test_planned_prediction_flags_discarded_reference_evidence():
+    from ragdoll.config import PlanningConfig, RetrievalConfig
+
+    record = next(r for r in _world_records() if r.trace.pattern == "known")
+    evidence = record.citations[0]
+    replies = iter([json.dumps({"action": "answer", "discard": [evidence]}), DO_NOT_KNOW])
+
+    def chat(messages):
+        text = next(replies)
+        return Completion(text, None, text, "", 10, 5, "stop")
+
+    plan = evaluate.trace_planner(
+        chat, RetrievalConfig(), PlanningConfig(max_rounds=3, guided=True)
+    )
+    predictions = []
+    evaluate.evaluate_records(
+        [record], ["planned"], chat, plan=plan, on_prediction=predictions.append
+    )
+    assert predictions[0]["discarded_items"] == predictions[0]["discarded_citations"] == [evidence]
+    assert predictions[0]["score"]["context_recall"] < 1

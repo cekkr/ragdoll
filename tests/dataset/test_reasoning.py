@@ -62,3 +62,32 @@ def test_skip_reference_and_prompt_examples():
     answers = synth.answer_messages(kg, chain, "Q?")
     assert reasoning.reference("counterfactual").answer in [m["content"] for m in answers]
     assert synth.SYNTH_PROMPT_VERSION.endswith(reasoning.REFERENCES_VERSION)
+
+
+def test_guided_inverse_question_preserves_direction_and_type():
+    ref = reasoning.reference("inverse-hop")
+    kg, chain = reference_chain(ref)
+    typed = synth.inverse_world_question(kg, chain)
+    assert typed["question"] == ref.question
+    assert typed["steps"][0] == ref.steps[0]
+
+
+def test_guided_choice_names_only_observed_alternatives():
+    ref = reasoning.reference("forward-two-hops")
+    kg, chain = reference_chain(ref)
+    rounds, found = synth.guided_rounds(
+        kg,
+        chain,
+        ["f-tarnwick-location", "f-pellam-founding-year"],
+        5,
+        False,
+        ref.question,
+        True,
+        ref.steps,
+    )
+    first, second, finish = rounds
+    assert "Oredale" not in first.text() and "1842" not in first.text()
+    assert "Oredale Foundry" in second.reply["note"] and "Pellam" in second.reply["note"]
+    assert "1842" not in second.text()
+    assert second.reply["discard"] == ["f-tarnwick-location", "f-pellam-founding-year"]
+    assert "f-oredale-staff" in found and finish.reply["discard"] == ["f-oredale-staff"]

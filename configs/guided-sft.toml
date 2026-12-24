@@ -1,0 +1,15 @@
+name = "guided-sft"
+kind = "finetune"
+seed = 23
+
+[sft]
+dataset_run = "guided-synth"
+empty_context_share = 0.15
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 6

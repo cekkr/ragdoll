@@ -13,7 +13,7 @@ from typing import Any
 
 from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
 from ragdoll.knowledge import KG_FORMAT_VERSION, KnowledgeGraph
-from ragdoll.planning import PLANNING_FORMAT_VERSION
+from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import MANIFEST_FILE, RECORD_SCHEMA_VERSION, SPLITS, Record, split_path
 
 __all__ = ["MANIFEST_FILE", "build_manifest", "file_sha256"]
@@ -78,7 +78,10 @@ def build_manifest(
             "context": CONTEXT_FORMAT_VERSION,
             "prompt": PROMPT_FORMAT_VERSION,
             "kg": KG_FORMAT_VERSION,
-            "planning": PLANNING_FORMAT_VERSION,
+            "planning": max(
+                (r.trace.planning_format for r in records if r.trace),
+                default=LEGACY_PLANNING_FORMAT,
+            ),
         },
         "generator": {"name": generator, "version": generator_version, "seed": seed},
         "sources": list(sources),

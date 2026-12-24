@@ -260,3 +260,80 @@ def test_reference_model_plans_valid_queries(reference_inference_config, store):
         result = planner.retrieve(QUESTION)
     assert result.rounds
     assert result.rounds[0]["plan"] is not None, result.rounds[0]["reply"]
+
+
+def test_guided_prunes_before_next_prompt_and_answer_without_resurrection(store):
+    from ragdoll.engine.answer import Engine
+
+    chat = Script(
+        about("e-kaltra"),
+        {
+            "action": "query",
+            "note": "The headquarters is unrelated.",
+            "discard": ["f-kaltra-hq"],
+            "queries": [{"op": "get", "ids": ["f-kaltra-hq"]}],
+        },
+        {
+            "action": "answer",
+            "note": "The founding year is present.",
+            "discard": ["f-zorvex7-maker"],
+        },
+        "Founded [f-kaltra-founded].",
+    )
+    engine = Engine(narrow(store), chat, PlanningConfig(guided=True, max_rounds=6))
+    result = engine.answer(QUESTION)
+    one, two, three = result.retrieval.rounds
+    assert "f-kaltra-hq" in one["new_items"]
+    assert two["discarded"] == ["f-kaltra-hq"] and not two["new_items"]
+    assert three["discarded"] == ["f-zorvex7-maker"]
+    third = chat.prompts[2][-1]["content"]
+    assert "Discarded item ids: f-kaltra-hq" in third and "[f-kaltra-hq]" not in third
+    assert "Last lookup added nothing" in third
+    answer = chat.prompts[3][-1]["content"]
+    assert "f-kaltra-hq" not in answer and "f-zorvex7-maker" not in answer
+    assert "The headquarters is unrelated." not in answer
+    assert "[f-kaltra-founded]" in answer
+    assert result.retrieval.context_tokens == narrow(store).pack(list(result.retrieval.items))[2]
+    chat.replies.append('{"action": "answer"}')
+    assert engine.retrieve(QUESTION).items == ("f-zorvex7-maker",)
+
+
+def test_guided_rejects_invisible_discard_atomically(store):
+    chat = Script({"action": "answer", "discard": ["f-zorvex7-maker", "f-kaltra-hq"]})
+    result = Planner(narrow(store), chat, PlanningConfig(guided=True, max_rounds=3)).retrieve(
+        QUESTION
+    )
+    assert result.rounds[0]["errors"][0].startswith("plan: cannot discard")
+    assert result.items == ("f-zorvex7-maker",)
+
+
+def test_guided_discard_frees_budget_for_skipped_evidence(store):
+    # A one-item budget lets the planner promote previously skipped evidence.
+    retriever = Retriever(
+        store, RetrievalConfig(token_budget=32), count_tokens=lambda s: 32 * s.count("[")
+    )
+    chat = Script(
+        {
+            "action": "query",
+            "discard": ["f-zorvex7-maker"],
+            "queries": [{"op": "get", "ids": ["f-kaltra-founded"]}],
+        },
+        {"action": "answer"},
+    )
+    planner = Planner(retriever, chat, PlanningConfig(guided=True, max_rounds=3))
+    result = planner.plan(QUESTION, ["f-zorvex7-maker", "f-kaltra-founded"], QueryRunner(store))
+    assert result.items == ("f-kaltra-founded",) and not result.skipped
+    assert "[f-kaltra-founded]" in chat.prompts[1][-1]["content"]
+
+
+def test_guided_search_equivalence_and_stall_limit(store):
+    def search(text):
+        return {"action": "query", "queries": [{"op": "search", "text": text}]}
+
+    cfg = PlanningConfig(guided=True, max_rounds=8)
+    for second, repeated in [("MISSING  imaginary", True), ("nowhere", False)]:
+        chat = Script(search("imaginary missing"), search(second))
+        result = Planner(narrow(store), chat, cfg).retrieve(QUESTION)
+        assert len(result.rounds) == 2
+        assert bool(result.rounds[1]["errors"]) == repeated
+        assert bool(result.rounds[1]["queries"]) != repeated

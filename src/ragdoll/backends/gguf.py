@@ -20,6 +20,7 @@ from typing import Any, Self
 
 from ragdoll.backends.gpu import Placement, place
 from ragdoll.config import InferenceConfig
+from ragdoll.planning import GUIDED_PLAN_GRAMMAR, GUIDED_SYSTEM_PROMPT
 
 #: GGUF ``general.architecture`` values this module has been verified with.
 #: Loading another architecture works but logs no guarantee; extend after testing.
@@ -277,6 +278,12 @@ class GGUFModel:
         """
         if enable_thinking is None:
             enable_thinking = self.config.enable_thinking
+        grammar = None
+        if messages and messages[0] == {"role": "system", "content": GUIDED_SYSTEM_PROMPT}:
+            # Guided planning targets are JSON with thinking off. Answer generation
+            # and the original planning protocol retain their configured behavior.
+            enable_thinking = False
+            grammar = import_llama_cpp().LlamaGrammar.from_string(GUIDED_PLAN_GRAMMAR)
         prompt = self.render_prompt(messages, enable_thinking=enable_thinking)
         tokens = self._tokenize(prompt)
         if len(tokens) >= self.context_length:
@@ -287,6 +294,7 @@ class GGUFModel:
         result = self._llm.create_completion(
             prompt=tokens,
             logits_processor=[recorder],
+            grammar=grammar,
             max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
             temperature=temperature if temperature is not None else self.config.temperature,
             repeat_penalty=1.0,

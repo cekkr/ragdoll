@@ -6,12 +6,14 @@ from ragdoll import paths
 from ragdoll.context import ContextBundle
 from ragdoll.knowledge import load_kg
 from ragdoll.planning import (
+    GUIDED_SYSTEM_PROMPT,
     PLAN_MAX_QUERIES,
     PLANNER_SYSTEM_PROMPT,
     PLANNING_FORMAT_VERSION,
     Plan,
     PlanError,
     build_planning_messages,
+    format_plan,
     format_query,
     parse_plan,
 )
@@ -36,7 +38,7 @@ GOLDEN_SYSTEM = (
 
 def test_planning_prompt_golden():
     """Any change here must bump PLANNING_FORMAT_VERSION."""
-    assert PLANNING_FORMAT_VERSION == 1
+    assert PLANNING_FORMAT_VERSION == 2
     assert PLAN_MAX_QUERIES == 4
     assert PLANNER_SYSTEM_PROMPT == GOLDEN_SYSTEM
     kg = load_kg(TOY_KG)
@@ -121,10 +123,68 @@ def test_parse_errors(reply, message):
 
 
 def test_format_plan_is_canonical_and_parses():
-    from ragdoll.planning import format_plan
-
     plan = {"queries": [{"entity": "e-x", "op": "about"}], "action": "query"}
     text = format_plan(plan)
     assert text == '{"action": "query", "queries": [{"op": "about", "entity": "e-x"}]}'
     assert format_plan(parse_plan(text)) == text
     assert format_plan({"action": "answer"}) == '{"action": "answer"}'
+
+
+GOLDEN_GUIDED = (
+    "Choose the next knowledge-graph lookup. Return one JSON object only. "
+    'Use {"action": "query", "note": "...", "discard": ["item-id"], "queries": [...]} '
+    'or {"action": "answer", "note": "...", "discard": [...]}. '
+    "Write a short retrieval note (up to 384 characters) before the queries. "
+    "Identify the relevant link among alternatives in the question and visible facts. "
+    "Say what evidence is missing and which direction to check. Never guess unseen names or values. "
+    "Optionally discard up to 32 irrelevant Context item ids. Keep every supporting "
+    "link and any conflicting evidence. Discarded items stay out. Never repeat a query. "
+    "Choose answer when the evidence is complete or no useful lookup remains, even if a fact "
+    "is missing. Use up to 4 queries with listed entity ids:\n"
+    '{"op": "about", "entity": "<id>"} finds facts with this subject and its procedures\n'
+    '{"op": "about", "entity": "<id>", "relation": "object"} finds facts pointing to it\n'
+    '{"op": "search", "text": "<keywords>"} finds matching entities and items\n'
+    '{"op": "get", "ids": ["<id>"]} fetches items by id'
+)
+
+
+def test_guided_prompt_and_reply_golden():
+    kg = load_kg(TOY_KG)
+    assert GUIDED_SYSTEM_PROMPT == GOLDEN_GUIDED
+    msgs = build_planning_messages(
+        "Q?", ContextBundle.from_graph(kg, []), [], guided=True, discarded=["a", "b"], stalled=True
+    )
+    assert msgs[0]["content"] == GOLDEN_GUIDED
+    assert msgs[1]["content"] == (
+        "Context:\n(no context)\n\nEntities:\n(none)\n\nQueries already run:\n(none)\n\n"
+        "Discarded item ids: a, b\nLast lookup added nothing. Try a different lead or finish.\n\n"
+        "Question: Q?"
+    )
+    reply = (
+        '{"action": "query", "note": "Check the maker.", "discard": ["f-a"], '
+        '"queries": [{"op": "about", "entity": "e-x"}]}'
+    )
+    assert format_plan(parse_plan(reply)) == reply
+    with pytest.raises(PlanError, match="unknown"):
+        parse_plan(reply, guided=False)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"note": " "},
+        {"note": 1},
+        {"note": "x" * 385},
+        {"note": "x\ny"},
+        {"discard": "a"},
+        {"discard": ["a", "a"]},
+        {"discard": [["a"]]},
+        {"discard": ["[fact]"]},
+        {"discard": [str(i) for i in range(33)]},
+    ],
+)
+def test_bad_guided_fields(extra):
+    import json
+
+    with pytest.raises(PlanError):
+        parse_plan(json.dumps({"action": "answer", **extra}))

@@ -117,3 +117,20 @@ def test_token_logprobs_records_each_sampled_token():
 def test_token_logprob_summary():
     assert gguf.token_logprob_summary([]) == (None, None)
     assert gguf.token_logprob_summary([-0.1, -0.3, -0.00004]) == (-0.1333, -0.3)
+
+
+@pytest.mark.model
+def test_guided_plan_uses_json_grammar(reference_model):
+    from ragdoll.context import ContextBundle
+    from ragdoll.knowledge import KnowledgeGraph
+    from ragdoll.planning import build_planning_messages, parse_plan
+
+    messages = build_planning_messages(
+        "Who built the mill?",
+        ContextBundle.from_graph(KnowledgeGraph(id="mill", version="1"), []),
+        [],
+        guided=True,
+    )
+    reply = reference_model.chat(messages, max_tokens=192)
+    assert reply.text.startswith('{"action": ')
+    assert parse_plan(reply.text).note

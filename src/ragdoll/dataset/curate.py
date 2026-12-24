@@ -79,7 +79,6 @@ from ragdoll.records import (
     SPLITS,
     Record,
     RecordError,
-    Trace,
     TraceRound,
     read_records,
     split_path,
@@ -235,9 +234,7 @@ def _changed(
             rounds = tuple(
                 TraceRound(reply=r["reply"], expect=tuple(r.get("expect", ()))) for r in value
             )
-            kwargs["trace"] = Trace(
-                pattern=base.trace.pattern, graph=base.trace.graph, rounds=rounds
-            )
+            kwargs["trace"] = dataclasses.replace(base.trace, rounds=rounds)
         elif key in ("answer_keys", "citations", "steps"):
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise PatchError(f"{key} must be an array of strings")

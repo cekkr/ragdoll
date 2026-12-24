@@ -64,13 +64,18 @@ from ragdoll.config import (
     add_override_argument,
     load_run_config,
 )
-from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION, build_messages
+from ragdoll.context import (
+    CONTEXT_FORMAT_VERSION,
+    PROMPT_FORMAT_VERSION,
+    build_messages,
+    extract_citations,
+)
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
 from ragdoll.engine.planner import Planner
 from ragdoll.engine.query import QueryBudget, QueryRunner
 from ragdoll.engine.retrieval import Retriever, estimate_tokens
 from ragdoll.engine.store import MemoryGraphStore
-from ragdoll.planning import PLANNING_FORMAT_VERSION
+from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import (
     PATCH_FORMAT_VERSION,
     Record,
@@ -148,7 +153,15 @@ def replay_record(
 
     store = MemoryGraphStore(trace.graph)
     retriever = Retriever(store, retrieval, count_tokens=count_tokens)
-    planner = Planner(retriever, scripted, dataclasses.replace(planning, max_rounds=len(replies)))
+    planner = Planner(
+        retriever,
+        scripted,
+        dataclasses.replace(
+            planning,
+            max_rounds=len(replies),
+            guided=trace.planning_format != LEGACY_PLANNING_FORMAT,
+        ),
+    )
     _bundle, skipped, _tokens = retriever.pack(list(record.context.items))
     if skipped:
         result.problems.append(f"first context does not fit the token budget: {list(skipped)}")
@@ -165,6 +178,12 @@ def replay_record(
     for number, (step, planned) in enumerate(zip(trace.rounds, retrieved.rounds, strict=False), 1):
         for error in planned["errors"]:
             result.problems.append(f"round {number}: {error}")
+        if note := step.reply.get("note"):
+            unseen = sorted(set(extract_citations(note)) - set(planned["visible_items"]))
+            if unseen:
+                result.problems.append(
+                    f"round {number}: retrieval note cites unseen items {unseen}"
+                )
         returned = {i for q in planned["queries"] for i in q["ids"]}
         missing = [i for i in step.expect if i not in returned]
         if missing:
@@ -305,7 +324,7 @@ def render(config: RunConfig) -> tuple[Path, bool]:
             "conversation": CONVERSATION_VERSION,
             "context": CONTEXT_FORMAT_VERSION,
             "prompt": PROMPT_FORMAT_VERSION,
-            "planning": PLANNING_FORMAT_VERSION,
+            "planning": manifest["formats"].get("planning", LEGACY_PLANNING_FORMAT),
         },
         "counts": {split: dict(sorted(c.items())) for split, c in counts.items()},
         "failures": failures,

@@ -257,3 +257,14 @@ def test_lineage_entries_need_op_patch_author(fact_record):
 def test_conflicting_needs_two_citations(fact_record):
     with pytest.raises(RecordError, match="both sides"):
         dataclasses.replace(fact_record, task_type="conflicting")
+
+
+def test_legacy_traces_reject_guided_fields_and_unknown_formats(kg):
+    data = trace_record(kg).to_dict()
+    data["trace"]["rounds"][0]["reply"]["note"] = "Find the flow."
+    with pytest.raises(RecordError, match="unknown"):
+        Record.from_dict(data)
+    for version in (True, 3):
+        data["trace"]["planning_format"] = version
+        with pytest.raises(RecordError, match="unsupported planning_format"):
+            Record.from_dict(data)

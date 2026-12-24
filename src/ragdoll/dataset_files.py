@@ -16,7 +16,7 @@ from typing import Any
 from ragdoll.config import EvalConfig
 from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
 from ragdoll.knowledge import KnowledgeGraph
-from ragdoll.planning import PLANNING_FORMAT_VERSION
+from ragdoll.planning import READABLE_PLANNING_FORMATS
 from ragdoll.records import (
     MANIFEST_FILE,
     READABLE_SCHEMA_VERSIONS,
@@ -62,8 +62,10 @@ def check_formats(path: Path, manifest: dict[str, Any]) -> None:
     """
     formats = manifest.get("formats", {})
     expected = {"context": CONTEXT_FORMAT_VERSION, "prompt": PROMPT_FORMAT_VERSION}
-    if "planning" in formats:
-        expected["planning"] = PLANNING_FORMAT_VERSION
+    if "planning" in formats and (
+        type(formats["planning"]) is not int or formats["planning"] not in READABLE_PLANNING_FORMATS
+    ):
+        raise DatasetError(f"{path}: unsupported planning format {formats['planning']!r}")
     found = {k: formats.get(k) for k in expected}
     if found != expected or formats.get("record_schema") not in READABLE_SCHEMA_VERSIONS:
         raise DatasetError(

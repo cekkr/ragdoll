@@ -19,7 +19,11 @@ next prompt so the model can ask ``about`` them. Planner searches also match
 entities unless the query names ``kinds``; ``search`` and ``about`` limits are
 capped at ``[planning] query_limit``.
 
-Planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
+Guided plans can discard visible items before the next prompt or the answer.
+Their ids remain excluded for the request, even on a different lookup. After
+one unproductive lookup the guided model may change tack or explicitly finish.
+
+Legacy planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
 plan, when a round finds nothing new, or when the query budget runs out. With
 ``[planning] direction_fallback`` (on by default) a round that found nothing new
 first repeats its ``about`` queries in the other direction (``relation`` ``subject`` <->
@@ -43,6 +47,7 @@ from ragdoll.backends.gguf import Completion
 from ragdoll.config import PlanningConfig
 from ragdoll.context import ContextBundle
 from ragdoll.engine.query import (
+    MAX_TERMS,
     About,
     BudgetExceeded,
     Get,
@@ -52,10 +57,11 @@ from ragdoll.engine.query import (
     QueryRunner,
     Search,
     parse_query,
-    query_to_dict,
 )
 from ragdoll.engine.retrieval import Retrieval, Retriever, ScoredItem
 from ragdoll.engine.store import ITEM_KINDS
+from ragdoll.engine.text import terms
+from ragdoll.graph_query import query_key
 from ragdoll.knowledge import Entity
 from ragdoll.planning import PlanError, build_planning_messages, parse_plan
 
@@ -97,10 +103,21 @@ class Planner:
         queries_run: list[dict[str, Any]] = []
         seen_queries: set[str] = set()
         rounds: list[dict[str, Any]] = []
+        discarded: dict[str, None] = {}
+        stalled = False
+        guided = self.settings.guided
 
         for number in range(1, self.settings.max_rounds + 1):
+            listed = self._entities(bundle, found_entities)
+            listed_ids = {e.id for e in listed}
             messages = build_planning_messages(
-                question, bundle, self._entities(bundle, found_entities), queries_run
+                question,
+                bundle,
+                listed,
+                queries_run,
+                guided=guided,
+                discarded=tuple(discarded),
+                stalled=stalled,
             )
             completion = self.chat(messages)
             record: dict[str, Any] = {
@@ -112,17 +129,30 @@ class Planner:
                 "queries": [],
                 "errors": [],
                 "fallback": [],
+                "discarded": [],
                 "new_items": [],
                 "new_entities": [],
             }
+            if guided:
+                record["visible_items"] = list(bundle.items)
             rounds.append(record)
             try:
-                plan = parse_plan(completion.text)
+                plan = parse_plan(completion.text, guided=guided)
             except PlanError as exc:
                 record["errors"].append(f"plan: {exc}")
                 break
             record["plan"] = plan.to_dict()
+            unknown = sorted(set(plan.discard) - set(bundle.items))
+            if unknown:
+                record["errors"].append(f"plan: cannot discard items outside context: {unknown}")
+                break
+            before = set(bundle.items)
             if plan.action == "answer":
+                if plan.discard:
+                    record["discarded"] = list(plan.discard)
+                    # Do not silently add unseen, previously skipped candidates on answer.
+                    kept = [i for i in bundle.items if i not in plan.discard]
+                    bundle, _, tokens = self.retriever.pack(kept)
                 break
 
             out_of_budget = False
@@ -139,7 +169,10 @@ class Planner:
                     except QueryError as exc:
                         record["errors"].append(f"{json.dumps(raw, ensure_ascii=False)}: {exc}")
                         continue
-                    key = json.dumps(query_to_dict(query), sort_keys=True)
+                    if guided and isinstance(query, About) and query.entity not in listed_ids:
+                        record["errors"].append(f"unlisted entity: {query.entity}")
+                        continue
+                    key = _lookup_key(query) if guided else query_key(query)
                     if key in seen_queries:
                         if not falling_back:
                             record["errors"].append(f"{key}: already run")
@@ -159,17 +192,31 @@ class Planner:
                     elif self.settings.direction_fallback and isinstance(query, About):
                         reversals.append(_reversed(raw, query))
                     for item in items:
-                        if item not in candidates:
+                        if item not in candidates and item not in discarded:
                             candidates.append(item)
                             record["new_items"].append(item)
                     for entity in entities:
                         if entity.id not in found_entities and entity.id not in bundle.graph:
                             found_entities[entity.id] = entity
                             record["new_entities"].append(entity.id)
-            if record["new_items"]:
+            if plan.discard and record["queries"]:
+                discarded.update(dict.fromkeys(plan.discard))
+                record["discarded"] = list(plan.discard)
+                candidates = [i for i in candidates if i not in discarded]
+            if record["new_items"] or record["discarded"]:
                 bundle, skipped, tokens = self.retriever.pack(candidates)
-            if out_of_budget or not (record["new_items"] or record["new_entities"]):
+            if out_of_budget or not record["queries"]:
                 break
+            progress = bool(record["new_items"] or record["new_entities"])
+            if guided:
+                # A skipped item or a discard alone is not progress.
+                now_listed = {e.id for e in self._entities(bundle, found_entities)}
+                progress = bool(
+                    set(bundle.items) - before or now_listed.intersection(record["new_entities"])
+                )
+            if not progress and (not guided or stalled):
+                break
+            stalled = not progress
 
         return Retrieval(
             question=question,
@@ -226,6 +273,20 @@ class Planner:
         listed = list(bundle.graph.entities)
         listed.extend(e for e in found.values() if e.id not in bundle.graph)
         return listed[: self.settings.max_entities]
+
+
+def _lookup_key(query: Search | About | Get) -> str:
+    """Compare equivalent guided requests without changing their execution order."""
+    if isinstance(query, Search):
+        words = sorted(terms(query.text)[:MAX_TERMS])
+        return json.dumps([query.op, words, sorted(set(query.kinds)), query.limit])
+    if isinstance(query, Get):
+        return json.dumps([query.op, sorted(set(query.ids))])
+    if query.predicate:
+        return json.dumps(
+            [query.op, query.entity, query.relation, query.predicate.strip().lower(), query.limit]
+        )
+    return query_key(query)
 
 
 def _reversed(raw: Any, query: About) -> dict[str, Any]:

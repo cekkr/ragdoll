@@ -246,6 +246,11 @@ def evaluate_records(
                 if retrieval is not None:
                     prediction["context_tokens"] = retrieval.context_tokens
                     prediction["planning_rounds"] = len(retrieval.rounds)
+                    discarded = [i for r in retrieval.rounds for i in r["discarded"]]
+                    prediction["discarded_items"] = discarded
+                    prediction["discarded_citations"] = [
+                        i for i in discarded if i in record.citations
+                    ]
                     prediction["retrieval_seconds"] = round(started - request_started, 3)
                     prediction["total_seconds"] = round(seconds + started - request_started, 3)
                 if mode == PLANNED and retrieval is not None:

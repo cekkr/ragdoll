@@ -223,3 +223,71 @@ def test_test_entities_of_earlier_batches_are_excluded(tmp_path, monkeypatch):
     settings = config(exclude_runs=["probe"]).synth
     assert held_out and synth.excluded_entities(settings) == held_out
     assert synth.excluded_entities(config().synth) == set()
+
+
+def test_guided_synthesis_replays_and_keeps_only_evidence(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from ragdoll.context import extract_citations
+    from ragdoll.planning import GUIDED_SYSTEM_PROMPT, parse_plan
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    cfg = replace(
+        config(
+            sources=["worlds", "kqapro"],
+            worlds_count=16,
+            kqapro_kb=str(KB),
+            kqapro_episodes=12,
+            min_hops=3,
+            max_hops=4,
+        ),
+        planning=PlanningConfig(guided=True, max_rounds=6),
+    )
+    directory, ok = synth.run(cfg, chat=standin)
+    assert ok
+    seen = set()
+    prefixes = {}
+    for split in ("train", "validation", "test"):
+        manifest, records = load_dataset(directory, split)
+        assert manifest["formats"]["planning"] == 2
+        for record in records:
+            trace = record.trace
+            assert trace.planning_format == 2
+            # Replay chooses the record's prompt even in a mixed dataset.
+            replay = replay_record(record, RetrievalConfig(token_budget=4096), PlanningConfig())
+            assert replay.ok, replay.problems
+            assert replay.final_items == record.gold_context().items == record.citations
+            assert trace.rounds[-1].action == "answer"
+            assert 4 <= len(trace.rounds) <= 6
+            if len(trace.rounds) == 6:
+                seen.add("pivot")
+                assert trace.rounds[0].queries[0].get("relation", "subject") == "subject"
+                assert trace.rounds[1].queries[0]["relation"] == "object"
+                assert trace.rounds[1].reply["discard"]
+            for step in replay.steps[:-1]:
+                assert step["messages"][0]["content"] == GUIDED_SYSTEM_PROMPT
+                prompt = step["messages"][1]["content"]
+                plan = parse_plan(step["target"])
+                assert plan.note
+                for item in (*extract_citations(plan.note), *plan.discard):
+                    assert f"[{item}]" in prompt
+                assert not set(plan.discard).intersection(record.citations)
+                for q in plan.queries:
+                    assert f"- {q['entity']}:" in prompt
+            assert "Discarded item ids" not in replay.steps[-1]["messages"][1]["content"]
+            # The missing, changed and plain answers become distinguishable only
+            # after the final lookup, including in the model's retrieval notes.
+            prefix = replay.steps[:-2]
+            assert prefixes.setdefault(record.provenance.params["episode"], prefix) == prefix
+            seen.add(record.provenance.params["variant"])
+    assert seen == {"absent", "plain", "counterfactual", "pivot"}
+
+
+def test_guided_goals_do_not_copy_teacher_leaks():
+    question = "When was the builder of Tarnwick Mill founded?"
+    goal = synth._lookup_goal(
+        question, "Was Oredale Foundry founded in 1842?", "founding year", True
+    )
+    assert "Oredale" not in goal and "1842" not in goal
+    step = "When was that builder founded?"
+    assert synth._lookup_goal(question, step, "founding year", True) == step

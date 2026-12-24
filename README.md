@@ -105,6 +105,13 @@ RAGDOLL_REFERENCE_GGUF="$PWD/thirds/ragdoll/best-qwen-3.5-fine-tuned/RAGdoll-Qwe
   .venv/bin/python -m ragdoll.engine.chat configs/toy-engine.toml
 ```
 
+### Guided planning
+
+[Generate and evaluate deeper query traces](docs/REASONING.md#guided-planning-and-evidence-selection)
+with short retrieval notes and request-local removal of irrelevant facts.
+To try the experimental protocol, append `--set planning.guided=true --set planning.max_rounds=6`
+to the chat command. The published model was trained on the original protocol, which remains the default.
+
 ### Develop and evaluate
 
 Local inference smoke test (installs llama-cpp-python, which compiles llama.cpp):
