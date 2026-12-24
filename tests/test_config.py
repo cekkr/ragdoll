@@ -194,7 +194,10 @@ DATASET = {"kg_path": "kg.json", "allowed_licences": ["MIT"]}
             {"name": "a", "kind": "dataset"},
             'kind "dataset" requires a [dataset] or [curate] section',
         ),
-        ({"name": "a", "kind": "eval"}, 'kind "eval" requires exactly one of [eval] and [judge]'),
+        (
+            {"name": "a", "kind": "eval"},
+            'kind "eval" requires exactly one of [eval], [judge] and [probe]',
+        ),
         (
             {"name": "a", "kind": "dataset", "dataset": {"kg_path": "x"}},
             "allowed_licences: required",
@@ -250,6 +253,55 @@ def test_invalid_sections(data, message):
     with pytest.raises(ConfigError) as info:
         run_config_from_dict(data)
     assert message in str(info.value)
+
+
+PROBE = {"train_run": "t"}
+
+
+@pytest.mark.parametrize(
+    ("probe", "message"),
+    [
+        ({**PROBE, "train_dir": "x"}, "at most one of train_dir and train_run"),
+        ({**PROBE, "slices": []}, "probe.slices must be a non-empty subset"),
+        ({**PROBE, "kinds": ["riddle"]}, "probe.kinds must be a non-empty subset"),
+        ({**PROBE, "step": 0}, "probe.step"),
+        ({**PROBE, "recent_share": 1.0}, "probe.recent_share"),
+        ({**PROBE, "graph_nodes": 10}, "probe.graph_nodes"),
+        ({**PROBE, "store": "neo4j"}, "probe.store"),
+        ({**PROBE, "cheetah_port": 0}, "probe.cheetah_port"),
+        ({**PROBE, "wording": "both"}, "needs wordings_dir or wordings_run"),
+        ({**PROBE, "wordings_run": "w"}, "plain takes none"),
+        ({**PROBE, "repeat_share": 2.0}, "probe.repeat_share"),
+    ],
+)
+def test_invalid_probe_sections(probe, message):
+    with pytest.raises(ConfigError) as info:
+        run_config_from_dict({"name": "a", "kind": "eval", "probe": probe})
+    assert message in str(info.value)
+
+
+def test_probe_stands_alone_or_next_to_checkpoint_scoring():
+    evaluation = {"dataset_run": "d", "split": "validation"}
+    for sections in ({"probe": PROBE}, {"probe": {}, "eval": evaluation}):
+        assert run_config_from_dict({"name": "a", "kind": "eval", **sections}).probe is not None
+    worded = {**PROBE, "wording": "both", "wordings_run": "w"}
+    config = run_config_from_dict({"name": "a", "kind": "eval", "probe": worded})
+    assert config.probe.wording == "both" and not config.probe.repeats
+    with pytest.raises(ConfigError, match="exactly one"):
+        run_config_from_dict(
+            {"name": "a", "kind": "eval", "probe": PROBE, "judge": {"eval_run": "e"}}
+        )
+    with pytest.raises(ConfigError, match='needs kind = "eval"'):
+        run_config_from_dict({"name": "a", "kind": "smoke", "probe": PROBE})
+    with pytest.raises(ConfigError, match="exactly one of"):
+        run_config_from_dict(
+            {
+                "name": "a",
+                "kind": "teacher",
+                "teacher": {"dataset_run": "d"},
+                "wordings": {"dataset_run": "d"},
+            }
+        )
 
 
 def test_configs_dir_examples_load():

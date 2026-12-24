@@ -1,0 +1,33 @@
+# Self-checking questions about what a training run had learned by the step it exported:
+# old facts, recently taught ones and unseen ones, asked through one cheetah graph.
+#   .venv/bin/python -m ragdoll.finetune.probe configs/probe-learned.toml \
+#     --set probe.train_dir=runs/finetune/<UTC>-agentic-3x-train
+# Without a model: --set probe.store_only=true
+# The same questions for another model: --set probe.repeat_dir=runs/eval/<UTC>-probe-learned
+#   --set inference.gguf_path=<file>
+# Guide: docs/VALIDATION.md
+schema_version = 1
+name = "probe-learned"
+kind = "eval"
+seed = 11
+
+[inference]
+n_ctx = 16384
+max_tokens = 512
+temperature = 0.0
+enable_thinking = false
+gpu_when_free = false
+# gguf_run = "agentic-3x-export"   # the exported model of the training run
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5
+
+[probe]
+train_run = "agentic-3x-train"
+per_slice = 12
+recent_share = 0.2
+graph_nodes = 2000
+store = "cheetah"

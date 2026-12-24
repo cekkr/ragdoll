@@ -21,7 +21,8 @@ Sections: ``[inference]``, ``[retrieval]``, ``[planning]`` and ``[serve]``
 ``[dataset]`` or ``[curate]`` (one of them for ``kind = "dataset"``: build a
 dataset, or patch an existing one), ``[eval]`` (required for ``kind = "eval"``),
 ``[engine]`` (required for ``kind = "engine"`` and for the ``retrieved``
-evaluation mode), ``[render]`` (``kind = "finetune"``: render training
+evaluation mode), ``[probe]`` (``kind = "eval"``: self-checking questions about what a
+training run has learned, ragdoll.finetune.probe), ``[render]`` (``kind = "finetune"``: render training
 conversations, ragdoll.finetune.traces). TOML arrays become tuples; arrays of tables
 (``[[dataset.imports]]``) become tuples of sections.
 
@@ -327,6 +328,12 @@ class DatasetConfig:
         )
 
 
+#: Probe kinds ``ragdoll.probes`` composes, and what ``[probe]`` compares.
+PROBE_KINDS = ("chain", "compare", "link", "bridge", "holders", "profile", "values")
+PROBE_SLICES = ("old", "new", "unseen")
+PROBE_WORDINGS = ("plain", "indirect", "both")
+
+
 @dataclass(frozen=True)
 class SelectConfig:
     """A stratified subset taken after patching (``ragdoll.dataset.select``)."""
@@ -376,6 +383,39 @@ class TeacherConfig:
         _check(1 <= self.attempts <= 5, "teacher.attempts must be in 1..5")
         _check(0 <= self.retry_temperature <= 2, "teacher.retry_temperature must be in [0, 2]")
         _check(self.limit is None or self.limit > 0, "teacher.limit must be > 0")
+
+
+@dataclass(frozen=True)
+class WordingsConfig:
+    """Supervisor-written wordings of probe questions (``ragdoll.dataset.probes``)."""
+
+    dataset_dir: Path | None = None
+    dataset_run: str | None = None
+    #: Splits whose graphs the probes come from; never ``test``.
+    splits: tuple[str, ...] = ("train", "validation")
+    kinds: tuple[str, ...] = PROBE_KINDS
+    #: Probes to word, spread over splits, sources and kinds.
+    count: int = 200
+    #: Attempts per probe: greedy first, then sampled at ``retry_temperature``.
+    attempts: int = 2
+    retry_temperature: float = 0.7
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.dataset_dir is None) != (self.dataset_run is None),
+            "wordings: set exactly one of dataset_dir and dataset_run",
+        )
+        _check(
+            bool(self.splits) and set(self.splits) <= {"train", "validation"},
+            'wordings.splits must be "train" and/or "validation" (never test)',
+        )
+        _check(
+            bool(self.kinds) and set(self.kinds) <= set(PROBE_KINDS),
+            f"wordings.kinds must be a subset of {PROBE_KINDS}",
+        )
+        _check(1 <= self.count <= 100_000, "wordings.count must be in [1, 100000]")
+        _check(1 <= self.attempts <= 5, "wordings.attempts must be in 1..5")
+        _check(0 <= self.retry_temperature <= 2, "wordings.retry_temperature must be in [0, 2]")
 
 
 #: Knowledge sources :class:`SynthConfig` draws chains from.
@@ -981,6 +1021,84 @@ class EvalConfig:
 
 
 @dataclass(frozen=True)
+class ProbeConfig:
+    """Self-checking questions about what a training run has learned (ragdoll.finetune.probe)."""
+
+    #: Training run directory whose history is probed; exclusive with train_run. In a
+    #: checkpoint-scoring config neither is set: the run being trained is probed.
+    train_dir: Path | None = None
+    #: Name of a finetune run; its latest run directory is used.
+    train_run: str | None = None
+    #: Optimizer step of the probed model (default: the step the run exported).
+    step: int | None = None
+    #: Local copies of SFT exports, datasets or runs recorded on another machine.
+    copies: tuple[Path, ...] = ()
+    slices: tuple[str, ...] = PROBE_SLICES
+    kinds: tuple[str, ...] = PROBE_KINDS
+    #: Probes per slice.
+    per_slice: int = 12
+    #: The last share of the steps counts as recent: ``new`` was first taught in it,
+    #: ``old`` was last taught before it.
+    recent_share: float = 0.2
+    #: Facts, entities and sources in the shared graph, probes and background together.
+    graph_nodes: int = 2000
+    store: str = "cheetah"
+    #: Port of a running local server; its ``ragdoll_probe`` database is overwritten.
+    cheetah_port: int | None = None
+    #: Check the graph store only; no model is loaded.
+    store_only: bool = False
+    #: Also ask every probe without the graph.
+    closed_book: bool = False
+    #: ``indirect`` and ``both`` need wordings from ``ragdoll.dataset.probes``.
+    wording: str = "plain"
+    wordings_dir: Path | None = None
+    wordings_run: str | None = None
+    #: Ask exactly the probes of this earlier probe run, on its graph.
+    repeat_dir: Path | None = None
+    repeat_run: str | None = None
+    #: Checkpoint scoring: share of the probes taken from the previous scoring.
+    repeat_share: float = 0.25
+
+    def __post_init__(self) -> None:
+        for first, second in (
+            ("train_dir", "train_run"),
+            ("wordings_dir", "wordings_run"),
+            ("repeat_dir", "repeat_run"),
+        ):
+            _check(
+                getattr(self, first) is None or getattr(self, second) is None,
+                f"probe: set at most one of {first} and {second}",
+            )
+        for name, known in (("slices", PROBE_SLICES), ("kinds", PROBE_KINDS)):
+            chosen = getattr(self, name)
+            _check(
+                bool(chosen) and set(chosen) <= set(known) and len(set(chosen)) == len(chosen),
+                f"probe.{name} must be a non-empty subset of {known}",
+            )
+        _check(self.step is None or self.step >= 1, "probe.step must be >= 1")
+        _check(1 <= self.per_slice <= 1000, "probe.per_slice must be in [1, 1000]")
+        _check(0 < self.recent_share < 1, "probe.recent_share must be in (0, 1)")
+        _check(50 <= self.graph_nodes <= 20_000, "probe.graph_nodes must be in [50, 20000]")
+        _check(self.store in STORE_BACKENDS, f"probe.store must be one of {STORE_BACKENDS}")
+        _check(
+            self.cheetah_port is None or 1 <= self.cheetah_port <= 65535,
+            "probe.cheetah_port must be in [1, 65535]",
+        )
+        _check(self.wording in PROBE_WORDINGS, f"probe.wording must be one of {PROBE_WORDINGS}")
+        _check(
+            self.repeats
+            or (self.wording == "plain") != bool(self.wordings_dir or self.wordings_run),
+            "probe.wording indirect or both needs wordings_dir or wordings_run, plain takes none",
+        )
+        _check(0 <= self.repeat_share <= 1, "probe.repeat_share must be in [0, 1]")
+
+    @property
+    def repeats(self) -> bool:
+        """Whether the probes come from an earlier run."""
+        return self.repeat_dir is not None or self.repeat_run is not None
+
+
+@dataclass(frozen=True)
 class JudgeConfig:
     """Grading the answers of an evaluation run with a judge model (ragdoll.finetune.judge)."""
 
@@ -1246,11 +1364,13 @@ class RunConfig:
     curate: CurateConfig | None = None
     eval: EvalConfig | None = None
     judge: JudgeConfig | None = None
+    probe: ProbeConfig | None = None
     engine: EngineConfig | None = None
     learning: LearningConfig | None = None
     render: RenderConfig | None = None
     teacher: TeacherConfig | None = None
     synth: SynthConfig | None = None
+    wordings: WordingsConfig | None = None
     grounding: GroundingConfig = field(default_factory=GroundingConfig)
     pitfalls: PitfallConfig = field(default_factory=PitfallConfig)
     sft: SftConfig | None = None
@@ -1294,17 +1414,22 @@ class RunConfig:
         )
 
         _check(
-            self.kind != "eval" or (self.eval is None) != (self.judge is None),
-            'kind "eval" requires exactly one of [eval] and [judge]',
+            self.kind != "eval"
+            or (self.judge is None) == (self.eval is not None or self.probe is not None),
+            'kind "eval" requires exactly one of [eval], [judge] and [probe] '
+            "([probe] may stand next to [eval] for checkpoint scoring)",
         )
+        _check(self.probe is None or self.kind == "eval", '[probe] needs kind = "eval"')
         _check(self.judge is None or self.kind == "eval", '[judge] needs kind = "eval"')
         _check(
-            self.kind != "teacher" or (self.teacher is None) != (self.synth is None),
-            'kind "teacher" requires exactly one of [teacher] and [synth]',
+            self.kind != "teacher"
+            or sum(s is not None for s in (self.teacher, self.synth, self.wordings)) == 1,
+            'kind "teacher" requires exactly one of [teacher], [synth] and [wordings]',
         )
         _check(
-            (self.teacher is None and self.synth is None) or self.kind == "teacher",
-            '[teacher] and [synth] need kind = "teacher"',
+            (self.teacher is None and self.synth is None and self.wordings is None)
+            or self.kind == "teacher",
+            '[teacher], [synth] and [wordings] need kind = "teacher"',
         )
         _check(
             self.synth is None or self.synth.max_facts <= self.planning.query_limit,

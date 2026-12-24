@@ -3,6 +3,10 @@
 With ``[eval] pool`` each checkpoint gets the next random draw of ``limit``
 traces from a fixed pool (:mod:`ragdoll.finetune.validation`); without it every
 checkpoint is scored on the same ``limit`` traces.
+
+A ``[probe]`` section in the same config also asks every scored checkpoint
+self-checking questions about what training had taught it by then
+(:mod:`ragdoll.finetune.probe`).
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.dataset_files import load_dataset, resolve_dataset
-from ragdoll.finetune import evaluate, validation
+from ragdoll.finetune import evaluate, probe, validation
 from ragdoll.finetune.metrics import intervals
 from ragdoll.finetune.train import ADAPTER_DIR, CHECKPOINT, TRAIN_REPORT
 from ragdoll.records import Record
@@ -110,7 +114,8 @@ def score(
     """Generate gold-context and planned answers from a checkpoint adapter.
 
     ``draw`` is the number of this training run's earlier scorings; it selects
-    the random draw when ``[eval] pool`` is set.
+    the random draw when ``[eval] pool`` is set. With ``[probe]`` the same loaded
+    model then answers probes, some of them taken from the scoring before.
     """
     settings = scoring_settings(config)
     assert settings.limit is not None
@@ -173,13 +178,19 @@ def score(
                 on_prediction=keep,
             )
             device = model.placement.to_dict()
+            seconds = round(time.monotonic() - started, 1)
+            probed = None
+            if config.probe is not None:
+                probed = probe.probe_checkpoint(
+                    config, train_run, step, model, previous_probes(train_run)
+                )
         run_dir = create_run_dir(config)
         report = {
             "checkpoint_step": step,
             "checkpoint_mtime_ns": saved,
             "checkpoint_utc": datetime.fromtimestamp(saved / 1e9, UTC).isoformat(),
             "scored_utc": datetime.now(UTC).isoformat(),
-            "seconds": round(time.monotonic() - started, 1),
+            "seconds": seconds,
             "train_run": str(train_run),
             "base_model_dir": str(base),
             "device": device,
@@ -216,7 +227,16 @@ def score(
             "sample": drawn,
             "intervals": report["intervals"],
             "metrics": {mode: groups["all"] for mode, groups in metrics.items()},
+            **({"probes": probed} if probed is not None else {}),
         }
+
+
+def previous_probes(train_run: Path) -> Path | None:
+    """The probe run of this training's latest scoring that has one."""
+    log = train_run / SCORES_FILE
+    rows = [json.loads(row) for row in log.read_text().splitlines()] if log.is_file() else []
+    runs = [row["probes"]["dir"] for row in rows if row.get("probes", {}).get("dir")]
+    return Path(runs[-1]) if runs else None
 
 
 def watch(

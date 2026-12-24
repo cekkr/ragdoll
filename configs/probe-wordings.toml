@@ -1,0 +1,20 @@
+# A supervisor model words probe questions indirectly, before they are asked.
+#   .venv/bin/python -m ragdoll.dataset.probes configs/probe-wordings.toml
+# Then: ragdoll.finetune.probe with --set probe.wording=both
+#   --set probe.wordings_run=probe-wordings
+# Guide: docs/VALIDATION.md
+schema_version = 1
+name = "probe-wordings"
+kind = "teacher"
+seed = 11
+
+[inference]
+n_ctx = 8192
+temperature = 0.0
+enable_thinking = false
+
+[wordings]
+dataset_run = "agentic-3x"
+splits = ["train", "validation"]
+count = 200
+attempts = 2

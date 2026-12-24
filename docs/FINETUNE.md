@@ -2169,6 +2169,11 @@ F16 GGUF and attaches them to the quantized reference GGUF for generation.
 These scores track the adapter during training. Release comparisons still
 use a merged, quantized export and the held-out test sets.
 
+To also ask each checkpoint what it has learned and kept so far, use
+[`configs/agentic-probed-checkpoint-eval.toml`](../configs/agentic-probed-checkpoint-eval.toml).
+Its `[probe]` section adds questions that code can check, about old, new and unseen
+facts ([guide](VALIDATION.md)).
+
 ### Random validation draws
 
 The 72-hour run was scored on the same 32 traces every time. Only 24 were

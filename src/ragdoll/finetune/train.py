@@ -745,6 +745,20 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         init_adapter = initial_adapter(settings)
     if init_adapter is not None:
         common["init_adapter"] = str(init_adapter)
+    if not check:
+        from ragdoll.finetune.exposure import write_training_data
+
+        write_training_data(
+            run_dir,
+            config,
+            sft_dir,
+            common["dataset_version"],
+            resume_step=len(previous_rows),
+            previous=None
+            if checkpoint is None
+            else {key: checkpoint["identity"].get(key) for key in ("sft_dir", "dataset_version")},
+            init_adapter=init_adapter,
+        )
     if not check and settings.resume_from is None:
         common["cheetah"] = reset_training_database(settings.cheetah_port, run_dir)
         print(json.dumps({"cheetah": common["cheetah"]}), flush=True)

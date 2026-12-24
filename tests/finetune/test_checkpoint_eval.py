@@ -148,3 +148,75 @@ def test_managed_scorer_sets_deadline_device_and_cleans_up(tmp_path, monkeypatch
     assert saved == [tmp_path / checkpoint_eval.CHECKPOINT_PEFT_CONFIG]
     assert (tmp_path / checkpoint_eval.SCORING_LOG).is_file()
     assert not list(tmp_path.glob("ragdoll-score-worker-*"))
+
+
+def test_scoring_also_probes_the_checkpoint(tmp_path, monkeypatch, export_sft, fake_train_run):
+    """One loaded model answers the traces, then the probes, whose run the log names."""
+    from ragdoll import paths
+    from ragdoll.config import run_config_from_dict
+    from ragdoll.finetune import exposure, probe
+
+    sft_dir, version = export_sft("one", 1, 12)
+    dataset_dir = json.loads((sft_dir / "sft.json").read_text())["dataset_dir"]
+    train_run = fake_train_run("t", sft_dir, version)
+    base = {"base_model_dir": str(tmp_path)}
+    (train_run / checkpoint_eval.RUN_RECORD_FILE).write_text(
+        json.dumps({"config": {"train": base}})
+    )
+    config = run_config_from_dict(
+        {
+            "name": "score",
+            "kind": "eval",
+            "eval": {
+                "dataset_dir": dataset_dir,
+                "split": "validation",
+                "modes": ["with_context"],
+                "limit": 2,
+            },
+            "probe": {"store": "memory", "per_slice": 2},
+        }
+    )
+    loaded = []
+
+    class Model:
+        placement = SimpleNamespace(to_dict=lambda: {"device": "cpu"})
+
+        def __init__(self, inference, *, seed, adapter_path):
+            loaded.append(adapter_path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        count_tokens = staticmethod(len)
+
+        def chat(self, messages, *, grammar=None, **settings):
+            return SimpleNamespace(
+                text="{}" if grammar else "I do not know.",
+                reasoning=None,
+                prompt="",
+                prompt_tokens=1,
+                completion_tokens=1,
+                finish_reason="stop",
+                mean_logprob=None,
+                min_logprob=None,
+            )
+
+    monkeypatch.setattr(checkpoint_eval, "GGUFModel", Model)
+    converter = SimpleNamespace(run=lambda *args, **kwargs: None)
+    monkeypatch.setattr(checkpoint_eval, "subprocess", converter)
+    monkeypatch.setattr(checkpoint_eval, "checkpoint_adapter", lambda *args: (10, 5, tmp_path))
+    entry = checkpoint_eval.score(config, train_run, 0, scratch=tmp_path)
+    assert len(loaded) == 1 and entry["checkpoint_step"] == 10
+    probed = entry["probes"]
+    assert probed["store_ok"] and "error" not in probed
+    metrics = json.loads((paths.Path(probed["dir"]) / probe.PROBE_METRICS_FILE).read_text())
+    assert metrics["selection"]["step"] == 10
+    assert metrics["metrics"]["plain"]["all"]["causes"].keys() == {"format"}
+    assert exposure.history(train_run, 10).spans[0].last == 10
+
+    # Without the section nothing changes for existing configs.
+    plain = checkpoint_eval.dataclasses.replace(config, probe=None, name="plain")
+    assert "probes" not in checkpoint_eval.score(plain, train_run, 0, scratch=tmp_path)

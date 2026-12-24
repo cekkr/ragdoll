@@ -22,6 +22,7 @@ from ragdoll import paths
 from ragdoll.config import run_config_from_dict
 from ragdoll.finetune import train
 from ragdoll.finetune.export import merge
+from ragdoll.finetune.exposure import TRAIN_DATA, read_training_data
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, TEMPLATE_FILE, sft_file
 
 WORDS = [
@@ -205,6 +206,10 @@ def test_train_reduces_loss_saves_adapter_and_merges(setup, tmp_path):
     assert report["parity"]["mismatches"] == [] and report["lora"]["modules"] > 0
     assert report["parity"]["template"] == {"compared": 0, "differ": []}  # no messages kept
     assert (run_dir / train.ADAPTER_DIR / "adapter_config.json").is_file()
+    recorded = read_training_data(run_dir)  # which data fed which steps, for probes
+    assert [Path(s["sft_dir"]) for s in recorded["segments"]] == [sft_dir]
+    (run_dir / TRAIN_DATA).unlink()
+    assert read_training_data(run_dir) == recorded  # train.json of an older run says the same
 
     merged = merge(base, run_dir / train.ADAPTER_DIR, "TEMPLATE", tmp_path / "merged")
     assert (merged / "chat_template.jinja").read_text() == "TEMPLATE"
@@ -226,6 +231,7 @@ def test_check_mode_and_parity_failure(setup, tmp_path, resets):
     check = json.loads((run_dir / train.CHECK_REPORT).read_text())
     assert ok and check["ok"] and check["estimated_hours"] >= 0
     assert not (run_dir / train.ADAPTER_DIR).exists()
+    assert not (run_dir / TRAIN_DATA).exists()
 
     bad = tiny_sft(tmp_path / "sft-bad", tokenizer, parity_ok=False)
     run_dir, ok = train.run(config(tmp_path, bad, base, name="bad", max_steps=1))
@@ -375,6 +381,10 @@ def test_resume_with_new_learning_rate_and_data(setup, tmp_path, monkeypatch):
     final = json.loads((third / train.TRAIN_REPORT).read_text())
     assert final["dataset_version"] == "new"
     assert final["best_validation_loss"] == min(r["validation_loss"] for r in rows[1::2])
+    # Both later runs know that the first three steps came from the old data.
+    for resumed in (second, third):
+        segments = read_training_data(resumed)["segments"]
+        assert [(Path(s["sft_dir"]), s["after_step"]) for s in segments] == [(old, 0), (new, 3)]
 
 
 def test_opt_in_scoring_wraps_optimizer_and_shuts_down(setup, tmp_path, monkeypatch):
@@ -526,6 +536,9 @@ def test_warm_start_from_another_runs_adapter(setup, tmp_path, resets):
     cold = [json.loads(line) for line in (first / train.TRAIN_LOG).read_text().splitlines()]
     log = [json.loads(line) for line in (warm / train.TRAIN_LOG).read_text().splitlines()]
     assert log[0]["loss"] < cold[0]["loss"]  # starts from the trained adapter
+    best = json.loads((first / train.TRAIN_REPORT).read_text())["best_step"]
+    started = {"adapter": str(first / train.ADAPTER_DIR), "step": best}
+    assert read_training_data(warm)["warm_start"] == started
     named, ok = train.run(
         config(tmp_path, sft_dir, base, name="named", max_steps=1, init_run="first")
     )

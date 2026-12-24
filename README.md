@@ -137,6 +137,15 @@ memory; see [docs/DATASETS.md](docs/DATASETS.md), including how agents improve t
 .venv/bin/python -m ragdoll.dataset.curate configs/worlds-curate.toml   # apply patch files -> new version
 ```
 
+Probes (what did the model learn, and did it keep it? short questions with JSON answers
+that code checks against the graph, see [docs/VALIDATION.md](docs/VALIDATION.md); needs a
+finished or running training run):
+
+```bash
+.venv/bin/python -m ragdoll.finetune.probe configs/probe-learned.toml --set probe.store_only=true  # the graph store alone
+.venv/bin/python -m ragdoll.finetune.probe configs/probe-learned.toml                              # and the model
+```
+
 Fine-tuning on the release `agentic-1k-v3`, on a ROCm or CUDA machine (token-exact
 training data → LoRA → GGUF → comparison with the unmodified model; full runbook
 in [docs/FINETUNE.md](docs/FINETUNE.md)):

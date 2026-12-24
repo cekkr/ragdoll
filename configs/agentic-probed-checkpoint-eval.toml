@@ -1,0 +1,33 @@
+# agentic-checkpoint-eval.toml plus self-checking probes: every scored checkpoint is also
+# asked about what the run had taught by that step (old, new and unseen facts), and a part
+# of the questions of the scoring before is asked again to see what was lost since.
+#   --set train.checkpoint_eval.config=configs/agentic-probed-checkpoint-eval.toml
+# Guide: docs/VALIDATION.md
+name = "agentic-checkpoint-eval"
+kind = "eval"
+seed = 11
+
+[inference]
+gpu_when_free = true
+n_threads = 8
+max_tokens = 256
+
+[eval]
+dataset_run = "agentic-long"
+split = "validation"
+modes = ["with_context", "planned"]
+limit = 50
+pool = 500
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5
+
+[probe]
+per_slice = 7
+recent_share = 0.2
+repeat_share = 0.25
+graph_nodes = 2000
+store = "cheetah"

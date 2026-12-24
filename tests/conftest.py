@@ -102,3 +102,79 @@ def citing_chat():
         return Completion(text, None, text, prompt, len(prompt) // 4, 5, "stop", -0.1, -0.5)
 
     return chat
+
+
+@pytest.fixture
+def export_sft(tmp_path, monkeypatch):
+    """``export_sft(name, seed)``: a small worlds dataset under a private runs directory and
+    an SFT export of it with one plan and one answer row per trace; ``(directory, version)``."""
+    import json
+
+    from ragdoll import paths
+    from ragdoll.config import run_config_from_dict
+    from ragdoll.dataset import build
+    from ragdoll.finetune import sft
+    from ragdoll.records import read_records, split_path
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+
+    def export(name, seed, worlds=6):
+        config = run_config_from_dict(
+            {
+                "name": name,
+                "kind": "dataset",
+                "seed": seed,
+                "dataset": {
+                    "allowed_licences": ["Apache-2.0"],
+                    "worlds": {"count": worlds, "start_index": seed * 100, "questions": 1},
+                },
+            }
+        )
+        dataset_dir, ok = build.build(config)
+        assert ok
+        version = json.loads((dataset_dir / "manifest.json").read_text())["dataset_version"]
+        sft_dir = tmp_path / "runs" / "finetune" / f"{name}-sft"
+        sft_dir.mkdir(parents=True)
+        rows = [
+            {"record": r.id, "step": step, "kind": kind, "prompt_ids": [1], "completion_ids": [2]}
+            for r in read_records(split_path(dataset_dir, "train"))
+            if r.trace is not None
+            for step, kind in enumerate(("plan", "answer"))
+        ]
+        text = "".join(json.dumps(row) + "\n" for row in rows)
+        (sft_dir / sft.sft_file("train")).write_text(text)
+        report = {
+            "version": sft.SFT_VERSION,
+            "splits": ["train"],
+            "dataset_dir": str(dataset_dir),
+            "dataset_version": version,
+        }
+        (sft_dir / sft.SFT_REPORT).write_text(json.dumps(report))
+        return sft_dir, version
+
+    return export
+
+
+@pytest.fixture
+def fake_train_run(tmp_path):
+    """``fake_train_run(name, sft_dir, version, **report)``: a finished run's ``train.json``."""
+    import json
+
+    from ragdoll.finetune.train import TRAIN_REPORT
+
+    def make(name, sft_dir, version, **report):
+        run = tmp_path / "runs" / "finetune" / name
+        run.mkdir(parents=True)
+        data = {
+            "sft_dir": str(sft_dir),
+            "dataset_version": version,
+            "seed": 3,
+            "steps": 20,
+            "best_step": 10,
+            "settings": {"grad_accumulation": 4},
+            **report,
+        }
+        (run / TRAIN_REPORT).write_text(json.dumps(data))
+        return run
+
+    return make
