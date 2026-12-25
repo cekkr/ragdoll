@@ -1,0 +1,19 @@
+# The next version's data, step 1: agentic-long plus MuSiQue traces whose first search missed
+# and that search again (configs/musique-retry-*.toml), aimed at answers built on a step that
+# was never looked up. The base's records and the v3 test split stay byte-identical.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-next-retry.toml
+name = "agentic-next-retry"
+kind = "dataset"
+seed = 37
+
+[curate]
+base_run = "agentic-long"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+
+[curate.expand]
+pool_run = "musique-retry-pool"
+pool_version = "8bdd9d6db96230f1"
+train_records = 1000
+validation_records = 80
+patterns = ["decomposed"]
+lineage = ["retry."]

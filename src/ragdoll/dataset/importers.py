@@ -76,8 +76,9 @@ from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change (9: adds opc-sft;
-#: MuSiQue and KQA Pro output unchanged).
-GENERATOR_VERSION = "9"
+#: 10: MuSiQue records list the source's other accepted answers in
+#: ``provenance.params.answer_aliases``; questions, answers and traces unchanged).
+GENERATOR_VERSION = "10"
 
 
 class ImportFailed(ValueError):
@@ -254,6 +255,26 @@ def _musique_groups(path: Path) -> dict[str, str]:
     return {example[2:]: f"musique-{slug(names[find(example)])}" for example in ids}
 
 
+def _aliases(answer: str, aliases: Iterable[str], elsewhere: Sequence[str]) -> list[str]:
+    """MuSiQue's other accepted answers that can only mean the answer.
+
+    An alias needs two characters and a capital letter or a digit ("uni" and "bio" match
+    unrelated words), and must not occur in ``elsewhere``, the question and the earlier
+    steps' answers: stopping at an earlier step is a wrong answer.
+    """
+    kept = set()
+    for alias in aliases:
+        word = re.compile(rf"(?<!\w){re.escape(alias)}(?!\w)", re.IGNORECASE)
+        if (
+            len(alias) > 1
+            and alias.lower() != answer.lower()
+            and re.search(r"[A-Z0-9]", alias)
+            and not any(word.search(text) for text in elsewhere)
+        ):
+            kept.add(alias)
+    return sorted(kept)
+
+
 def _musique_record(
     data: Mapping[str, Any], licence: str, counterfactual: bool, group: str
 ) -> tuple[Record | None, str]:
@@ -270,6 +291,8 @@ def _musique_record(
     supports = [s.get("paragraph_support_idx") for s in steps]
     if answerable and any(s is None or int(s) not in texts for s in supports):
         return None, "skipped_missing_support"
+    if any(int(n) > i for i, q in enumerate(step_questions) for n in _HASH_RE.findall(q)):
+        return None, "skipped_bad_reference"  # "#4" in a step that has no fourth before it
 
     substitutions: dict[str, str] = {}
     if counterfactual:
@@ -288,6 +311,8 @@ def _musique_record(
         question, answer = sub(question), sub(answer)
         step_questions = [sub(q) for q in step_questions]
         step_answers = [sub(a) for a in step_answers]
+        # An alias no substitution touches is the real name: it must not count as right.
+        aliases = [renamed for a in aliases if (renamed := sub(a)) != a]
         if texts == before:
             return None, "skipped_no_names"  # no paragraph names them: not counterfactual
         if answerable and any(
@@ -337,6 +362,7 @@ def _musique_record(
     else:
         citations, reply, keys = (), NOT_IN_CONTEXT, ()
 
+    kept = _aliases(answer, aliases, [question, *step_answers[:-1]]) if answerable else []
     lineage: tuple[Mapping[str, Any], ...] = ()
     if counterfactual:
         lineage = (
@@ -365,6 +391,7 @@ def _musique_record(
                 "format": "musique",
                 "counterfactual": counterfactual,
                 **({"substitutions": substitutions} if substitutions else {}),
+                **({"answer_aliases": kept} if kept else {}),
             },
             lineage=lineage,
         ),

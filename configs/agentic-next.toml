@@ -1,0 +1,20 @@
+# The next version's data, step 2: plus fictional questions for two attributes of one entity,
+# often with only one recorded: give it and name the gap, never invent the other.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/agentic-next.toml
+name = "agentic-next"
+kind = "dataset"
+seed = 11
+
+[curate]
+base_run = "agentic-next-retry"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0"]
+worlds_validation_fraction = 0.12
+
+[curate.worlds]
+start_index = 30000
+count = 300
+entities = 32
+patterns = ["profile"]
+questions = 3
+distractors = 4
+matched_distractors = true

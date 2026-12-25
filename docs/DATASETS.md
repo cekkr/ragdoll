@@ -195,6 +195,29 @@ entity. The curator adds 774 traces to training and 126 to validation, grouped
 by fresh worlds, and keeps the v3 test file byte-identical. SFT export replays
 each trace through the runtime planner before tokenization.
 
+### Data aimed at measured mistakes
+
+[`agentic-next.toml`](../configs/agentic-next.toml) adds two kinds of code-generated examples to
+`agentic-long`, chosen from the mistakes of the [2026-12-25 checks](FINETUNE.md#full-pass-over-the-data-2026-12-25).
+All of those checks used validation data.
+
+- **Search again.** MuSiQue answers often went wrong because one step was never found. A MuSiQue
+  search that misses its paragraph used to be dropped, which removed mostly the hard questions.
+  With `[render] retry_searches` the missed search stays in the trace, expecting nothing, and a
+  second search asks with only the names of the question (`retry_rounds`). No other words are
+  added, and a question without a name is still dropped. On the whole MuSiQue train file this
+  recovers 2,170 of 6,808 traces that pruning cannot repair ([`musique-retry-*.toml`](../configs/musique-retry-dataset.toml)).
+  `[curate.expand] lineage = ["retry."]` picks 1,000 of them for training and 80 for validation:
+  almost half have three or four steps.
+- **Partly recorded.** Both models invented values for attributes the graph lacks. The world
+  pattern `profile` asks for two attributes of one entity. In about two of three questions the
+  graph records only one. The answer gives it and says `No fact gives the …` for the other. The
+  other third is complete, so a gap is never assumed. It adds 804 training and 96 validation traces.
+
+The result is dataset `acf70d9a81b31e6e`: 9,854 train, 1,544 validation and the unchanged 200 v3
+test records. No training group occurs in the validation split of `agentic-long`, so that split's
+500-question pool still compares old and new models.
+
 ## Next sources (not implemented)
 
 Ordered plan and source references with licence status: [`DATASETS_NEXT.md`](DATASETS_NEXT.md).

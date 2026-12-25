@@ -1,0 +1,25 @@
+# The whole MuSiQue train file, plain and counterfactual: the candidate pool for traces that
+# search again after a search that missed (configs/agentic-next-retry.toml). Same seed as
+# agentic-mix.toml, so a leakage group keeps its split. No test records.
+# Needs the MuSiQue files under thirds/datasets/musique/ (docs/DATASETS_NEXT.md).
+# Run: .venv/bin/python -m ragdoll.dataset.build configs/musique-retry-dataset.toml
+name = "musique-retry-dataset"
+kind = "dataset"
+seed = 11
+
+[dataset]
+allowed_licences = ["CC-BY-SA-4.0"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_train.jsonl"
+splits = ["train", "validation"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_train.jsonl"
+counterfactual = true
+splits = ["train", "validation"]
+
+[planning]
+max_rounds = 5

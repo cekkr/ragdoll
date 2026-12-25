@@ -241,3 +241,20 @@ def test_short_forms_are_renamed_unless_another_name_uses_them():
     assert "Union" not in _counterfactual_names("x", ["European Union"], paragraphs=other)
     never_alone = ["Orange County lies south of Los Angeles."]
     assert "County" not in _counterfactual_names("x", ["Orange County"], paragraphs=never_alone)
+
+
+def test_aliases_are_kept_only_when_they_can_only_mean_the_answer():
+    from ragdoll.dataset.importers import _aliases
+
+    question, step = "Who led the Halvor Union?", "Orrin Lake"
+    listed = ["Vale", "uni", "V", "MARA VALE", "Orrin Lake", "Halvor Union", "M. Vale"]
+    assert _aliases("Mara Vale", listed, [question, step]) == ["M. Vale", "Vale"]
+
+
+def test_a_step_that_refers_to_no_earlier_answer_is_skipped(tmp_path):
+    first = json.loads(SAMPLE.read_text(encoding="utf-8").splitlines()[0])
+    first["question_decomposition"][0]["question"] = "Who built #4?"
+    path = tmp_path / "bad.jsonl"
+    path.write_text(json.dumps(first) + "\n")
+    records, stats = import_records(ImportConfig(format="musique", path=path))
+    assert records == [] and stats["outcomes"] == {"skipped_bad_reference": 1}

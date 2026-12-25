@@ -1,0 +1,10 @@
+# Apply the repairs and drops of musique-retry-render: the validated pool of
+# configs/agentic-next-retry.toml.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/musique-retry-curate.toml
+name = "musique-retry-pool"
+kind = "dataset"
+
+[curate]
+base_run = "musique-retry-dataset"
+render_run = "musique-retry-render"
+allowed_licences = ["CC-BY-SA-4.0"]

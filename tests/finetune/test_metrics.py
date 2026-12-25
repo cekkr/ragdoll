@@ -260,3 +260,37 @@ def test_code_answers_are_run_against_every_test_and_checked_for_known_mistakes(
         )
     )
     assert score_code(other, wrong, execute=True, catalogue=catalogue) == ({}, {})
+
+
+def test_equivalent_answers_are_reported_next_to_answer_correct(records):
+    from dataclasses import replace
+
+    fact = next(r for r in records.values() if r.task_type == "fact_qa")
+
+    def scored(key, answer, question="Which country is it?", aliases=()):
+        provenance = replace(
+            fact.provenance, params={**fact.provenance.params, "answer_aliases": list(aliases)}
+        )
+        record = replace(fact, question=question, answer_keys=(key,), provenance=provenance)
+        score = score_answer(record, answer, mode="closed_book")
+        return score.answer_correct, score.answer_equivalent
+
+    assert scored("U.S.", "The answer is United States.") == (False, True)
+    assert scored("America", "It lies in the US [c01].") == (False, True)
+    assert scored("U.S.", "The answer is U.S.") == (True, True)
+    # Only the conclusion counts, never a step on the way, a region or a pronoun.
+    assert scored("U.S.", "Its country: United States [c01]. The answer is Canada.")[1] is False
+    assert scored("U.S.", "The answer is South America.")[1] is False
+    assert scored("U.S.", "They told us.")[1] is False
+    assert scored("U.S.", "The context does not contain the answer.")[1] is False
+    # A name the question already gives proves nothing.
+    assert scored("U.S.", "In the United States.", "Who left the United States?")[1] is False
+    # Aliases the dataset lists.
+    assert scored("Mount Everest", "The answer is Everest.", aliases=["Everest"])[1] is True
+    assert scored("Mount Everest", "The answer is K2.", aliases=["Everest"])[1] is False
+    # A count without its unit words, only for "how many".
+    many = "How many representatives are there?"
+    assert scored("125 state representatives", "The answer is 125.", many)[1] is True
+    assert scored("125 state representatives", "The answer is 125 or 130.", many)[1] is False
+    assert scored("125 state representatives", "The answer is 1250.", many)[1] is False
+    assert scored("125 state representatives", "The answer is 125.")[1] is False

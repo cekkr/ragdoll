@@ -1,0 +1,24 @@
+# The next version: a warm start from the published 36-hour adapter (agentic-long-train) on
+# agentic-next-sft, at half its peak learning rate. The base run already converged on the older
+# data (docs/FINETUNE.md, full pass of 2026-12-25), so this teaches the additions without a new
+# two-day run: 900 steps are about 15 hours on the RX 7600 XT plus validation.
+# Interim scores use agentic-long's 500 validation questions, whose groups are not trained on.
+# Run: .venv/bin/python -m ragdoll.finetune.train configs/agentic-next-train.toml
+name = "agentic-next-train"
+kind = "finetune"
+seed = 41
+
+[train]
+sft_run = "agentic-next-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+learning_rate = 5e-5
+max_steps = 900
+max_hours = 20.0
+warmup_ratio = 0.05
+eval_every = 150
+evaluate_before = true
+validation_examples = 800
+checkpoint_every = 0
+checkpoint_interval_seconds = 1800

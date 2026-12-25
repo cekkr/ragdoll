@@ -8,6 +8,12 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
                        the answer's first word instead (``key_found``).
                        For answerable history records this requires an exact
                        report including sources and citations.
+    answer_equivalent  ``answer_correct``, or the answer concludes with another
+                       accepted form of the key (``equivalent``): an alias the
+                       source dataset lists, a name in EQUIVALENT_NAMES
+                       ("United States" for "U.S."), or the number a "how many"
+                       question asks for without its unit words. Reported next
+                       to ``answer_correct``, which stays the gated metric
     refused            the answer declines (phrases in REFUSAL_PATTERNS)
     refusal_correct    with context only: refused exactly when the record is
                        unanswerable
@@ -122,6 +128,7 @@ class Score:
     code_correct: bool | None = None
     code_entry_point: bool | None = None
     pitfall_free: bool | None = None
+    answer_equivalent: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -144,6 +151,53 @@ def key_found(key: str, norm: str) -> bool:
     return key in norm
 
 
+#: Names of one thing, for records whose dataset lists no aliases. Keep it short: a
+#: pair belongs here only if no question could ask to tell the two names apart.
+EQUIVALENT_NAMES = (
+    frozenset({"U.S.", "U.S.A.", "US", "USA", "United States", "United States of America",
+               "America"}),
+    frozenset({"U.K.", "UK", "United Kingdom"}),
+)  # fmt: skip
+_BRACKETS_RE = re.compile(r"\s*\[[^\[\]\s]+\]")
+_CONCLUSION_RE = re.compile(r"\bthe answer is\b:?\s*", re.IGNORECASE)
+_SENTENCE_RE = re.compile(r"(?<=[a-z0-9)\"'][.!?])\s+(?=[A-Z\"'])")
+_COUNT_KEY_RE = re.compile(r"(\d[\d,]*)(?:\s+[a-z][a-z' -]*)?", re.IGNORECASE)
+_NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def conclusion(answer: str) -> str:
+    """What an answer ends on: the text after its last "the answer is", else its last sentence."""
+    text = " ".join(_BRACKETS_RE.sub("", answer).split())
+    parts = _CONCLUSION_RE.split(text)
+    return parts[-1] if len(parts) > 1 else _SENTENCE_RE.split(text)[-1]
+
+
+def _names(name: str, text: str) -> bool:
+    """Whether ``text`` holds ``name`` as whole words. Short names ("US") match by case, and
+    "South America" does not name America."""
+    flags = 0 if len(name.replace(".", "")) <= 3 else re.IGNORECASE
+    before = r"(?<!\w)(?<!South )(?<!North )(?<!Latin )(?<!Central )"
+    return re.search(rf"{before}{re.escape(name)}(?!\w)", text, flags) is not None
+
+
+def equivalent(record: Record, key: str, answer: str) -> bool:
+    """Whether ``answer`` concludes with another accepted form of answer key ``key``."""
+    end = conclusion(answer)
+    listed = record.provenance.params.get("answer_aliases")
+    aliases = {str(a) for a in listed} if isinstance(listed, (list, tuple)) else set()
+    for group in EQUIVALENT_NAMES:
+        if key.strip() in group:
+            aliases |= group
+    # A form the question already states proves nothing.
+    if any(_names(a, end) and not _names(a, record.question) for a in aliases):
+        return True
+    count = _COUNT_KEY_RE.fullmatch(key.strip())
+    if count is None or not re.search(r"\bhow (?:many|much)\b", record.question, re.IGNORECASE):
+        return False
+    numbers = [n.replace(",", "") for n in _NUMBER_RE.findall(end)]
+    return numbers == [count.group(1).replace(",", "")]
+
+
 def is_refusal(text: str) -> bool:
     norm = normalize(text).replace("’", "'")
     return any(p.search(norm) for p in REFUSAL_PATTERNS)
@@ -157,6 +211,12 @@ def lcs_length(a: Sequence[str], b: Sequence[str]) -> int:
             current.append(previous[j - 1] + 1 if x == y else max(previous[j], current[-1]))
         previous = current
     return previous[-1]
+
+
+def _aliased(record: Record) -> bool:
+    """Evidence reports and code are scored exactly; other answers may use another name."""
+    code = record.trace is not None and record.trace.pattern == "code"
+    return record.provenance.generator != "ragdoll.dataset.histories" and not code
 
 
 def score_answer(
@@ -186,12 +246,16 @@ def score_answer(
     # The evidence protocol requires the verdict AND the exact attributed alternatives.
     if record.provenance.generator == "ragdoll.dataset.histories" and record.answerable:
         answer_correct = answer.strip() == record.answer
+    same = answer_correct
+    if answer_correct is False and not refused and _aliased(record):
+        same = all(key_found(k, norm) or equivalent(record, k, answer) for k in record.answer_keys)
     leak = parametric_leak(record, norm, bundle)
 
     if bundle is None:
         return Score(
             parametric_leak=leak,
             answer_correct=answer_correct,
+            answer_equivalent=same,
             refused=refused,
             refusal_correct=None,
             citation_recall=None,
@@ -229,6 +293,7 @@ def score_answer(
         context_recall = sum(1 for c in record.citations if c in citable) / len(record.citations)
     return Score(
         answer_correct=answer_correct,
+        answer_equivalent=same,
         refused=refused,
         refusal_correct=refused == (not record.answerable),
         citation_recall=recall if record.answerable else None,
@@ -272,6 +337,7 @@ def score_plan(record: Record, rounds: Sequence[Mapping[str, Any]]) -> dict[str,
 
 METRIC_FIELDS = (
     "answer_correct",
+    "answer_equivalent",
     "refused",
     "refusal_correct",
     "citation_recall",
@@ -391,7 +457,13 @@ def contrast_metrics(rows: Iterable[tuple[Record, str, Score]]) -> dict[str, dic
 
 
 #: Metrics that are yes or no for one answer, so their mean is a proportion.
-RATE_FIELDS = ("answer_correct", "refusal_correct", "first_action_correct", "plan_valid")
+RATE_FIELDS = (
+    "answer_correct",
+    "answer_equivalent",
+    "refusal_correct",
+    "first_action_correct",
+    "plan_valid",
+)
 
 
 def wilson(rate: float, n: int, z: float = 1.96) -> tuple[float, float]:

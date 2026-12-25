@@ -146,3 +146,65 @@ def test_replay_rejects_guided_notes_citing_future_items():
     trace = replace(record.trace, planning_format=2, rounds=(bad, *rest))
     replay = traces.replay_record(replace(record, trace=trace), RetrievalConfig(), PlanningConfig())
     assert any("unseen items" in p for p in replay.problems)
+
+
+def test_shorter_searches_use_only_the_names_of_the_question():
+    assert traces.shorter_searches("Who wrote in the Hall of the Mountain King?") == [
+        "Hall of the Mountain King",  # with "wrote" it would be the same search again
+    ]
+    assert traces.shorter_searches("Where did Mirela Dovan study before the war?") == [
+        "Mirela Dovan",
+        "Mirela Dovan study",
+        "Mirela Dovan war",
+    ]
+    assert traces.shorter_searches("where is most of the oil found") == []
+    assert traces.shorter_searches("who holds the record for the most number 1 hits") == []
+
+
+def test_a_search_that_misses_is_kept_and_searched_again(tmp_path, monkeypatch):
+    from ragdoll.config import PlanningConfig, RetrievalConfig
+    from ragdoll.context import ContextBundle
+    from ragdoll.dataset.curate import apply_patches, read_patches
+    from ragdoll.knowledge import Chunk, KnowledgeGraph, Source
+    from ragdoll.records import Provenance, Record, Trace, TraceRound
+
+    source = Source(id="s1", title="Notes", licence="Apache-2.0")
+    noise = [
+        Chunk(id=f"c{n:02d}", source="s1", text=f"Harbour gate keeper job {n}.")
+        for n in range(1, 7)
+    ]
+    other = [Chunk(id=f"c{n}", source="s1", text=f"Plain filler {n}.") for n in range(20, 40)]
+    wanted = Chunk(id="c09", source="s1", text="Kadra worked for many years as a weaver.")
+    graph = KnowledgeGraph(id="g", version="1", sources=(source,), chunks=(*noise, *other, wanted))
+
+    def ask(text, expect):
+        return TraceRound({"action": "query", "queries": [{"op": "search", "text": text}]}, expect)
+
+    text = "What job did Kadra have, keeper of the harbour gate?"
+    record = Record(
+        id="mq.x", task_type="query_trace", split="train", group="g", question=text,
+        answer="Kadra was a weaver [c09].", answerable=True,
+        context=ContextBundle.from_graph(graph, ()),
+        provenance=Provenance("t", "1", "t", "Apache-2.0"),
+        citations=("c09",), answer_keys=("weaver",),
+        trace=Trace("decomposed", graph, (ask(text, ("c09",)), TraceRound({"action": "answer"}))),
+    )  # fmt: skip
+    settings = RetrievalConfig(), PlanningConfig(query_limit=3, max_rounds=5)
+    assert not traces.replay_record(record, *settings).ok
+    assert traces.repair_rounds(record, *settings) is None
+    rounds = traces.retry_rounds(record, *settings)
+    assert [(r.reply.get("queries", [{}])[0].get("text"), r.expect) for r in rounds] == [
+        (text, ()),
+        ("Kadra", ("c09",)),
+        (None, ()),
+    ]
+    # Without room for a third round the better search replaces the missed one.
+    short = traces.retry_rounds(record, settings[0], PlanningConfig(query_limit=3))
+    assert [r.expect for r in short] == [("c09",), ()]
+
+    patch = traces.repair_patch(record, rounds, ["missed"], "retry")
+    path = tmp_path / "repairs.jsonl"
+    path.write_text(json.dumps(patch) + "\n")
+    (fixed,), _ = apply_patches([record], read_patches(path))
+    assert traces.replay_record(fixed, *settings).ok
+    assert fixed.provenance.lineage[-1]["patch"] == "retry.mq.x"

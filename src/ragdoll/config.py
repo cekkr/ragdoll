@@ -182,7 +182,8 @@ class WorldsConfig:
     max_facts: int = 5
     #: Longest chain of ``about`` hops in ``chain`` and ``missing`` traces.
     max_hops: int = 3
-    #: Trace patterns to generate. The opt-in ``evidence`` generates three related traces.
+    #: Trace patterns to generate. The opt-in ``evidence`` generates three related traces;
+    #: the opt-in ``profile`` asks for two attributes, one of which may not be recorded.
     patterns: tuple[str, ...] = WORLD_PATTERNS
     #: Questions per pattern and world (fewer when the world has no fitting target).
     questions: int = 3
@@ -202,7 +203,7 @@ class WorldsConfig:
         _check(2 <= self.max_facts <= 16, "dataset.worlds.max_facts must be in [2, 16]")
         _check(1 <= self.max_hops <= 3, "dataset.worlds.max_hops must be in [1, 3]")
         _check(bool(self.patterns), "dataset.worlds.patterns must not be empty")
-        allowed = (*WORLD_PATTERNS, "evidence")
+        allowed = (*WORLD_PATTERNS, "evidence", "profile")
         unknown = sorted(set(self.patterns) - set(allowed))
         _check(not unknown, f"dataset.worlds.patterns: unknown {unknown}; known: {allowed}")
         _check(
@@ -551,6 +552,9 @@ class ExpandConfig:
     #: Only pool records whose selection stratum (``ragdoll.dataset.select.stratum``) starts
     #: with one of these, e.g. ``"kqapro:"``.
     strata: tuple[str, ...] = ()
+    #: Only pool records changed by a patch whose id starts with one of these, e.g.
+    #: ``"retry."`` (``[render] retry_searches``).
+    lineage: tuple[str, ...] = ()
     pool_run: str | None = None
 
     def __post_init__(self) -> None:
@@ -568,6 +572,7 @@ class ExpandConfig:
         unknown = sorted(set(self.patterns) - set(TRACE_PATTERNS))
         _check(not unknown, f"curate.expand.patterns: unknown {unknown}")
         _check(all(self.strata), "curate.expand.strata must not contain empty strings")
+        _check(all(self.lineage), "curate.expand.lineage must not contain empty strings")
 
     def split_counts(self) -> dict[str, int] | None:
         """Fixed additions per split, or None when ``multiplier`` applies."""
@@ -647,6 +652,9 @@ class RenderConfig:
     splits: tuple[str, ...] = SPLITS
     #: Render only the first N records of each split.
     limit: int | None = None
+    #: Repair a search that misses its paragraph with a second, shorter search
+    #: (``ragdoll.finetune.traces.retry_rounds``) before giving the trace up.
+    retry_searches: bool = False
 
     def __post_init__(self) -> None:
         _check(

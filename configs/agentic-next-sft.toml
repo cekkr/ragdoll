@@ -1,0 +1,19 @@
+# Token ids of the replayed agentic-next traces, with the settings of agentic-long-sft.toml.
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-next-sft.toml
+name = "agentic-next-sft"
+kind = "finetune"
+seed = 17
+
+[sft]
+dataset_run = "agentic-next"
+retrieved_answers = true
+gold_answers = true
+empty_context_share = 0.15
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+max_rounds = 5

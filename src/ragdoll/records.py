@@ -95,6 +95,8 @@ REFUSAL_TASK_TYPES = ("unanswerable", "not_in_graph")
 #:   decomposed  search with sub-questions, each built from the previous answer
 #:   evidence_ready/query/missing  matched questions with complete evidence, a first
 #:               context that needs queries, or a graph that lacks the final fact
+#:   profile     two attributes of one entity, of which the graph may record only one:
+#:               give the recorded one and say which is missing
 #:   counterfactual  a chain over real entities whose answer fact holds another real
 #:               value than the world's: the answer must follow the graph, not memory
 #:   code        a programming task (``ragdoll.dataset.opcsft``): look up the function's
@@ -113,6 +115,7 @@ TRACE_PATTERNS = (
     "evidence_ready",
     "evidence_query",
     "evidence_missing",
+    "profile",
     "counterfactual",
     "code",
 )

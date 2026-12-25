@@ -68,7 +68,7 @@ from ragdoll.knowledge import ID_RE, Entity, Fact, KnowledgeGraph
 from ragdoll.records import Record
 
 #: Version of the prompt, the reply format and its grammar.
-PROBE_FORMAT_VERSION = 1
+PROBE_FORMAT_VERSION = 2
 #: Version of what :func:`compose` builds and of its plain wording.
 PROBE_COMPOSER_VERSION = "1"
 
@@ -895,11 +895,12 @@ def build_probe_messages(question: str, context: ContextBundle | None) -> list[d
 _GRAMMAR_TAIL = r"""
 facts ::= "[" (id (", " id){0,15})? "]"
 id ::= "\"" [a-zA-Z0-9] [a-zA-Z0-9._-]{0,127} "\""
-text ::= "\"" char{1,256} "\"" | "null"
+text ::= item | "null"
 list ::= "[" (item (", " item){0,15})? "]" | "null"
-item ::= "\"" char{1,256} "\""
+item ::= "\"" first char{0,255} "\""
 integer ::= [0-9]{1,6} | "null"
 boolean ::= "true" | "false" | "null"
+first ::= [^"\\\x00-\x20{}\[\],:;/]
 char ::= [^"\\\x00-\x1f] | "\\" ["\\/]
 """
 
@@ -908,7 +909,10 @@ def reply_grammar(probe: Probe) -> str:
     """The GBNF grammar of a reply: one entry of the right type per part.
 
     It fixes the shape, so a score never depends on JSON slips. Evidence comes
-    before the value, so the model points at its source before it answers.
+    before the value, so the model points at its source before it answers. A value
+    never starts with punctuation of the JSON around it: a model that wants to write
+    a bare number was forced into quotes and then closed the entry inside them
+    (``"value": "}, {"``, format 1).
     """
     entries = ' ", " '.join(
         rf'"{{\"facts\": " facts ", \"value\": " {part.answer_type} "}}"' for part in probe.parts

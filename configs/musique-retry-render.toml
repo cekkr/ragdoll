@@ -1,0 +1,18 @@
+# Replay the latest musique-retry-dataset and repair searches that miss their paragraph with a
+# second, shorter search (patch ids "retry."), keeping the missed one in the trace.
+# Run: .venv/bin/python -m ragdoll.finetune.traces configs/musique-retry-render.toml
+name = "musique-retry-render"
+kind = "finetune"
+
+[render]
+dataset_run = "musique-retry-dataset"
+splits = ["train", "validation"]
+retry_searches = true
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+query_limit = 5
+max_entities = 32
+max_rounds = 5          # a kept search and its retry must fit the rounds served at inference

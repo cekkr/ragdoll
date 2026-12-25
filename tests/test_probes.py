@@ -254,7 +254,7 @@ def test_prompt_golden():
     probe = by_kind(kg)["compare"][0]
     bundle = ContextBundle.from_graph(kg, ["f-4", "f-5"])
     messages = build_probe_messages(probe.question(), bundle)
-    assert PROBE_FORMAT_VERSION == 1
+    assert PROBE_FORMAT_VERSION == 2
     assert messages[0] == {"role": "system", "content": PROBE_SYSTEM_PROMPT}
     assert messages[1]["content"].startswith(
         "Context:\n[f-4] Lowfen | population | 1200\n[f-5] Highfen | population | 4,100\n\n"
@@ -327,3 +327,13 @@ def test_spread_varies_features_before_repeating_one():
     rest = spread(probes, 1, lambda p: (p.kind,), lambda p: p.id, already=picked[1:])
     assert rest[0].kind == picked[0].kind
     assert len(spread(probes, 10_000, lambda p: (p.kind,), lambda p: p.id)) == len(probes)
+
+
+def test_reply_values_cannot_start_with_json_punctuation():
+    """Format 1 let a model close the entry inside the string: ``"value": "}, {"``."""
+    from ragdoll.probes import _GRAMMAR_TAIL
+
+    first = next(line for line in _GRAMMAR_TAIL.splitlines() if line.startswith("first ::="))
+    excluded = first.split("[^", 1)[1]
+    assert all(c in excluded for c in "{},:;/")
+    assert 'item ::= "\\"" first char{0,255} "\\""' in _GRAMMAR_TAIL

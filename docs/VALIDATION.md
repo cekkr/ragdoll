@@ -175,6 +175,11 @@ A wrong part has one cause: `store` (the graph store returned something else), `
 earlier part was wrong), `lookup` (the facts were never found), `answer` (the facts were
 there and the answer is still wrong) or `format` (no usable JSON).
 
+The reply grammar (format 2) does not let a value start with the punctuation of the JSON
+around it. In format 1 a model that wanted to write a bare number closed the entry inside the
+forced quotes, and the value read `}, {`. Runs of the two formats are not compared: `repeat_dir`
+refuses one of another format.
+
 Names are compared without case, punctuation and leading articles. Numbers are compared as
 numbers (a unit may be left out, not changed), dates as `1988-06-09` or `1988/6/9`, and
 lists regardless of order.

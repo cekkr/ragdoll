@@ -30,6 +30,9 @@ The opt-in ``evidence`` pattern gives three traces for the same two-hop question
 answer with all evidence visible, query for missing evidence, and query then
 state the gap when the graph lacks the final fact. Each contains a plausible
 value for the requested attribute on the wrong entity.
+The opt-in ``profile`` pattern asks for two attributes of one entity, named or one
+hop away. In two of three questions the graph records only one: the answer gives it
+and says that no fact gives the other, instead of inventing a value or refusing.
 
 Every ``about`` query names an entity listed in the prompt, and every entity
 has at most ``max_facts`` facts as subject, so one query returns all of them
@@ -69,8 +72,9 @@ from ragdoll.knowledge import Entity, Fact, KnowledgeGraph, Procedure, Source, S
 from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.worlds"
-#: Bump when generated worlds, questions or answers change.
-GENERATOR_VERSION = "6"
+#: Bump when generated worlds, questions or answers change (7: adds the opt-in ``profile``
+#: pattern; other output unchanged).
+GENERATOR_VERSION = "7"
 #: Generated content is part of this repository's output.
 LICENCE = "Apache-2.0"
 
@@ -370,6 +374,14 @@ def _name(rng: random.Random, kind: str, used: set[str]) -> str:
             return name
 
 
+_PROFILE_TEMPLATES = (
+    "What are the {a} and the {b} of {path}?",
+    "Give the {a} and the {b} of {path}.",
+    "What is the {a} of {path}, and what is the {b}?",
+    "I need two details of {path}: the {a} and the {b}. What are they?",
+)
+
+
 class _Questions:
     def __init__(self, world: World, config: WorldsConfig, seed: int):
         self.world = world
@@ -404,6 +416,7 @@ class _Questions:
             "lookup": self._lookup,
             "procedure": self._procedure,
             "evidence": self._evidence,
+            "profile": self._profile,
         }
         for pattern in self.config.patterns:
             made = 0
@@ -731,6 +744,66 @@ class _Questions:
             provenance=self._provenance("evidence_missing", len(missing_rounds)),
         )
         return ready, query, missing
+
+    def _profile(self) -> tuple[Record, ...]:
+        """Two attributes of one entity; often the graph records only one of them."""
+        path: list[Fact] = []
+        if self.rng.random() < 0.5:
+            link = self.rng.choice([f for f in self.kg.facts if f.object is not None])
+            if link.subject == link.object or (link.subject, link.predicate) in (
+                self.world.conflicts
+            ):
+                raise _Skip("the link must lead to one other entity")
+            path, start, end = [link], link.subject, link.object
+        else:
+            start = end = self.rng.choice(self.kg.entities).id
+        values = [
+            f
+            for f in self.about.get(end, [])
+            if f.value is not None and (end, f.predicate) not in self.world.conflicts
+        ]
+        absent = self._missing_attr(end)
+        complete = self.rng.random() < 1 / 3
+        if len(values) < (2 if complete else 1) or not (complete or absent):
+            raise _Skip("not enough attributes")
+        given = self.rng.sample(values, 2 if complete else 1)
+        asked = [f.predicate for f in given] + ([] if complete else [str(absent)])
+        self.rng.shuffle(asked)
+        needed = [*path, *sorted(given, key=lambda f: asked.index(f.predicate))]
+        first = self._first_context(
+            needed, [start], extra_predicate=None if complete else str(absent)
+        )
+        if all(self.kg.node(i).subject != start for i in first):
+            raise _Skip("the named entity needs an anchor fact")
+        steps: list[tuple[object, tuple[str, ...]]] = [
+            (About(entity=fact.subject), (fact.id,)) for fact in path
+        ]
+        steps.append((About(entity=end), tuple(f.id for f in given)))
+        rounds, found = self._query_rounds(steps, first)
+        phrase = self.names[start]
+        for fact in path:
+            phrase = f"the {fact.predicate} of {phrase}"
+        question = self.rng.choice(_PROFILE_TEMPLATES).format(a=asked[0], b=asked[1], path=phrase)
+        parts = [self._chain_answer(start, path)] if path else []
+        clauses = {f.predicate: self._chain_answer(end, [f]) for f in given}
+        gap = f"No fact gives the {absent} of {self.names[end]}."
+        parts += [clauses.get(predicate, gap) for predicate in asked]
+        return (
+            self._record(
+                "profile",
+                question=question,
+                answer=" ".join(parts),
+                first=first,
+                rounds=rounds,
+                queried=[],
+                found=found,
+                needed=needed,
+                answer_keys=(
+                    *(str(f.value) for f in needed[len(path) :]),
+                    *(() if complete else (f"no fact gives the {absent}",)),
+                ),
+            ),
+        )
 
     def _lookup(self) -> tuple[Record, ...] | None:
         """``search`` the name of an entity the context does not list, then follow a chain."""

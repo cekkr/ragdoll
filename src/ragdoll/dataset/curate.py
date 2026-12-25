@@ -364,7 +364,12 @@ def world_patches(
 
 
 def _wanted(record: Record, config: ExpandConfig) -> bool:
-    """Whether a pool record passes the ``patterns`` and ``strata`` filters."""
+    """Whether a pool record passes the ``patterns``, ``strata`` and ``lineage`` filters."""
+    if config.lineage and not any(
+        str(entry.get("patch", "")).startswith(config.lineage)
+        for entry in record.provenance.lineage
+    ):
+        return False
     if config.patterns and (record.trace is None or record.trace.pattern not in config.patterns):
         return False
     return not config.strata or stratum(record).startswith(config.strata)
@@ -447,6 +452,7 @@ def expand_patches(
         "split_counts": fixed,
         "patterns": list(config.patterns),
         "strata": list(config.strata),
+        "lineage": list(config.lineage),
         "selections": selections,
     }
 

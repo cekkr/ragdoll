@@ -1972,6 +1972,82 @@ date, the published model's 80.43% on v3 included, was measured with it off: use
 data stays valid: 964 v3 traces and 3,290 `agentic-long` traces replay to
 identical steps with the setting off and on.
 
+### Full pass over the data (2026-12-25)
+
+The 36-hour run's recipe for one full pass, from the base model
+([`agentic-full-train.toml`](../configs/agentic-full-train.toml)). It gave no advantage, and the
+36-hour model stays the published one.
+
+- The run finished all 2,920 steps after several resumes, the last run being `20261225T081712Z-agentic-full-train`.
+  Its best step is the last, with validation loss 0.02877.
+- It is not a clean test of one recipe. At step 1,726 the dataset was regenerated
+  (`fe7ff28e8b028c37`) and the learning rate raised, and from step 1,752 the rate fell faster.
+- Export `20261225T153030Z-agentic-full-export`, GGUF SHA-256
+  `8c4747ed70cff23ae087bfe164c958f70e7b895c1777763e55ce7153e2f4e605`.
+
+Both models were run again on the unchanged v3 test, with the same code:
+
+| v3 test | Published 36-hour model | Full pass |
+| --- | ---: | ---: |
+| Planned answers right | 83.70% (154/184) | 81.52% (150/184) |
+| Gold-context answers right | 86.91% (166/191) | 84.82% (162/191) |
+| Planned refusal decisions right | 99.5% | 99.5% |
+| Planned citation precision | 97.2% | 96.9% |
+| Planned citation recall | 95.1% | 95.3% |
+
+The gate fails on both answer rates (-2.2 and -2.1 points, tolerance 2). The difference is within
+chance: with planning the new model gained 5 answers and lost 9 (p 0.42). All of them are
+MuSiQue. Both models answer every world and KQA Pro question right.
+
+**500 validation questions.** Both models answered the whole fixed pool of `agentic-long`, which
+neither trained on. `answer_equivalent` also accepts right answers in other words:
+
+| Right answers | Published | Full pass |
+| --- | ---: | ---: |
+| Planned, strict | 356/378 | 354/378 |
+| Planned, equivalent | 364/378 | 361/378 |
+| MuSiQue only, planned, equivalent | 50/63 | 49/63 |
+| Gold context, equivalent | 373/378 | 372/378 |
+| Planned refusal decisions | 499/500 | 496/500 |
+
+The models differ on 12 planned answers, 5 one way and 7 the other (p 0.77).
+
+**Probes.** On 118 [probes](VALIDATION.md) in reply format 1 the new model solved 104 and the
+published one 103.
+
+**What goes wrong.** Of the new model's 24 strict planned misses, about a third are right answers
+in other words ("United States" for "U.S."). The others mostly answer with incomplete facts,
+answer an earlier step of the question, or refuse although the graph has the answer. In the
+probes both models invent values for attributes the graph lacks.
+
+More steps on these data do not help, and neither did the [72-hour recipe](#72-hour-recipe-from-the-base-model-2026-12-23).
+So the next version changes the data.
+
+### The next version
+
+Not trained yet. [`agentic-next.toml`](../configs/agentic-next.toml) adds
+[data aimed at these mistakes](DATASETS.md#data-aimed-at-measured-mistakes): dataset
+`acf70d9a81b31e6e`, 58,710 training steps (47,105 before), none left out, the longest 4,001 tokens.
+[`agentic-next-train.toml`](../configs/agentic-next-train.toml) starts from the published adapter
+at half its peak rate, for 900 steps. That is about 15 hours of steps on the RX 7600 XT, plus
+validation.
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/musique-retry-dataset.toml   # the pool; needs MuSiQue
+.venv/bin/python -m ragdoll.finetune.traces configs/musique-retry-render.toml  # exit 1: some traces fail
+.venv/bin/python -m ragdoll.dataset.curate configs/musique-retry-curate.toml
+.venv/bin/python -m ragdoll.dataset.curate configs/agentic-next-retry.toml     # on top of agentic-long
+.venv/bin/python -m ragdoll.dataset.curate configs/agentic-next.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/agentic-next-sft.toml
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-next-train.toml --check
+.venv/bin/python -m ragdoll.finetune.train configs/agentic-next-train.toml
+.venv/bin/python -m ragdoll.finetune.export configs/agentic-long-export.toml --set name=agentic-next-export --set export.train_run=agentic-next-train
+```
+
+On a 16 GB card use `PYTORCH_ALLOC_CONF=per_process_memory_fraction:0.90`: at 0.85 an example of
+3,602 tokens ran out of memory. Gate the result against the published model on v3, then look at
+the 500-question pool, MuSiQue first, and at the probes with missing attributes.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, Go ≥ 1.24.4 for cheetah, cmake and a C++ compiler:

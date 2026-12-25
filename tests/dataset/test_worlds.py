@@ -9,6 +9,7 @@ from ragdoll.config import PlanningConfig, RetrievalConfig, WorldsConfig
 from ragdoll.context import NOT_IN_CONTEXT, extract_citations
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset.worlds import build_world, generate_worlds_records
+from ragdoll.finetune.metrics import score_answer
 from ragdoll.finetune.traces import replay_record
 from ragdoll.records import Record
 
@@ -187,3 +188,28 @@ def test_procedures_fit_under_max_facts():
     items = Counter(f.subject for f in world.kg.facts)
     items.update(p.subject for p in world.kg.procedures)
     assert max(items.values()) <= 5
+
+
+def test_profile_questions_give_what_is_recorded_and_name_the_gap():
+    settings = WorldsConfig(
+        count=30, start_index=30000, entities=32, patterns=("profile",), questions=3,
+        matched_distractors=True, distractors=4,
+    )  # fmt: skip
+    records = generate_worlds_records(settings, seed=11)
+    assert validate_records(records, allowed_licences=["Apache-2.0"]).ok
+    gaps = [r for r in records if "No fact gives the" in r.answer]
+    assert 0 < len(records) - len(gaps) < len(gaps)  # both cases, so a gap is not assumed
+    for record in records:
+        assert record.answerable and len(record.answer_keys) == 2
+        assert replay_record(record, RetrievalConfig(), PlanningConfig()).ok
+        assert score_answer(record, record.answer, mode="with_context").answer_correct
+    for record in gaps:
+        key = next(k for k in record.answer_keys if k.startswith("no fact gives the "))
+        predicate = key.removeprefix("no fact gives the ")
+        entity = record.trace.graph.node(record.citations[-1]).subject
+        assert not any(
+            f.subject == entity and f.predicate == predicate for f in record.trace.graph.facts
+        )
+        invented = record.answer.replace("No fact gives the", "Here is the")
+        assert not score_answer(record, invented, mode="with_context").answer_correct
+    assert {len(r.trace.rounds) for r in records} == {2, 3}  # named, and one hop away
