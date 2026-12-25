@@ -1,4 +1,5 @@
-# Token ids of the replayed agentic-next traces, with the settings of agentic-long-sft.toml.
+# Token ids of the replayed agentic-next traces, with the settings of agentic-long-sft.toml
+# and a length limit. Exit 1 is expected: it reports the two steps left out.
 # Run: .venv/bin/python -m ragdoll.finetune.sft configs/agentic-next-sft.toml
 name = "agentic-next-sft"
 kind = "finetune"
@@ -9,6 +10,7 @@ dataset_run = "agentic-next"
 retrieved_answers = true
 gold_answers = true
 empty_context_share = 0.15
+max_tokens = 3700  # two longer steps are left out: 4,001 tokens did not fit a 16 GB card
 empty_context_kinds = ["closed_book", "unrelated_context"]
 
 [retrieval]

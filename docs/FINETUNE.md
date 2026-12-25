@@ -2027,7 +2027,8 @@ So the next version changes the data.
 
 Not trained yet. [`agentic-next.toml`](../configs/agentic-next.toml) adds
 [data aimed at these mistakes](DATASETS.md#data-aimed-at-measured-mistakes): dataset
-`acf70d9a81b31e6e`, 58,710 training steps (47,105 before), none left out, the longest 4,001 tokens.
+`acf70d9a81b31e6e`, 58,708 training steps (47,105 before). Two steps over 3,700 tokens are left
+out: the memory check failed on one of 4,001 tokens.
 [`agentic-next-train.toml`](../configs/agentic-next-train.toml) starts from the published adapter
 at half its peak rate, for 900 steps. That is about 15 hours of steps on the RX 7600 XT, plus
 validation.
@@ -2038,7 +2039,7 @@ validation.
 .venv/bin/python -m ragdoll.dataset.curate configs/musique-retry-curate.toml
 .venv/bin/python -m ragdoll.dataset.curate configs/agentic-next-retry.toml     # on top of agentic-long
 .venv/bin/python -m ragdoll.dataset.curate configs/agentic-next.toml
-.venv/bin/python -m ragdoll.finetune.sft configs/agentic-next-sft.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/agentic-next-sft.toml           # exit 1: two steps left out
 .venv/bin/python -m ragdoll.finetune.train configs/agentic-next-train.toml --check
 .venv/bin/python -m ragdoll.finetune.train configs/agentic-next-train.toml
 .venv/bin/python -m ragdoll.finetune.export configs/agentic-long-export.toml --set name=agentic-next-export --set export.train_run=agentic-next-train

@@ -68,7 +68,7 @@ from ragdoll.knowledge import ID_RE, Entity, Fact, KnowledgeGraph
 from ragdoll.records import Record
 
 #: Version of the prompt, the reply format and its grammar.
-PROBE_FORMAT_VERSION = 2
+PROBE_FORMAT_VERSION = 3
 #: Version of what :func:`compose` builds and of its plain wording.
 PROBE_COMPOSER_VERSION = "1"
 
@@ -900,7 +900,7 @@ list ::= "[" (item (", " item){0,15})? "]" | "null"
 item ::= "\"" first char{0,255} "\""
 integer ::= [0-9]{1,6} | "null"
 boolean ::= "true" | "false" | "null"
-first ::= [^"\\\x00-\x20{}\[\],:;/]
+first ::= [a-zA-Z0-9] | [^\x00-\x7f] | "-" [0-9]
 char ::= [^"\\\x00-\x1f] | "\\" ["\\/]
 """
 
@@ -910,9 +910,9 @@ def reply_grammar(probe: Probe) -> str:
 
     It fixes the shape, so a score never depends on JSON slips. Evidence comes
     before the value, so the model points at its source before it answers. A value
-    never starts with punctuation of the JSON around it: a model that wants to write
-    a bare number was forced into quotes and then closed the entry inside them
-    (``"value": "}, {"``, format 1).
+    starts with a letter, a digit or a negative number: a model that wants to write a
+    bare number is forced into quotes and otherwise puts a symbol first (``"}, {"`` and
+    ``": 1676"`` in format 1, ``"> 1676"`` in format 2, which only excluded JSON's own).
     """
     entries = ' ", " '.join(
         rf'"{{\"facts\": " facts ", \"value\": " {part.answer_type} "}}"' for part in probe.parts
