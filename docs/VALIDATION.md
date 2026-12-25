@@ -175,10 +175,9 @@ A wrong part has one cause: `store` (the graph store returned something else), `
 earlier part was wrong), `lookup` (the facts were never found), `answer` (the facts were
 there and the answer is still wrong) or `format` (no usable JSON).
 
-In the reply grammar (format 3) a value starts with a letter, a digit or a negative number. A
-model that wants to write a bare number is forced into quotes and otherwise puts a symbol first:
-`}, {` in format 1, `> 1676` in format 2. On the same 118 probes that alone cost the published
-model 5 in format 2. Runs of different formats are not compared: `repeat_dir` refuses one of
+The reply grammar (format 4) accepts bare numbers next to quoted text. Formats 1 to 3 forced
+numbers into quotes, and the published model then wrote `}, {`, `> 1676` or a wrong number in
+words. In format 2 that alone cost it 5 of 118 probes. Runs of different formats are not compared: `repeat_dir` refuses one of
 another format.
 
 Names are compared without case, punctuation and leading articles. Numbers are compared as

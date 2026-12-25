@@ -68,7 +68,7 @@ from ragdoll.knowledge import ID_RE, Entity, Fact, KnowledgeGraph
 from ragdoll.records import Record
 
 #: Version of the prompt, the reply format and its grammar.
-PROBE_FORMAT_VERSION = 3
+PROBE_FORMAT_VERSION = 4
 #: Version of what :func:`compose` builds and of its plain wording.
 PROBE_COMPOSER_VERSION = "1"
 
@@ -895,8 +895,10 @@ def build_probe_messages(question: str, context: ContextBundle | None) -> list[d
 _GRAMMAR_TAIL = r"""
 facts ::= "[" (id (", " id){0,15})? "]"
 id ::= "\"" [a-zA-Z0-9] [a-zA-Z0-9._-]{0,127} "\""
-text ::= item | "null"
-list ::= "[" (item (", " item){0,15})? "]" | "null"
+text ::= item | number | "null"
+list ::= "[" (entry (", " entry){0,15})? "]" | "null"
+entry ::= item | number
+number ::= "-"? ("0" | [1-9] [0-9]{0,15}) ("." [0-9]{1,9})?
 item ::= "\"" first char{0,255} "\""
 integer ::= [0-9]{1,6} | "null"
 boolean ::= "true" | "false" | "null"
@@ -910,9 +912,9 @@ def reply_grammar(probe: Probe) -> str:
 
     It fixes the shape, so a score never depends on JSON slips. Evidence comes
     before the value, so the model points at its source before it answers. A value
-    starts with a letter, a digit or a negative number: a model that wants to write a
-    bare number is forced into quotes and otherwise puts a symbol first (``"}, {"`` and
-    ``": 1676"`` in format 1, ``"> 1676"`` in format 2, which only excluded JSON's own).
+    may be a bare number, which formats 1 to 3 forced into quotes: models then wrote
+    ``"}, {"``, ``"> 1676"`` or the number in words. A quoted value starts with a letter,
+    a digit or a negative number.
     """
     entries = ' ", " '.join(
         rf'"{{\"facts\": " facts ", \"value\": " {part.answer_type} "}}"' for part in probe.parts
@@ -934,7 +936,7 @@ def parse_reply(text: str, probe: Probe) -> list[Reply]:
     if start < 0:
         raise ProbeError("the reply holds no JSON object")
     try:
-        data, _ = json.JSONDecoder().raw_decode(text, start)
+        data, _ = json.JSONDecoder(parse_float=str).raw_decode(text, start)
     except (ValueError, RecursionError) as exc:
         raise ProbeError(f"the reply is not valid JSON: {exc}") from exc
     entries = data.get("answers")

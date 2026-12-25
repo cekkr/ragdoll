@@ -254,7 +254,7 @@ def test_prompt_golden():
     probe = by_kind(kg)["compare"][0]
     bundle = ContextBundle.from_graph(kg, ["f-4", "f-5"])
     messages = build_probe_messages(probe.question(), bundle)
-    assert PROBE_FORMAT_VERSION == 3
+    assert PROBE_FORMAT_VERSION == 4
     assert messages[0] == {"role": "system", "content": PROBE_SYSTEM_PROMPT}
     assert messages[1]["content"].startswith(
         "Context:\n[f-4] Lowfen | population | 1200\n[f-5] Highfen | population | 4,100\n\n"
@@ -329,9 +329,15 @@ def test_spread_varies_features_before_repeating_one():
     assert len(spread(probes, 10_000, lambda p: (p.kind,), lambda p: p.id)) == len(probes)
 
 
-def test_reply_values_start_with_a_letter_or_a_digit():
-    """Format 1 allowed ``"}, {"`` and ``": 1676"``, format 2 still ``"> 1676"``."""
+def test_replies_may_hold_bare_numbers():
+    """Formats 1 to 3 forced quotes: ``"}, {"``, ``"> 1676"``, or the number in words."""
     from ragdoll.probes import _GRAMMAR_TAIL
 
+    assert 'text ::= item | number | "null"\n' in _GRAMMAR_TAIL
     assert 'first ::= [a-zA-Z0-9] | [^\\x00-\\x7f] | "-" [0-9]\n' in _GRAMMAR_TAIL
-    assert 'item ::= "\\"" first char{0,255} "\\""' in _GRAMMAR_TAIL
+    probe = by_kind(graph(FACTS))["values"][0]
+    text = '{"answers": [{"facts": ["f-1"], "value": [1676, 2.5, "26274 km2"]}, {"value": false}]}'
+    given = parse_reply(text, probe)[0].value
+    assert matches(["2.5", "1676", "26274 km2"], given)
+    assert not matches(["1677", "2.5", "26274 km2"], given)
+    assert matches("26274 km2", 26274) and not matches("26274 km2", 26275)
