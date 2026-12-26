@@ -157,6 +157,11 @@ JSON Lines, one patch per line. Every patch has `patch` (id, unique across files
 
 ## Expanding an existing dataset
 
+`[[curate.parts]]` adds several pools one after the other, each with the settings of
+`[curate.expand]` below. [`configs/adapter-dataset.toml`](../configs/adapter-dataset.toml)
+builds the training mix this way. Step-by-step traces are drawn evenly over their number
+of steps, WordNet traces evenly over question language and task.
+
 `[curate.expand]` draws additional train and validation records from a validated
 candidate pool. Set either `pool_dir` or `pool_run` (latest named run).
 Pin `pool_version` even with a named run. Selection checks the manifest and

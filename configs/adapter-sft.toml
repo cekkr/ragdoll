@@ -1,0 +1,22 @@
+# Token ids of the adapter-dataset traces. Every trace keeps its own planning format.
+# Extra answer prompts with all the evidence in view teach answering when it is there. Only a
+# few closed-book refusals are added: too many refusals made an earlier adapter refuse
+# questions it could answer (docs/FINETUNE.md, "Adapter on a balanced mix").
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/adapter-sft.toml
+name = "adapter-sft"
+kind = "finetune"
+seed = 23
+
+[sft]
+dataset_run = "adapter-dataset"
+retrieved_answers = true
+gold_answers = true
+empty_context_share = 0.05
+empty_context_kinds = ["closed_book"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

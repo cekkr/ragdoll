@@ -491,6 +491,13 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     expansion = None
     if settings.expand is not None:
         patches, expansion = expand_patches(records, settings.expand, config.seed)
+    parts = []
+    grown = records
+    for part in settings.parts:  # each part sees the records the earlier ones added
+        added, summary = expand_patches(grown, part, config.seed)
+        grown, _ = apply_patches(grown, added)
+        patches += added
+        parts.append(summary)
     curated, statuses = apply_patches(records, patches)
     selection = None
     if settings.select is not None:
@@ -519,6 +526,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             "rejected": len(statuses) - applied,
             **({"select": selection} if selection is not None else {}),
             **({"expand": expansion} if expansion is not None else {}),
+            **({"parts": parts} if parts else {}),
         },
     ]
     if synth is not None:

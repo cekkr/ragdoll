@@ -229,6 +229,34 @@ def test_curate_expansion_preserves_base_and_verifies_pool(dataset_dir):
     assert summary["split_counts"] == {"train": 3, "validation": 0}
     assert summary["patterns"] == ["inverse"]
 
+    part = {"pool_run": "pool", "pool_version": version, "strata": ["worlds:"]}
+    parts = [
+        {**part, "train_records": 3, "patterns": ["inverse"]},
+        {**part, "train_records": 2, "validation_records": 1, "patterns": ["inverse", "missing"]},
+    ]
+    out, ok = curate.curate(
+        run_config_from_dict(
+            {
+                "name": "parts",
+                "kind": "dataset",
+                "seed": 2,
+                "curate": {**settings, "parts": parts},
+            }
+        )
+    )
+    assert ok
+    grown = read_records(split_path(out, "train"))
+    assert grown[: len(base)] == base
+    # the second part never repeats a record of the first
+    assert len({r.id for r in grown}) == len(grown) == len(base) + 5
+    assert [r.id for r in grown[len(base) :][:3]] == [r.id for r in added]
+    assert len(read_records(split_path(out, "validation"))) == 1 + len(
+        read_records(split_path(dataset_dir, "validation"))
+    )
+    sources = json.loads((out / "manifest.json").read_text())["sources"]
+    summaries = next(s["parts"] for s in sources if "parts" in s)
+    assert [s["split_counts"]["train"] for s in summaries] == [3, 2]
+
     with split_path(pool, "validation").open("a") as stream:
         stream.write("\n")
     with pytest.raises(PatchError, match="SHA-256 mismatch"):
@@ -249,6 +277,18 @@ def test_expand_config_checks(expand, message):
 
     with pytest.raises(ConfigError, match=message):
         ExpandConfig(pool_dir=Path("pool"), pool_version="v", **expand)
+
+
+def test_parts_exclude_expand_and_edits():
+    from ragdoll.config import ConfigError, CurateConfig, ExpandConfig, SelectConfig
+
+    part = ExpandConfig(pool_dir=Path("pool"), pool_version="v", train_records=1)
+    base = {"allowed_licences": ("Apache-2.0",), "base_run": "base", "parts": (part,)}
+    CurateConfig(**base)
+    with pytest.raises(ConfigError, match="at most one of expand and parts"):
+        CurateConfig(**base, expand=part)
+    with pytest.raises(ConfigError, match="on their own"):
+        CurateConfig(**base, select=SelectConfig(size=1))
 
 
 def test_synth_run_patches_are_added(dataset_dir, monkeypatch):

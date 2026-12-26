@@ -6,7 +6,7 @@ seed = 23
 [synth]
 sources = ["worlds"]
 worlds_start = 100000
-worlds_count = 100
+worlds_count = 200
 chains_per_world = 2
 min_hops = 1
 max_hops = 5

@@ -153,22 +153,14 @@ After the usual GGUF and cheetah setup, run the following from the root.
 ```bash
 scripts/setup_env.sh --skip-venv --skip-gguf --skip-cheetah --with-wordnet
 .venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
-.venv/bin/python -m ragdoll.finetune.sft configs/wordnet-sft.toml
 .venv/bin/python -m ragdoll.engine.answer configs/wordnet-engine.toml "Qual è il peso di Zorvex-7 relief valve?" --json
 .venv/bin/python -m ragdoll.engine.answer configs/wordnet-engine.toml "¿Cuál es el río de Varnhollow?" --set retrieval.query_language=spa --json
 ```
 
-To mix the two sources, first build the WordNet dataset and run guided
-synthesis. Then run the commands below. Curation adds only the guided
-train and validation patches, preserves the WordNet test split and leaves
-the original runs intact. Keep the guided test split for a separate
-evaluation. Adjust the import limit and world count before building to
-choose the proportions.
-
-```bash
-.venv/bin/python -m ragdoll.dataset.curate configs/guided-wordnet-mix.toml
-.venv/bin/python -m ragdoll.finetune.sft configs/guided-sft.toml --set name=guided-wordnet-sft --set sft.dataset_run=guided-wordnet-mix
-```
+WordNet is one part of the training mix, not a fine-tune of its own. The
+[adapter recipe](FINETUNE.md#adapter-on-a-balanced-mix) adds a few of these traces to
+graph and step-by-step traces. Trained almost alone, they made the model refuse
+other questions it could answer.
 
 Setup verifies the SHA-256 of both [NLTK archives](https://github.com/nltk/nltk_data/tree/gh-pages/packages/corpora).
 The optional importer uses [Princeton WordNet 3.0](https://wordnet.princeton.edu/license-and-commercial-use)

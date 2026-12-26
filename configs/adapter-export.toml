@@ -1,0 +1,9 @@
+# Merge the best adapter-train adapter, convert, quantize (Q4_K_M) and verify.
+# Run: .venv/bin/python -m ragdoll.finetune.export configs/adapter-export.toml
+name = "adapter-export"
+kind = "finetune"
+seed = 23
+
+[export]
+train_run = "adapter-train"
+quant = "Q4_K_M"

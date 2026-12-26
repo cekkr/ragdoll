@@ -1,0 +1,37 @@
+# Training mix for an adapter on top of the published model: 1,000 training traces.
+#   700 graph questions of agentic-1k-v3 (fictional worlds, MuSiQue, KQA Pro), all of its train split
+#   180 step-by-step questions at depths 1 to 5 that the graph answers
+#    40 of them with the answer missing, so refusing is learned but stays the exception
+#    80 WordNet lookups (synonyms and translations in English, Italian and Spanish)
+# The test split is agentic-1k-v3's, unchanged. Build the two pools first:
+#   .venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
+#   .venv/bin/python -m ragdoll.dataset.synth configs/guided-synth.toml
+# A new synth run has another version: put it in both pool_version entries.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/adapter-dataset.toml
+name = "adapter-dataset"
+kind = "dataset"
+seed = 23
+
+[curate]
+base_dir = "../datasets/agentic-1k-v3"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0", "WordNet-3.0", "CC-BY-3.0"]
+
+[[curate.parts]]
+pool_run = "guided-synth"
+pool_version = "6d997d7c1b3b8b3f"
+patterns = ["chain", "inverse"]
+train_records = 180
+validation_records = 30
+
+[[curate.parts]]
+pool_run = "guided-synth"
+pool_version = "6d997d7c1b3b8b3f"
+patterns = ["missing"]
+train_records = 40
+validation_records = 10
+
+[[curate.parts]]
+pool_run = "wordnet"
+pool_version = "f5280359dd30ab69"
+train_records = 80
+validation_records = 20

@@ -2049,22 +2049,14 @@ On a 16 GB card use `PYTORCH_ALLOC_CONF=per_process_memory_fraction:0.90`: at 0.
 3,602 tokens ran out of memory. Gate the result against the published model on v3, then look at
 the 500-question pool, MuSiQue first, and at the probes with missing attributes.
 
-### 1,000-example WordNet and depth adapter
+### First adapter from the published model (2026-12-26)
 
 A new adapter that starts from the published 36-hour one and trains on exactly
-1,000 examples (239 whole traces): WordNet lookups plus the parent's eight traces
-at depths 1, 4 and 5. Two passes are 126 steps. There is no warmup, so the first
-step already runs at 1e-4 before the cosine decay. All 700 validation examples are
-scored before training and every 21 steps. Validation and test splits are the parent's.
-Dataset `308d2a6cf251974c`. Results are below. The published model stays the default.
-
-```bash
-# the parent, from the depth-check synth run (docs/REASONING.md, local check on 2026-12-26)
-.venv/bin/python -m ragdoll.dataset.curate configs/guided-wordnet-mix.toml --set name=wordnet-depth-check --set curate.synth_run=depth-check
-.venv/bin/python -m ragdoll.dataset.curate configs/wordnet-depth-1k.toml
-.venv/bin/python -m ragdoll.finetune.sft configs/wordnet-depth-1k-sft.toml
-.venv/bin/python -m ragdoll.finetune.train configs/wordnet-depth-1k-train.toml
-```
+1,000 examples (239 whole traces): WordNet lookups plus eight traces at depths 1, 4
+and 5. Two passes are 126 steps. There is no warmup, so the first step already runs at
+1e-4 before the cosine decay. Dataset `308d2a6cf251974c`. The published model stays the
+default. Its configs (`wordnet-depth-1k*.toml`) are in the git history at `98035a2`.
+The recipe that replaced it is below.
 
 Read the validation loss per source. In the 832-example run this one replaced, the
 loss on WordNet batches was near zero after about 15 of 104 steps, while the few
@@ -2092,6 +2084,36 @@ graph lacks. It also refuses more questions it could answer: 12 of 184 on v3 aga
 the published model none. On v3 it lost 13 answers and gained 11, all gains on MuSiQue.
 The depth suites are small, so only the WordNet gain and the shift towards refusing
 are clear. No promotion.
+
+### Adapter on a balanced mix
+
+The generic recipe for a new adapter on top of the published model. Its training split
+has 1,000 traces: the 700 of [`agentic-1k-v3`](../datasets/agentic-1k-v3), 180
+step-by-step questions at depths 1 to 5 that the graph answers, 40 whose answer is
+missing and 80 WordNet lookups. WordNet is always included, as one part of the mix.
+
+It answers what went wrong in the first adapter. Outside WordNet that one had seen as
+many unanswerable traces as answerable ones (4 and 4), 30 prompts that only teach
+refusing and none of the earlier graph tasks. Of its 12 wrong refusals on v3, 6 came
+after it missed evidence the published model had found and 4 with all the evidence in
+view. This mix therefore repeats the earlier tasks, keeps missing answers the exception
+and adds answer prompts with the evidence in view (`gold_answers`, `retrieved_answers`).
+That the mix caused the refusals is a hypothesis until this run is measured.
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
+.venv/bin/python -m ragdoll.dataset.synth configs/guided-synth.toml   # needs the GGUF, about 25 minutes on the RX 7600 XT
+.venv/bin/python -m ragdoll.dataset.curate configs/adapter-dataset.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/adapter-sft.toml
+.venv/bin/python -m ragdoll.finetune.train configs/adapter-train.toml
+.venv/bin/python -m ragdoll.finetune.export configs/adapter-export.toml
+.venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-long-eval.toml --set name=adapter-eval --set inference.gguf_run=adapter-export
+```
+
+Dataset `533d9626bb39576f` with the step-by-step pool `6d997d7c1b3b8b3f` gives 5,469
+training and 681 validation examples, none left out, in 342 steps. No question, group or
+id is shared with the v3, step-by-step or WordNet test questions. The ROCm run started
+on 2026-12-26 and has no results yet.
 
 ## 1. Set up the machine
 

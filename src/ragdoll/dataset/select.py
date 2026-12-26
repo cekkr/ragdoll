@@ -33,6 +33,7 @@ from ragdoll.config import SelectConfig
 from ragdoll.records import SPLITS, Record
 
 WORLDS = "ragdoll.dataset.worlds"
+SYNTH = "ragdoll.dataset.synth"
 IMPORTERS = "ragdoll.dataset.importers"
 
 #: Target share of each stratum inside a split (shares of absent strata are renormalized).
@@ -63,6 +64,16 @@ STRATUM_SHARES: dict[str, float] = {
 # Separate weights keep the published graph-only allocation unchanged.
 CODE_SHARES = {"code:pitfall": 0.5, "code:plain": 0.5}
 
+#: Equal weights inside a synth pool (facts per chain) and a WordNet pool (question language
+#: and task). Like code, they never change an allocation without such records.
+SYNTH_SHARES = {f"synth:{hops}hop": 0.2 for hops in range(1, 6)}
+WORDNET_SHARES = {
+    f"wordnet:{language}:{kind}": 1 / 6
+    for language in ("eng", "ita", "spa")
+    for kind in ("synonym", "translation")
+}
+EXTRA_SHARES = CODE_SHARES | SYNTH_SHARES | WORDNET_SHARES
+
 #: KQA Pro question kind by the program's last KoPL function.
 KQAPRO_KINDS = {
     "QueryAttr": "attribute",
@@ -78,18 +89,26 @@ KQAPRO_KINDS = {
 
 
 def stratum(record: Record) -> str:
-    """The stratum of ``record`` (keys of :data:`STRATUM_SHARES`, or ``other:<task>``)."""
+    """The stratum of ``record``.
+
+    A key of :data:`STRATUM_SHARES` or :data:`EXTRA_SHARES`, or ``other:<task>``.
+    """
     generator = record.provenance.generator
+    params = record.provenance.params
     if record.trace is not None and record.trace.pattern == "code":
-        return "code:pitfall" if record.provenance.params.get("pitfalls") else "code:plain"
+        return "code:pitfall" if params.get("pitfalls") else "code:plain"
     if generator == WORLDS:
         kind = record.trace.pattern if record.trace is not None else record.task_type
         return f"worlds:{kind}"
+    if generator == SYNTH and params.get("hops") is not None:
+        return f"synth:{params['hops']}hop"
+    if generator == IMPORTERS and record.id.startswith("wn-"):
+        return f"wordnet:{params.get('source_language')}:{params.get('kind')}"
     if generator == IMPORTERS and record.id.startswith("mq."):
         hops = record.id[3:].split("__", 1)[0][:4]
         return f"musique:{hops}" + (":cf" if record.id.endswith(".cf") else "")
     if generator == IMPORTERS and record.id.startswith("kq."):
-        functions = record.provenance.params.get("functions") or [""]
+        functions = params.get("functions") or [""]
         kind = KQAPRO_KINDS.get(str(functions[-1]))
         if kind is not None:
             return f"kqapro:{kind}"
@@ -157,7 +176,7 @@ def select_records(
         strata: dict[str, list[Record]] = defaultdict(list)
         for record in pool:
             strata[stratum(record)].append(record)
-        shares = STRATUM_SHARES | CODE_SHARES
+        shares = STRATUM_SHARES | EXTRA_SHARES
         weights = {k: shares[k] for k in strata if k in shares}
         quotas = apportion(min(targets[split], len(pool)), weights)
         missing = 0
@@ -182,6 +201,6 @@ def select_records(
         },
         "shortfalls": shortfalls,
         "stratum_shares": STRATUM_SHARES
-        | {k: v for k, v in CODE_SHARES.items() if any(kind == k for _, kind in counts)},
+        | {k: v for k, v in EXTRA_SHARES.items() if any(kind == k for _, kind in counts)},
     }
     return kept, summary

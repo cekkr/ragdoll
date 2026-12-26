@@ -83,3 +83,38 @@ def test_kqapro_strata_by_question_kind():
     )
     kept, _ = select_records(every, settings)
     assert len(kept) == len(every)  # every KQA Pro stratum is selectable
+
+
+def test_synth_and_wordnet_pools_are_stratified():
+    base = next(r for r in pool() if r.trace is not None)
+
+    def variants(generator, prefix, params, count):
+        return [
+            dataclasses.replace(
+                base,
+                id=f"{prefix}{'.'.join(map(str, params.values()))}.{n}",
+                provenance=dataclasses.replace(base.provenance, generator=generator, params=params),
+            )
+            for n in range(count)
+        ]
+
+    synth = [
+        r
+        for hops, count in ((1, 20), (3, 20), (5, 4))
+        for r in variants("ragdoll.dataset.synth", "sy.", {"hops": hops}, count)
+    ]
+    only = {f"{s}_share": float(s == base.split) for s in ("train", "validation", "test")}
+    kept, _ = select_records(synth, SelectConfig(size=12, **only))
+    assert Counter(map(stratum, kept)) == {"synth:1hop": 4, "synth:3hop": 4, "synth:5hop": 4}
+    words = [
+        r
+        for language, count in (("eng", 20), ("spa", 5))
+        for r in variants(
+            "ragdoll.dataset.importers",
+            "wn-",
+            {"source_language": language, "kind": "synonym"},
+            count,
+        )
+    ]
+    kept, _ = select_records(words, SelectConfig(size=8, **only))
+    assert Counter(map(stratum, kept)) == {"wordnet:eng:synonym": 4, "wordnet:spa:synonym": 4}

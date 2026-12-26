@@ -613,6 +613,8 @@ class CurateConfig:
     worlds: WorldsConfig | None = None
     worlds_validation_fraction: float = 0.2
     expand: ExpandConfig | None = None
+    #: Several pools added one after the other (``[[curate.parts]]``, each like ``expand``).
+    parts: tuple[ExpandConfig, ...] = ()
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -629,13 +631,15 @@ class CurateConfig:
             or self.worlds is not None
         )
         _check(
-            has_edits or self.expand is not None,
-            "curate: set patches, render_run, teacher_run, synth_run, select, worlds or expand",
+            has_edits or self.expand is not None or bool(self.parts),
+            "curate: set patches, render_run, teacher_run, synth_run, select, worlds, expand "
+            "or parts",
         )
         _check(
-            not (has_edits and self.expand is not None),
-            "curate.expand must run on its own to preserve all base records",
+            not (has_edits and (self.expand is not None or self.parts)),
+            "curate.expand and curate.parts must run on their own to preserve all base records",
         )
+        _check(self.expand is None or not self.parts, "curate: set at most one of expand and parts")
         _check(bool(self.allowed_licences), "curate.allowed_licences must not be empty")
         _check(
             0 < self.worlds_validation_fraction < 1,

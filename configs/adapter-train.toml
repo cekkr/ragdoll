@@ -1,0 +1,23 @@
+# A new adapter from the published 36-hour one on adapter-sft: one full pass at 1e-4 without
+# warmup, then cosine decay (docs/FINETUNE.md, "Adapter on a balanced mix"). The kept adapter
+# has the lowest validation loss, measured over every part of the mix.
+# Run: .venv/bin/python -m ragdoll.finetune.train configs/adapter-train.toml
+name = "adapter-train"
+kind = "finetune"
+seed = 23
+
+[train]
+sft_run = "adapter-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+epochs = 1.0
+max_hours = 10.0
+learning_rate = 1e-4
+warmup_ratio = 0.0
+grad_accumulation = 16
+evaluate_before = true
+eval_every = 60
+checkpoint_every = 0
+checkpoint_interval_seconds = 900
+transcript_every = 60
