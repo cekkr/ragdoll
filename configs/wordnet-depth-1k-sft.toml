@@ -1,0 +1,17 @@
+# Token ids of the wordnet-depth-1k traces: 1,000 training and 700 validation examples.
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/wordnet-depth-1k-sft.toml
+name = "wordnet-depth-1k-sft"
+kind = "finetune"
+seed = 23
+
+[sft]
+dataset_run = "wordnet-depth-1k"
+empty_context_share = 0.15
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

@@ -431,6 +431,8 @@ The next version's configs ([data](docs/DATASETS.md#data-aimed-at-measured-mista
 
 The [probe configs](docs/VALIDATION.md) are `probe-learned.toml` (`ragdoll.finetune.probe` on the latest `agentic-3x-train`), `probe-wordings.toml` (`ragdoll.dataset.probes`) and `agentic-probed-checkpoint-eval.toml` (`agentic-checkpoint-eval.toml` plus `[probe]`, for `[train.checkpoint_eval] config`).
 
+The [1,000-example adapter](docs/FINETUNE.md#1000-example-wordnet-and-depth-adapter) uses `wordnet-depth-1k.toml` (drops from the `wordnet-depth-check` dataset), `wordnet-depth-1k-sft.toml` (exactly 1,000 training examples) and `wordnet-depth-1k-train.toml` (warm start from `agentic-long-train`, 1e-4 without warmup). Training on ROCm since 2026-12-26, no results yet.
+
 The [WordNet configs](docs/REASONING.md#wordnet-training-and-retrieval) are `wordnet-dataset.toml`, `wordnet-sft.toml` and `wordnet-engine.toml`. Run with `python -m ragdoll.dataset.build`, `python -m ragdoll.finetune.sft` and `python -m ragdoll.engine.answer` after setup with `--with-wordnet`. `python -m ragdoll.dataset.curate configs/guided-wordnet-mix.toml` adds the latest guided synth train and validation patches to the WordNet dataset. Use `guided-sft.toml --set name=guided-wordnet-sft --set sft.dataset_run=guided-wordnet-mix` for the combined export.
 
 The [guided planning configs](docs/REASONING.md#guided-planning-and-evidence-selection) are `guided-synth.toml`, `guided-sft.toml` and `guided-eval.toml`. Run with `python -m ragdoll.dataset.synth`, `python -m ragdoll.finetune.sft` and `python -m ragdoll.finetune.evaluate` respectively. Use `--set planning.guided=true --set planning.max_rounds=7` for the engine.
@@ -530,6 +532,8 @@ Hand-written, fictional knowledge graph ("Brennmoor pumping station": 8 entities
 [`python-pitfalls.json`](examples/pitfalls/python-pitfalls.json): the example pitfall catalogue (KG id `python-pitfalls`, version 1, Apache-2.0 as part of this repository): 23 classic Python mistakes. They cover mutable defaults, bare or swallowing `except`, `== None`, `is` with a literal, float equality, changing a list or dict while iterating, `type(x) ==`, `sort()` returning `None`, discarded string results, `[[]] * n`, late-binding closures, naive `utcnow`, `shell=True`, `eval` on data, `yaml.load`, SQL by string formatting, requests without timeout, `/` for an index, `open` without `with`, wall-clock durations and `random` for secrets. Changing it changes test expectations (`tests/test_pitfalls.py`, importer and interception tests) and the code traces built on it.
 
 ### [`examples/patches/`](examples/patches)
+
+[`wordnet-depth-1k.jsonl`](examples/patches/wordnet-depth-1k.jsonl): the 359 `drop` patches of [`configs/wordnet-depth-1k.toml`](configs/wordnet-depth-1k.toml).
 
 Example patch file [`worlds-example.jsonl`](examples/patches/worlds-example.jsonl) (two paraphrase variants, one edit) for [`configs/worlds-curate.toml`](configs/worlds-curate.toml); record ids and texts match `worlds-dataset` at seed 11 and `ragdoll.dataset.worlds` version 3 (a generator change that moves questions needs new example patches; `test_example_patches_apply_to_the_example_worlds_dataset` checks the curated result validates).
 
