@@ -2056,7 +2056,7 @@ A new adapter that starts from the published 36-hour one and trains on exactly
 at depths 1, 4 and 5. Two passes are 126 steps. There is no warmup, so the first
 step already runs at 1e-4 before the cosine decay. All 700 validation examples are
 scored before training and every 21 steps. Validation and test splits are the parent's.
-Dataset `308d2a6cf251974c`. The run started on 2026-12-26 and has no results yet.
+Dataset `308d2a6cf251974c`. Results are below. The published model stays the default.
 
 ```bash
 # the parent, from the depth-check synth run (docs/REASONING.md, local check on 2026-12-26)
@@ -2069,6 +2069,29 @@ Dataset `308d2a6cf251974c`. The run started on 2026-12-26 and has no results yet
 Read the validation loss per source. In the 832-example run this one replaced, the
 loss on WordNet batches was near zero after about 15 of 104 steps, while the few
 depth traces stayed at 0.1 to 0.8. The overall loss mostly measures WordNet.
+
+**Results (2026-12-26).** `20261226T113910Z-wordnet-depth-1k-train` ran all 126 steps
+in 2 h 6 min and kept step 126. Validation loss fell from 0.8042 to 0.0130 (WordNet
+0.8132 to 0.0002, depth traces 0.8355 to 0.1191). The verified export
+`20261226T135228Z-wordnet-depth-1k-export` was compared with the published 36-hour
+model on the same questions, with a script outside the repository. These numbers are
+not comparable with the recorded v3 baselines, and the default gate was not run.
+
+| Suite | Answerable: published | Answerable: new | Answer missing: published | Answer missing: new |
+| --- | ---: | ---: | ---: | ---: |
+| WordNet lookups, guided | 3/48 | 48/48 | none | none |
+| v3 test, planned | 145/184 | 143/184 | 9/9 | 9/9 |
+| Depth 1 to 5, guided | 19/25 | 18/25 | 23/25 | 25/25 |
+| Depth 1 to 5, broad retrieval | 18/25 | 15/25 | 16/25 | 25/25 |
+| Depth 1 to 5, focused retrieval | 23/25 | 22/25 | 16/25 | 25/25 |
+
+"Answerable" counts correct answers, "answer missing" counts correct refusals. The
+model learned the WordNet lookups and refuses every depth question whose answer the
+graph lacks. It also refuses more questions it could answer: 12 of 184 on v3 against 1
+(citation recall 88.3% against 93.3%). In guided planning it discarded 9 needed items,
+the published model none. On v3 it lost 13 answers and gained 11, all gains on MuSiQue.
+The depth suites are small, so only the WordNet gain and the shift towards refusing
+are clear. No promotion.
 
 ## 1. Set up the machine
 
