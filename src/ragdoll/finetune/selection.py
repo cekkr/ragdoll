@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from ragdoll.dataset_files import load_dataset
 from ragdoll.finetune.metrics import WITH_CONTEXT, is_refusal, score_answer
+from ragdoll.finetune.transcript import Decision
 from ragdoll.records import Record
 
 if TYPE_CHECKING:
@@ -44,8 +45,12 @@ def decisions(
     device: str,
     examples: Sequence[Example],
     records: dict[str, Record],
+    answers: list[Decision] | None = None,
 ) -> dict[str, int]:
-    """Greedy completions from the exact SFT prompts, scored like graph evaluation."""
+    """Greedy completions from the exact SFT prompts, scored like graph evaluation.
+
+    Each answer and its score is appended to ``answers`` when given.
+    """
     import torch
 
     stats = {"gold": 0, "gold_errors": 0, "false_refusals": 0, "negatives": 0, "missed_refusals": 0}
@@ -73,9 +78,21 @@ def decisions(
                     stats["gold"] += int(score.answer_correct is not None)
                     stats["gold_errors"] += int(score.answer_correct is False)
                     stats["false_refusals"] += int(score.refused)
+                    correct = score.answer_correct is not False and not score.refused
                 else:
+                    correct = is_refusal(answer)
                     stats["negatives"] += 1
-                    stats["missed_refusals"] += int(not is_refusal(answer))
+                    stats["missed_refusals"] += int(not correct)
+                if answers is None:
+                    continue
+                if example.objective == "gold":
+                    reference, details = record.answer, score.to_dict()
+                else:
+                    reference = tokenizer.decode(
+                        example.completion_ids[:-1], skip_special_tokens=True
+                    )
+                    details = {"refused": correct}
+                answers.append(Decision(example, answer, reference, correct, details))
     finally:
         model.train()
     return stats

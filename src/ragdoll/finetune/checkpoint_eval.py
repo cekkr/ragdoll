@@ -4,6 +4,10 @@ With ``[eval] pool`` each checkpoint gets the next random draw of ``limit``
 traces from a fixed pool (:mod:`ragdoll.finetune.validation`); without it every
 checkpoint is scored on the same ``limit`` traces.
 
+While a checkpoint is scored, ``transcripts/checkpoint-step-<N>.md`` in the training
+run shows each question step by step: context, planning rounds with reasoning,
+queries and results, answer, reference and scores (:mod:`ragdoll.finetune.transcript`).
+
 A ``[probe]`` section in the same config also asks every scored checkpoint
 self-checking questions about what training had taught it by then
 (:mod:`ragdoll.finetune.probe`).
@@ -42,6 +46,7 @@ from ragdoll.dataset_files import load_dataset, resolve_dataset
 from ragdoll.finetune import evaluate, probe, validation
 from ragdoll.finetune.metrics import intervals
 from ragdoll.finetune.train import ADAPTER_DIR, CHECKPOINT, TRAIN_REPORT
+from ragdoll.finetune.transcript import Transcript, progress, transcript_path
 from ragdoll.records import Record
 from ragdoll.runs import RUN_RECORD_FILE, create_run_dir, write_json
 
@@ -163,9 +168,18 @@ def score(
 
         def keep(row: dict[str, Any]) -> None:
             predictions.append(row)
-            print(f"  [{row['mode']}] {row['record_id']}", flush=True)
+            print(progress(row), flush=True)
 
-        with GGUFModel(config.inference, seed=config.seed, adapter_path=gguf) as model:
+        written = transcript_path(train_run, "checkpoint", step)
+        print(f"transcript: {written}", flush=True)
+        with (
+            GGUFModel(config.inference, seed=config.seed, adapter_path=gguf) as model,
+            Transcript(
+                written,
+                f"Validation answers of checkpoint step {step}",
+                max_rounds=config.planning.max_rounds,
+            ) as transcript,
+        ):
             plan = evaluate.trace_planner(
                 model.chat, config.retrieval, config.planning, model.count_tokens
             )
@@ -176,6 +190,7 @@ def score(
                 plan=plan,
                 strict_grounding=config.grounding.strict,
                 on_prediction=keep,
+                on_transcript=transcript.add,
             )
             device = model.placement.to_dict()
             seconds = round(time.monotonic() - started, 1)
@@ -224,6 +239,7 @@ def score(
                 )
             },
             "metrics_dir": str(run_dir),
+            "transcript": str(written),
             "sample": drawn,
             "intervals": report["intervals"],
             "metrics": {mode: groups["all"] for mode, groups in metrics.items()},

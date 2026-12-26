@@ -134,6 +134,8 @@ class Planner:
                 "new_items": [],
                 "new_entities": [],
             }
+            if completion.reasoning:
+                record["reasoning"] = completion.reasoning
             if guided:
                 record["visible_items"] = list(bundle.items)
             rounds.append(record)

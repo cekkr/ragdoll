@@ -210,6 +210,11 @@ def test_scoring_also_probes_the_checkpoint(tmp_path, monkeypatch, export_sft, f
     monkeypatch.setattr(checkpoint_eval, "checkpoint_adapter", lambda *args: (10, 5, tmp_path))
     entry = checkpoint_eval.score(config, train_run, 0, scratch=tmp_path)
     assert len(loaded) == 1 and entry["checkpoint_step"] == 10
+    transcript = paths.Path(entry["transcript"])
+    assert transcript == train_run / "transcripts" / "checkpoint-step-000010.md"
+    text = transcript.read_text()
+    assert text.count("**Question:**") == 2 and text.count("I do not know.") >= 2
+    assert "**Reference answer:**" in text and "Checks: `answer_correct` no" in text
     probed = entry["probes"]
     assert probed["store_ok"] and "error" not in probed
     metrics = json.loads((paths.Path(probed["dir"]) / probe.PROBE_METRICS_FILE).read_text())

@@ -248,10 +248,10 @@ def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeyp
     losses = iter((0.3, 0.4))
     monkeypatch.setattr(train, "evaluate_loss", lambda *args: next(losses))
 
-    def interrupt(model, batch, optimizer, scheduler, settings, device):
+    def interrupt(model, batch, optimizer, scheduler, settings, device, *rest):
         if scheduler.last_epoch == 3:
             raise train.TrainError("interrupted")
-        return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+        return optimizer_step(model, batch, optimizer, scheduler, settings, device, *rest)
 
     monkeypatch.setattr(train, "optimizer_step", interrupt)
     with pytest.raises(train.TrainError, match="interrupted"):
@@ -299,10 +299,10 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
     assert ok
     optimizer_step = train.optimizer_step
 
-    def interrupt(model, batch, optimizer, scheduler, settings, device):
+    def interrupt(model, batch, optimizer, scheduler, settings, device, *rest):
         if scheduler.last_epoch == 3:
             raise train.TrainError("interrupted")
-        return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+        return optimizer_step(model, batch, optimizer, scheduler, settings, device, *rest)
 
     monkeypatch.setattr(train, "optimizer_step", interrupt)
     with pytest.raises(train.TrainError, match="interrupted"):
@@ -341,10 +341,10 @@ def test_resume_with_new_learning_rate_and_data(setup, tmp_path, monkeypatch):
     optimizer_step, evaluate_loss = train.optimizer_step, train.evaluate_loss
 
     def interrupt_at(last):
-        def step(model, batch, optimizer, scheduler, settings, device):
+        def step(model, batch, optimizer, scheduler, settings, device, *rest):
             if scheduler.last_epoch == last:
                 raise train.TrainError("interrupted")
-            return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+            return optimizer_step(model, batch, optimizer, scheduler, settings, device, *rest)
 
         return step
 
@@ -394,10 +394,10 @@ def test_resume_with_faster_decay_is_kept_by_later_resumes(setup, tmp_path, monk
     optimizer_step = train.optimizer_step
 
     def interrupted(name, last, **more):
-        def step(model, batch, optimizer, scheduler, settings, device):
+        def step(model, batch, optimizer, scheduler, settings, device, *rest):
             if scheduler.last_epoch == last:
                 raise train.TrainError("interrupted")
-            return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+            return optimizer_step(model, batch, optimizer, scheduler, settings, device, *rest)
 
         monkeypatch.setattr(train, "optimizer_step", step)
         with pytest.raises(train.TrainError, match="interrupted"):
@@ -791,10 +791,10 @@ def test_mixed_warm_checkpoint_recovery_preserves_order_and_skips_reset(
     assert ok
     optimizer_step = train.optimizer_step
 
-    def interrupt(model, batch, optimizer, scheduler, settings, device):
+    def interrupt(model, batch, optimizer, scheduler, settings, device, *rest):
         if scheduler.last_epoch == 3:
             raise train.TrainError("interrupt")
-        return optimizer_step(model, batch, optimizer, scheduler, settings, device)
+        return optimizer_step(model, batch, optimizer, scheduler, settings, device, *rest)
 
     monkeypatch.setattr(train, "optimizer_step", interrupt)
     with pytest.raises(train.TrainError, match="interrupt"):
@@ -879,7 +879,7 @@ def test_guarded_resume_keeps_initial_decisions_and_selected_weights(
     }
     original = train.optimizer_step
 
-    def interrupt(model, batch, optimizer, scheduler, settings, device):
+    def interrupt(model, batch, optimizer, scheduler, settings, device, *rest):
         if scheduler.last_epoch == 2:
             raise train.TrainError("interrupt")
         return original(model, batch, optimizer, scheduler, settings, device)
@@ -899,3 +899,66 @@ def test_guarded_resume_keeps_initial_decisions_and_selected_weights(
     assert result["validation_history"][-1]["validation_loss"] == 0.05
     weights = Path(train.ADAPTER_DIR) / "adapter_model.safetensors"
     assert (run / weights).read_bytes() == (first / weights).read_bytes()
+
+
+@pytest.mark.parametrize("pass_tokens", [0, 600])
+def test_example_log_shows_each_prompt_and_never_changes_training(setup, tmp_path, pass_tokens):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    weights = Path(train.LAST_ADAPTER_DIR) / "adapter_model.safetensors"
+    options = {
+        "max_steps": 3,
+        "eval_every": 2,
+        "evaluate_before": True,
+        "lora_dropout": 0.1,
+        "first_token_weight": 2.0,
+        "pass_tokens": pass_tokens,
+    }
+
+    def trained(name, every):
+        settings = {**options, "transcript_every": every}
+        return train.run(config(tmp_path, sft_dir, base, name=name, **settings))[0]
+
+    silent, logged = trained("silent", 0), trained("logged", 2)
+    assert (silent / weights).read_bytes() == (logged / weights).read_bytes()
+    assert not (silent / train.EXAMPLES_FILE).exists()
+    assert not (silent / "transcripts").exists()
+
+    rows = [json.loads(line) for line in (logged / train.EXAMPLES_FILE).read_text().splitlines()]
+    assert [(r["phase"], r["step"]) for r in rows] == [
+        ("validation", 0),
+        *[("train", 1)] * 2,
+        *[("train", 2)] * 2,
+        ("validation", 2),
+        *[("train", 3)] * 2,
+        ("validation", 3),
+    ]
+    log = [json.loads(line) for line in (logged / train.TRAIN_LOG).read_text().splitlines()]
+    assert rows[5]["loss"] == pytest.approx(log[1]["validation_loss"], abs=1e-5)
+    first = rows[0]
+    assert first["record"] == "r0" and first["sft_step"] == 0
+    shown = json.loads((sft_dir / sft_file("validation")).read_text())
+    assert first["target"] == tokenizer.decode(shown["completion_ids"])
+    assert first["wrong_tokens"] == len(first["misses"]) > 0  # an untrained random model
+
+    names = sorted(path.name for path in (logged / "transcripts").iterdir())
+    assert names == [
+        "learning-step-000001.md",
+        "learning-step-000002.md",
+        "validation-step-000000.md",
+        "validation-step-000002.md",
+        "validation-step-000003.md",
+    ]
+    text = (logged / "transcripts" / "validation-step-000000.md").read_text()
+    assert tokenizer.decode(shown["prompt_ids"]) in text and "**Reference reply:**" in text
+    assert f'expected "{first["misses"][0]["expected"]}"' in text
+
+
+def test_transcript_setting_may_change_on_recovery(tmp_path):
+    original = config(tmp_path, tmp_path / "sft", tmp_path / "base")
+    saved = train.config_to_dict(original)
+    del saved["train"]["transcript_every"]  # a run from before the setting
+    (tmp_path / train.RUN_RECORD_FILE).write_text(json.dumps({"config": saved}))
+    (tmp_path / train.TRAIN_LOG).write_text('{"step": 1}\n')
+    changed = config(tmp_path, tmp_path / "sft", tmp_path / "base", transcript_every=5)
+    assert train.recovery_rows(tmp_path, changed, 1) == [{"step": 1}]

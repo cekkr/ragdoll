@@ -54,7 +54,7 @@ class Sample:
     record: Record
     prediction: Mapping[str, Any]
     retrieval: Retrieval
-    #: The planning prompt of each round, then the answer prompt.
+    #: The planning prompt of each round, then the answer prompt (empty: not kept).
     prompts: tuple[list[dict[str, str]], ...]
 
     @property
@@ -105,8 +105,17 @@ def select(
     return sorted(chosen, key=lambda r: (stratum(records[r["record_id"]]), r["record_id"]))
 
 
-def _block(text: str, language: str = "text") -> list[str]:
+def block(text: str, language: str = "text") -> list[str]:
     return [f"{FENCE}{language}", text, FENCE, ""]
+
+
+def reasoning_lines(reply: str) -> list[str]:
+    """The note a guided planning reply gives before its queries, if it has one."""
+    try:
+        note = parse_plan(reply).note
+    except PlanError:
+        return []
+    return [f"**Reasoning:** {note}", ""] if note else []
 
 
 def _canonical(reply: str) -> str:
@@ -165,17 +174,20 @@ def render_sample(number: int, sample: Sample, max_rounds: int) -> list[str]:
         "",
         "**Context before planning:**",
         "",
-        *_block(serialize_context(record.context)),
+        *block(serialize_context(record.context)),
     ]
     entities = [f"`{e.id}` {e.name} ({e.type})" for e in record.context.graph.entities]
     lines += [f"Entities it can query: {'; '.join(entities) or 'none'}.", ""]
     for index, step in enumerate(sample.retrieval.rounds):
         expected = record.trace.rounds[index].text() if index < len(record.trace.rounds) else None
-        lines += [f"**Round {index + 1}, model reply:**", "", *_block(step["reply"], "json")]
+        lines += [f"**Round {index + 1}, model reply:**", ""]
+        if step.get("reasoning"):
+            lines += ["Thinking:", "", *block(step["reasoning"])]
+        lines += [*reasoning_lines(step["reply"]), *block(step["reply"], "json")]
         if expected is None:
             lines += ["The reference trace has no such round.", ""]
         elif _canonical(step["reply"]) != expected:
-            lines += ["The reference trace replies here:", "", *_block(expected, "json")]
+            lines += ["The reference trace replies here:", "", *block(expected, "json")]
         for query in step["queries"]:
             ids = ", ".join(f"`{i}`" for i in query["ids"]) or "nothing"
             more = " (cut at the limit)" if query.get("truncated") else ""
@@ -193,13 +205,13 @@ def render_sample(number: int, sample: Sample, max_rounds: int) -> list[str]:
             lines.append("")
         if step["new_items"]:
             added = serialize_context(ContextBundle.from_graph(graph, step["new_items"]))
-            lines += ["Added to the context:", "", *_block(added)]
+            lines += ["Added to the context:", "", *block(added)]
     left_out = record.trace.rounds[len(sample.retrieval.rounds) :]
     if left_out:
         lines += [
             "**Rounds of the reference trace the model never reached:**",
             "",
-            *_block("\n".join(r.text() for r in left_out), "json"),
+            *block("\n".join(r.text() for r in left_out), "json"),
         ]
     lines += [
         (
@@ -207,19 +219,61 @@ def render_sample(number: int, sample: Sample, max_rounds: int) -> list[str]:
             f"{len(sample.retrieval.bundle.items)} items."
         ),
         "",
-        "**Model answer:**",
-        "",
-        *_block(prediction["answer"]),
+        *_answer_lines(record, prediction),
+    ]
+    return [*lines, *_articles(sample.retrieval.bundle)]
+
+
+def _answer_lines(record: Record, prediction: Mapping[str, Any]) -> list[str]:
+    lines = []
+    if prediction.get("reasoning"):
+        lines += ["**Model thinking:**", "", *block(prediction["reasoning"])]
+    lines += ["**Model answer:**", "", *block(prediction["answer"])]
+    if "original_answer" in prediction:
+        problems = "; ".join(prediction["grounding"]["problems"])
+        lines += [
+            f"Strict grounding replaced the model's own answer ({problems}):",
+            "",
+            *block(prediction["original_answer"]),
+        ]
+    return [
+        *lines,
         "**Reference answer:**",
         "",
-        *_block(record.answer),
+        *block(record.answer),
         (
             f"Checks: {_checks(prediction['score'])}. Source: {record.provenance.source}, "
             f"{record.provenance.licence}."
         ),
         "",
     ]
-    return [*lines, *_articles(sample.retrieval.bundle)]
+
+
+def render_prediction(
+    number: int,
+    record: Record,
+    prediction: Mapping[str, Any],
+    retrieval: Retrieval | None,
+    context: ContextBundle | None,
+    *,
+    max_rounds: int,
+) -> list[str]:
+    """One prediction of any mode as it was made; ``context`` is what the answer prompt showed."""
+    if prediction["mode"] == PLANNED and retrieval is not None:
+        return render_sample(number, Sample(record, prediction, retrieval, ()), max_rounds)
+    verdict = {True: "**Right.**", False: "**Wrong.**", None: "Not scored."}
+    lines = [
+        f"## {number}. {prediction['mode']} — `{record.id}`",
+        "",
+        verdict[outcome(dict(prediction))],
+        "",
+        f"**Question:** {record.question}",
+        "",
+    ]
+    if context is not None:
+        lines += ["**Context:**", "", *block(serialize_context(context))]
+    lines += _answer_lines(record, prediction)
+    return [*lines, *(_articles(context) if context is not None else [])]
 
 
 def _articles(bundle: ContextBundle) -> list[str]:
@@ -282,7 +336,7 @@ def render(samples: Sequence[Sample], *, max_rounds: int, facts: Sequence[str]) 
         ("Answer prompt", first.prompts[-1]),
     ):
         for message in messages:
-            lines += [f"**{title}, {message['role']} message:**", "", *_block(message["content"])]
+            lines += [f"**{title}, {message['role']} message:**", "", *block(message["content"])]
     for number, sample in enumerate(samples, 1):
         lines += render_sample(number, sample, max_rounds)
     return "\n".join(lines).rstrip() + "\n"

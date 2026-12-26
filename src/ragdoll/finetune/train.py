@@ -36,7 +36,10 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
 Writes to ``runs/finetune/<UTC>-<name>/``: ``adapter/`` (selected
 checkpoint), ``adapter-last/``, ``train_log.jsonl`` (every optimizer step and
 evaluation), ``train.json`` (settings, data, base model commit, devices,
-library versions, losses, durations). ``--check`` writes ``check.json`` instead:
+library versions, losses, durations). With ``transcript_every`` (default 50)
+also ``examples.jsonl`` (loss, reference reply and wrongly predicted tokens of
+every example) and readable ``transcripts/`` (ragdoll.finetune.transcript).
+``--check`` writes ``check.json`` instead:
 LoRA modules, parameter counts, parity, peak memory and seconds for two
 optimizer steps on the longest examples, and an estimate of the full run.
 Exit status: 0 done, 1 tokenizer mismatch, 2 config, data or model error.
@@ -77,6 +80,7 @@ from ragdoll.engine.cheetah import CheetahGraphStore, LocalCheetahServer
 from ragdoll.engine.store import GraphStoreError
 from ragdoll.finetune import selection
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
+from ragdoll.finetune.transcript import EXAMPLES_FILE, ExampleLog, Seen
 from ragdoll.runs import (
     RUN_RECORD_FILE,
     create_run_dir,
@@ -227,6 +231,7 @@ def recovery_rows(
         "checkpoint_interval_seconds",
         "checkpoint_eval",
         "max_hours",
+        "transcript_every",
     }
     if train_settings["resume_new_data"]:
         recovery_settings |= {"sft_dir", "sft_run"}
@@ -479,9 +484,17 @@ def add_lora(
 
 
 def example_loss(
-    model: Any, example: Example, device: str, *, first_token_weight: float = 1.0
+    model: Any,
+    example: Example,
+    device: str,
+    *,
+    first_token_weight: float = 1.0,
+    seen: list[Seen] | None = None,
 ) -> Any:
-    """Weighted sum of cross-entropies of the completion tokens of ``example`` (a 0-dim tensor)."""
+    """Weighted sum of cross-entropies of the completion tokens of ``example`` (a 0-dim tensor).
+
+    ``seen`` collects the uniform mean loss and the most likely tokens for the debug log.
+    """
     import torch
     import torch.nn.functional as F
 
@@ -494,9 +507,15 @@ def example_loss(
     predicted = logits[0, :-1].float()
     target = torch.tensor(example.completion_ids, device=device)
     if first_token_weight == 1.0:
-        return F.cross_entropy(predicted, target, reduction="sum")
-    losses = F.cross_entropy(predicted, target, reduction="none")
-    return losses.sum() + (first_token_weight - 1) * losses[0]
+        total = weighted = F.cross_entropy(predicted, target, reduction="sum")
+    else:
+        losses = F.cross_entropy(predicted, target, reduction="none")
+        total = losses.sum()
+        weighted = total + (first_token_weight - 1) * losses[0]
+    if seen is not None:
+        mean = float(total.detach()) / len(example.completion_ids)
+        seen.append(Seen(example, mean, predicted.argmax(-1).tolist()))
+    return weighted
 
 
 def passes(examples: Sequence[Example], pass_tokens: int) -> list[list[Example]]:
@@ -517,7 +536,12 @@ def passes(examples: Sequence[Example], pass_tokens: int) -> list[list[Example]]
 
 
 def group_losses(
-    model: Any, group: Sequence[Example], device: str, *, first_token_weight: float = 1.0
+    model: Any,
+    group: Sequence[Example],
+    device: str,
+    *,
+    first_token_weight: float = 1.0,
+    seen: list[Seen] | None = None,
 ) -> Any:
     """:func:`example_loss` of every example of ``group``, from one forward pass (a 1-dim tensor).
 
@@ -529,7 +553,9 @@ def group_losses(
     import torch.nn.functional as F
 
     if len(group) == 1:
-        loss = example_loss(model, group[0], device, first_token_weight=first_token_weight)
+        loss = example_loss(
+            model, group[0], device, first_token_weight=first_token_weight, seen=seen
+        )
         return loss.unsqueeze(0)
     width = max(e.tokens for e in group)
     ids = torch.zeros((len(group), width), dtype=torch.long)
@@ -548,12 +574,21 @@ def group_losses(
     hidden = base.model(input_ids=ids.to(device)).last_hidden_state
     logits = base.get_output_embeddings()(hidden[scored.to(device)]).float()
     losses = F.cross_entropy(logits, targets[scored].to(device), reduction="none")
+    if seen is not None:
+        sizes = [len(e.completion_ids) for e in group]
+        parts = zip(losses.detach().split(sizes), logits.argmax(-1).split(sizes), strict=True)
+        for example, (part, best) in zip(group, parts, strict=True):
+            seen.append(Seen(example, float(part.mean()), best.tolist()))
     losses = losses * weights[scored].to(device)
     return torch.zeros(len(group), device=device).index_add(0, rows, losses)
 
 
 def evaluate_loss(
-    model: Any, examples: Sequence[Example], device: str, pass_tokens: int = 0
+    model: Any,
+    examples: Sequence[Example],
+    device: str,
+    pass_tokens: int = 0,
+    seen: list[Seen] | None = None,
 ) -> float | None:
     """Token-average completion loss over ``examples`` (``None`` without examples)."""
     import torch
@@ -565,7 +600,7 @@ def evaluate_loss(
     tokens = 0
     with torch.no_grad():
         for group in passes(examples, pass_tokens):
-            total += float(group_losses(model, group, device).sum())
+            total += float(group_losses(model, group, device, seen=seen).sum())
             tokens += sum(len(e.completion_ids) for e in group)
     model.train()
     return total / tokens
@@ -578,6 +613,7 @@ def optimizer_step(
     scheduler: Any,
     settings: TrainConfig,
     device: str,
+    seen: list[Seen] | None = None,
 ) -> float:
     """One optimizer step over ``batch``; returns its weighted token-average loss."""
     import torch
@@ -592,7 +628,7 @@ def optimizer_step(
             else tokens
             for e in group
         ]
-        losses = group_losses(model, group, device, first_token_weight=weight)
+        losses = group_losses(model, group, device, first_token_weight=weight, seen=seen)
         loss = (losses / torch.tensor(denominators, device=device)).sum()
         loss.backward()
         total += float(loss.detach())
@@ -630,18 +666,24 @@ def reset_training_database(port: int | None, run_dir: Path) -> dict[str, Any]:
 
 
 def validation_losses(
-    model: Any, examples: list[Example], device: str, *, mixed: bool, pass_tokens: int = 0
+    model: Any,
+    examples: list[Example],
+    device: str,
+    *,
+    mixed: bool,
+    pass_tokens: int = 0,
+    seen: list[Seen] | None = None,
 ) -> tuple[float | None, dict[str, float]]:
     """Keep the original token average while reporting each objective in one pass."""
     if not mixed:
-        return evaluate_loss(model, examples, device, pass_tokens), {}
+        return evaluate_loss(model, examples, device, pass_tokens, seen), {}
     groups: dict[str, list[Example]] = defaultdict(list)
     for example in examples:
         groups[example.objective].append(example)
     losses = {}
     total = tokens = 0
     for name, group in groups.items():
-        loss = evaluate_loss(model, group, device, pass_tokens)
+        loss = evaluate_loss(model, group, device, pass_tokens, seen)
         if loss is None or not math.isfinite(loss):
             raise TrainError(f"invalid validation loss for {name}")
         losses[name] = loss
@@ -856,6 +898,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         )
         return run_dir, ok
 
+    examples_log = ExampleLog(run_dir, tokenizer, settings.transcript_every)
+    if settings.transcript_every:
+        print(f"example log: {run_dir / EXAMPLES_FILE}", flush=True)
     initial: dict[str, Any] = {}
     if settings.guarded_selection and checkpoint is not None:
         initial = checkpoint["initial"]
@@ -866,7 +911,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             device,
             mixed=settings.mixed_batches,
             pass_tokens=settings.pass_tokens,
+            seen=(seen := examples_log.watch()),
         )
+        examples_log.validation(0, seen)
         if baseline is None or not math.isfinite(baseline):
             raise TrainError("evaluate_before requires a finite validation loss")
         initial["initial_validation_loss"] = baseline
@@ -874,8 +921,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             initial["initial_objective_losses"] = losses
         if settings.guarded_selection:
             initial["initial_decisions"] = selection.decisions(
-                model, tokenizer, device, validation, labels
+                model, tokenizer, device, validation, labels, answers := examples_log.watch()
             )
+            examples_log.decisions(0, answers)
     if initial:
         common.update(initial)
         print(json.dumps(initial), flush=True)
@@ -983,7 +1031,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         for row in previous_rows:
             log.write(json.dumps(row) + "\n")
         for step, batch in enumerate(batches, start=resume_step + 1):
-            loss = optimizer_step(model, batch, optimizer, scheduler, settings, device)
+            seen = examples_log.watch()
+            loss = optimizer_step(model, batch, optimizer, scheduler, settings, device, seen)
+            examples_log.training(step, seen)
             if not math.isfinite(loss):
                 raise TrainError(f"non-finite training loss at step {step}")
             entry = {
@@ -1008,7 +1058,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     device,
                     mixed=settings.mixed_batches,
                     pass_tokens=settings.pass_tokens,
+                    seen=(seen := examples_log.watch()),
                 )
+                examples_log.validation(step, seen)
                 if validation_loss is not None and not math.isfinite(validation_loss):
                     raise TrainError(f"non-finite validation loss at step {step}")
                 entry["validation_loss"] = validation_loss
@@ -1016,7 +1068,15 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 if losses:
                     entry["objective_losses"] = measurement["objective_losses"] = losses
                 if settings.guarded_selection:
-                    decisions = selection.decisions(model, tokenizer, device, validation, labels)
+                    decisions = selection.decisions(
+                        model,
+                        tokenizer,
+                        device,
+                        validation,
+                        labels,
+                        answers := examples_log.watch(),
+                    )
+                    examples_log.decisions(step, answers)
                     key = selection.selection_key(initial, decisions, losses)
                     entry["decisions"] = measurement["decisions"] = decisions
                     entry["selection_key"] = measurement["selection_key"] = key

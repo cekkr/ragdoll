@@ -697,3 +697,11 @@ def test_eval_code_wrapper_requires_explicit_execution(tmp_path):
         run_config_from_dict(config)
     settings["execute_code"] = True
     assert run_config_from_dict(config).eval.code_python == tmp_path / "container"
+
+
+def test_transcript_interval_is_not_negative():
+    from ragdoll.config import TrainConfig
+
+    assert TrainConfig(sft_run="s", transcript_every=0).transcript_every == 0
+    with pytest.raises(ConfigError, match="transcript_every"):
+        TrainConfig(sft_run="s", transcript_every=-1)

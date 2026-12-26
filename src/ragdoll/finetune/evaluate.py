@@ -14,7 +14,11 @@ then answers from what it found; metrics are grouped by trace pattern — all
 rendered by the shared serializer), scores the
 answers (ragdoll.finetune.metrics) and writes into ``runs/eval/<UTC>-<name>/``::
 
-    run.json  predictions.jsonl  metrics.json
+    run.json  predictions.jsonl  metrics.json  transcript.md
+
+``transcript.md`` shows every question step by step (ragdoll.finetune.transcript)
+while the run goes on. The test split gets none: reading its failures would tune
+on them.
 
 The dataset's format versions must match the code's, otherwise the prompts
 would differ from the ones the dataset was built for. Only the GGUF backend
@@ -79,10 +83,13 @@ from ragdoll.runs import create_run_dir, write_json
 
 PREDICTIONS_FILE = "predictions.jsonl"
 METRICS_FILE = "metrics.json"
+TRANSCRIPT_FILE = "transcript.md"
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
 RetrieveFn = Callable[[str], ContextBundle | Retrieval]
 PlanFn = Callable[[Record], Retrieval]
+#: Record, its prediction, the retrieval (if any) and the context the answer prompt showed.
+TranscriptFn = Callable[[Record, dict[str, Any], Retrieval | None, ContextBundle | None], None]
 CodeScoreFn = Callable[[Record, str], tuple[dict[str, Any], dict[str, Any]]]
 
 
@@ -146,6 +153,7 @@ def evaluate_records(
     trace_retrieve: PlanFn | None = None,
     plan: PlanFn | None = None,
     on_prediction: Callable[[dict[str, Any]], None] | None = None,
+    on_transcript: TranscriptFn | None = None,
     strict_grounding: bool = False,
     code_score: CodeScoreFn | None = None,
 ) -> dict[str, Any]:
@@ -159,7 +167,8 @@ def evaluate_records(
     retrieval finds it); ``not_in_graph`` records stay, the model must refuse
     from what retrieval found. ``plan`` (``trace_planner``) runs ``planned`` mode, which
     takes only ``query_trace`` records and groups metrics by trace pattern. Each
-    prediction is passed to ``on_prediction`` as it is made. With
+    prediction is passed to ``on_prediction`` as it is made, then to
+    ``on_transcript`` with its record, retrieval and context. With
     ``strict_grounding`` (``[grounding] strict``) an answer that is not grounded
     in the context it was shown becomes the refusal (``ragdoll.grounding``)
     before scoring, in every mode with a context; the model's own answer is kept
@@ -206,8 +215,8 @@ def evaluate_records(
             completion = chat(messages)
             seconds = time.perf_counter() - started
             answer, problems = completion.text, None
+            shown = record.gold_context() if mode == WITH_CONTEXT else context
             if strict_grounding and mode != CLOSED_BOOK:
-                shown = record.gold_context() if mode == WITH_CONTEXT else context
                 answer, problems = enforce(completion.text, shown, record.question)
             score = score_answer(record, answer, mode=mode, context=context)
             code_fields, code_details = code_score(record, answer) if code_score else ({}, {})
@@ -219,7 +228,7 @@ def evaluate_records(
             rows.append((mode, group, score))
             if mode == WITH_CONTEXT and record.provenance.generator == "ragdoll.dataset.histories":
                 histories.append((record, answer, score))
-            if on_prediction is not None:
+            if on_prediction is not None or on_transcript is not None:
                 prediction = {
                     "record_id": record.id,
                     "mode": mode,
@@ -246,6 +255,8 @@ def evaluate_records(
                 if retrieval is not None:
                     prediction["context_tokens"] = retrieval.context_tokens
                     prediction["planning_rounds"] = len(retrieval.rounds)
+                    if retrieval.rounds:
+                        prediction["rounds"] = list(retrieval.rounds)
                     discarded = [i for r in retrieval.rounds for i in r["discarded"]]
                     prediction["discarded_items"] = discarded
                     prediction["discarded_citations"] = [
@@ -260,7 +271,10 @@ def evaluate_records(
                     prediction["plan_fallbacks"] = [
                         q for r in retrieval.rounds for q in r["fallback"]
                     ]
-                on_prediction(prediction)
+                if on_prediction is not None:
+                    on_prediction(prediction)
+                if on_transcript is not None:
+                    on_transcript(record, prediction, retrieval, shown)
     metrics = aggregate(rows)
     for group, cell in contrast_metrics(histories).items():
         if group == "all":
@@ -322,14 +336,23 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
         if PLANNED in settings.modes:
             plan = trace_planner(chat, config.retrieval, config.planning, count)
 
+        from ragdoll.finetune.transcript import Transcript, progress
+
+        transcript = None
+        if settings.split != "test":
+            path = run_dir / TRANSCRIPT_FILE
+            title = f"{config.name}: {settings.split} answers step by step"
+            transcript = stack.enter_context(
+                Transcript(path, title, max_rounds=config.planning.max_rounds)
+            )
+            print(f"transcript: {path}")
         print(f"evaluating {len(records)} {settings.split} records x {len(settings.modes)} modes")
         with (run_dir / PREDICTIONS_FILE).open("w", encoding="utf-8") as out:
 
             def save(prediction: dict[str, Any]) -> None:
                 out.write(json.dumps(prediction, ensure_ascii=False, sort_keys=True) + "\n")
                 out.flush()
-                mark = {True: "ok", False: "x", None: "-"}[prediction["score"]["answer_correct"]]
-                print(f"  [{prediction['mode']}] {prediction['record_id']}: {mark}")
+                print(progress(prediction), flush=True)
 
             metrics = evaluate_records(
                 records,
@@ -339,6 +362,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 trace_retrieve=trace_retrieve,
                 plan=plan,
                 on_prediction=save,
+                on_transcript=None if transcript is None else transcript.add,
                 strict_grounding=config.grounding.strict,
                 code_score=code_scorer(settings),
             )

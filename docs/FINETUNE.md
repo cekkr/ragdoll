@@ -2124,6 +2124,7 @@ The training run:
 - With the defaults in `configs/agentic-1k-train.toml`, it does 340 optimizer steps (2 epochs × 170, 16 examples per step), at learning rate 1e-4 with cosine decay and LoRA `r = 16`, `alpha = 32` on every attention, linear-attention and MLP projection of the language model.
 - It writes to `runs/finetune/<UTC>-agentic-1k-train/`:
   - `train_log.jsonl`, one line per optimizer step, with validation loss every 50 steps;
+  - `examples.jsonl` and `transcripts/`, what the model saw and got wrong ([below](#debug-logs));
   - `adapter/`, the adapter with the lowest validation loss;
   - `adapter-last/`;
   - `train.json`, holding settings, base-model commit, device (incl. HIP version), package versions, losses and durations.
@@ -2141,6 +2142,42 @@ seeded batch order. `train.checkpoint_every` controls the step interval.
 checkpoint written at the next optimizer boundary. The trainer also
 checkpoints around validation whenever either interval is enabled.
 Set both intervals to zero to disable rolling checkpoints.
+
+### Debug logs
+
+A training run writes readable Markdown files into its `transcripts/`:
+
+| File | Written | Shows |
+| --- | --- | --- |
+| `learning-step-<N>.md` | at step 1 and every 50 steps | the whole batch: exact prompt, reference reply with its reasoning, loss |
+| `validation-step-<N>.md` | after each validation loss | the same for the 16 examples with the highest loss |
+| `decisions-step-<N>.md` | with `guarded_selection` | every generated answer with its reference and score, wrong ones first |
+| `checkpoint-step-<N>.md` | with [checkpoint scoring](#score-checkpoints-during-training), after each question | context, planning rounds (reasoning, queries, results, errors), answer, reference, scores |
+
+**The first two show no answers written by the model.** They come from the
+passes that training and validation make anyway. The model predicts each token
+after the *reference's* earlier tokens, and the file lists the tokens it would
+have chosen differently. For what the model writes on its own, turn on
+checkpoint scoring.
+
+`examples.jsonl` has one line for every example of every step and validation:
+record, SFT step, objective, loss, reference reply and up to 20 differing
+tokens. It leaves the prompt out. This lists the 20 hardest validation examples
+of a run:
+
+```bash
+jq -rs 'map(select(.phase == "validation")) | sort_by(-.loss)[:20][] | [.step, .loss, .objective, .record] | @tsv' runs/finetune/<run>/examples.jsonl
+```
+
+- `[train] transcript_every` (50) sets the step interval of the learning
+  transcripts. 0 turns off everything here except checkpoint scoring's files.
+  It may change when resuming.
+- Logging does not change training: a test compares the adapters with and
+  without it byte by byte.
+- On real training steps an example takes 0.6 to 1 KB, so the 46,712 steps of
+  the 36-hour run would take about 30 to 45 MB, plus validation. Writing took up
+  to 3 ms per optimizer step on the Mac. It has not been timed on the GPU machine.
+- A resumed run starts new files. The earlier steps stay in the earlier run.
 
 ### Change the learning rate or the data when resuming
 
@@ -2223,7 +2260,11 @@ command line, use
 `--set train.checkpoint_eval.config=configs/agentic-checkpoint-eval.toml`
 and `--set train.checkpoint_eval.every_hours=2`. An optional
 `scratch_dir` chooses the filesystem for the temporary adapter.
-The scorer's progress is recorded in `checkpoint_scoring.log`.
+The scorer's progress is recorded in `checkpoint_scoring.log`, one line per
+question with its outcome, rounds and queries. To follow the model's reasoning
+while it is being scored, open the newest
+`transcripts/checkpoint-step-<N>.md` of the training run
+([debug logs](#debug-logs)).
 
 To attach to an existing run, launch the scorer separately. It waits for the
 next rolling save, then scores every `--interval-seconds` (5,400 by default). Runs created
@@ -2341,8 +2382,10 @@ about 0.2 GiB, for the GPU runtime itself.
 
 [`CURRENT_REASONING_SAMPLES.md`](CURRENT_REASONING_SAMPLES.md) shows 50
 validation traces step by step: the context, each planning reply, what its
-queries returned, the answer and the reference. Write the same document for
-another evaluation with `planned` mode:
+queries returned, the answer and the reference. Every evaluation outside the
+test split writes such a file for all its questions, `transcript.md`, while it
+runs. Its `predictions.jsonl` holds the same planning rounds as data (`rounds`).
+To write a selection, or a document for an older run with `planned` mode:
 
 ```bash
 python -m ragdoll.finetune.samples configs/agentic-checkpoint-eval.toml \

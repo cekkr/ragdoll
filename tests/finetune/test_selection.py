@@ -62,13 +62,20 @@ def test_greedy_decisions_score_both_directions_without_target_tokens(correct):
             return torch.tensor([[1, 2, 7]])
 
     def decode(ids, skip_special_tokens):
-        assert ids.tolist() == [7] and skip_special_tokens
+        assert skip_special_tokens
+        if ids == [3]:  # the refusal's reference, for the debug log only
+            return NOT_IN_CONTEXT
+        assert ids.tolist() == [7]
         return next(it)
 
     model = Model()
+    logged = []
     stats = selection.decisions(
-        model, SimpleNamespace(decode=decode), "cpu", rows, {record.id: record}
+        model, SimpleNamespace(decode=decode), "cpu", rows, {record.id: record}, logged
     )
+    assert [d.answer for d in logged] == (answers if correct else answers[::-1])
+    assert [d.reference for d in logged] == answers
+    assert [d.correct for d in logged] == [correct, correct]
     assert model.training
     assert stats["gold"] == stats["negatives"] == 1
     assert (

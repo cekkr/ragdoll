@@ -821,6 +821,11 @@ class TrainConfig:
     #: Run examples together, right-padded, up to this many padded tokens a pass
     #: (0: one example a pass). Speed and memory only: the loss stays the same.
     pass_tokens: int = 0
+    #: Write a readable transcript of the whole batch (prompt, reference reply, loss, tokens
+    #: the model would choose differently) at the first and every Nth optimizer step, of the
+    #: worst examples of each validation, and one ``examples.jsonl`` line per example.
+    #: Zero turns all of them off. Never changes training.
+    transcript_every: int = 50
     #: Compare generated graph answers and refusals against the initial model.
     guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
@@ -876,6 +881,7 @@ class TrainConfig:
                 "and full validation without loss-based early stopping",
             )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
+        _check(self.transcript_every >= 0, "train.transcript_every must be >= 0")
         _check(0 <= self.pass_tokens <= 65536, "train.pass_tokens must be in [0, 65536]")
         _check(
             self.cheetah_port is None or 0 < self.cheetah_port < 65536,
