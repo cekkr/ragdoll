@@ -80,9 +80,9 @@ class Planner:
 
     def retrieve(self, question: str, *, budget: QueryBudget | None = None) -> Retrieval:
         runner = QueryRunner(self.retriever.store, budget or QueryBudget())
-        ranked = self.retriever.rank(question, runner)
+        ranked, pruned = self.retriever.initial(question, runner)
         candidates = [r.id for r in ranked[: self.retriever.settings.top_k]]
-        return self.plan(question, candidates, runner, ranked=ranked)
+        return self.plan(question, candidates, runner, ranked=ranked, pruned=pruned)
 
     def plan(
         self,
@@ -91,6 +91,7 @@ class Planner:
         runner: QueryRunner,
         *,
         ranked: Sequence[ScoredItem] = (),
+        pruned: tuple[str, ...] = (),
     ) -> Retrieval:
         """Planning rounds starting from ``candidates`` (the first context, in order).
 
@@ -192,7 +193,7 @@ class Planner:
                     elif self.settings.direction_fallback and isinstance(query, About):
                         reversals.append(_reversed(raw, query))
                     for item in items:
-                        if item not in candidates and item not in discarded:
+                        if item not in candidates and item not in discarded and item not in pruned:
                             candidates.append(item)
                             record["new_items"].append(item)
                     for entity in entities:
@@ -222,6 +223,7 @@ class Planner:
             question=question,
             bundle=bundle,
             ranked=tuple(ranked),
+            pruned=pruned,
             skipped=skipped,
             context_tokens=tokens,
             trace=tuple(r.to_dict() for r in runner.trace),
@@ -234,7 +236,9 @@ class Planner:
         if isinstance(query, Search):
             if "kinds" not in raw:
                 query = dataclasses.replace(query, kinds=("entity", *ITEM_KINDS))
-            return dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
+            return self.retriever.expanded(
+                dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
+            )
         if isinstance(query, About):
             return dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
         if isinstance(query, Get):

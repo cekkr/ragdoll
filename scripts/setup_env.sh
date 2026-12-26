@@ -65,6 +65,7 @@ DO_GGUF=1
 DO_BASE=0
 DO_PRETRAINED=0
 DO_OPC=0
+DO_WORDNET=0
 DO_UPDATE=0
 DO_CHEETAH=1
 DO_CHEETAH_BUILD=1
@@ -96,6 +97,7 @@ Fine-tuned model (inference GGUF from ${PRETRAINED_REPO}):
                     a file left by an earlier release is downloaded again.
 
 Datasets (into thirds/datasets/, git-ignored):
+  --with-wordnet    Download WordNet 3.0 and OMW 1.4 archives (~37 MB, checksummed).
   --with-opc-sft    Download OpenCoder ${OPC_REPO} (educational_instruct and
                     package_instruct, ~340 MB, MIT, pinned and checksummed; requires hf).
                     Read the Parquet files with --extras dev,code (pyarrow).
@@ -152,6 +154,7 @@ while [[ $# -gt 0 ]]; do
     --with-base) DO_BASE=1; shift ;;
     --base-dest) BASE_DIR="$(abspath "${2:?--base-dest needs a value}")"; shift 2 ;;
     --with-pretrained) DO_PRETRAINED=1; shift ;;
+    --with-wordnet) DO_WORDNET=1; shift ;;
     --with-opc-sft) DO_OPC=1; shift ;;
     --skip-model) DO_GGUF=0; DO_BASE=0; DO_PRETRAINED=0; shift ;;
     --skip-cheetah) DO_CHEETAH=0; shift ;;
@@ -342,6 +345,23 @@ hf_cli() {
   fi
 }
 
+# Keep the original ZIPs, including each wordnet’s licence and attribution.
+fetch_wordnet() {
+  local dir="${REPO_ROOT}/thirds/datasets/wordnet" name="$1" expected="$2" file digest tmp
+  mkdir -p "$dir"
+  file="$dir/$name"
+  if [[ ! -e "$file" ]]; then
+    tmp="$(mktemp "$dir/.download.XXXXXX")"
+    curl -fLsS "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/$name" -o "$tmp" || die "download failed for $name"
+    digest="$(sha256_of "$tmp")"
+    [[ "${digest%% *}" == "$expected" ]] || die "checksum mismatch for $tmp"
+    mv -n "$tmp" "$file"
+  fi
+  digest="$(sha256_of "$file")"
+  [[ "${digest%% *}" == "$expected" ]] || die "checksum mismatch for $file"
+  log "Verified $file"
+}
+
 # Downloads only the files listed in OPC_FILES at OPC_REVISION and checks each
 # SHA-256; files already present with the right checksum are kept.
 fetch_opc_sft() {
@@ -466,6 +486,10 @@ if [[ "$DO_GGUF" -eq 1 || "$DO_BASE" -eq 1 ]]; then require_git_lfs; fi
 if [[ "$DO_GGUF" -eq 1 ]]; then fetch_gguf; fi
 if [[ "$DO_BASE" -eq 1 ]]; then fetch_base; fi
 if [[ "$DO_PRETRAINED" -eq 1 ]]; then fetch_pretrained; fi
+if [[ "$DO_WORDNET" -eq 1 ]]; then
+  fetch_wordnet wordnet.zip cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59
+  fetch_wordnet omw-1.4.zip 3b941e664852f3297b6040236626065796a2aaf7d7f9eec8779a3beaa1096c2d
+fi
 if [[ "$DO_OPC" -eq 1 ]]; then fetch_opc_sft; fi
 if [[ "$DO_LLAMA_CPP" -eq 1 ]]; then setup_llama_cpp; fi
 log "Done"

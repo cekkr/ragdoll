@@ -237,7 +237,7 @@ def open_service(
     except PitfallError as exc:
         raise ConfigError(f"pitfalls: {exc}") from exc
     try:
-        journal = Journal(config.learning, kg) if config.learning else None
+        journal = Journal(config.learning, kg, config.retrieval) if config.learning else None
     except (OSError, ValueError, sqlite3.Error) as exc:
         raise ConfigError(f"learning: {exc}") from exc
     with ExitStack() as stack:

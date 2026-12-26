@@ -97,3 +97,21 @@ def test_model_tokenizer_is_used(store):
 
     result = Retriever(store, count_tokens=count).retrieve("Pump P2 rated flow")
     assert calls and result.context_tokens == 1
+
+
+def test_wordnet_expands_planned_and_initial_search_without_overflow(store, tmp_path, monkeypatch):
+    from ragdoll.engine import retrieval
+    from ragdoll.engine.planner import Planner
+    from ragdoll.engine.query import MAX_TERMS, MAX_TEXT, Search
+    from ragdoll.lexicon import Lexicon
+
+    lexicon = Lexicon()
+    lexicon.add("company-n", "eng", "maker")
+    lexicon.add("company-n", "eng", "manufacturer")
+    monkeypatch.setattr(retrieval, "load_lexicon", lambda path: lexicon)
+    retriever = Retriever(store, RetrievalConfig(wordnet_dir=tmp_path, hops=0))
+    assert retriever.retrieve("maker").items == ("f-zorvex7-maker",)
+    query = Planner(retriever, lambda _: None)._query({"op": "search", "text": "maker"})
+    assert query.text == "maker manufacturer"
+    for text in ("maker".ljust(MAX_TEXT), "maker " + " ".join(map(str, range(MAX_TERMS - 1)))):
+        assert retriever.expanded(Search(text)) == Search(text)

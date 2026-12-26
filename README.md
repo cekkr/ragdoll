@@ -109,8 +109,13 @@ RAGDOLL_REFERENCE_GGUF="$PWD/thirds/ragdoll/best-qwen-3.5-fine-tuned/RAGdoll-Qwe
 
 [Generate and evaluate deeper query traces](docs/REASONING.md#guided-planning-and-evidence-selection)
 with short retrieval notes and request-local removal of irrelevant facts.
-To try the experimental protocol, append `--set planning.guided=true --set planning.max_rounds=6`
+To try the experimental protocol, append `--set planning.guided=true --set planning.max_rounds=7`
 to the chat command. The published model was trained on the original protocol, which remains the default.
+
+The [depth settings](docs/REASONING.md#depth-and-context-selection) support one to five
+facts per chain. Enable `retrieval.focus` to keep just the evidence on an unambiguous
+path. The [WordNet recipe](docs/REASONING.md#wordnet-training-and-retrieval) builds
+synonym and translation traces and expands searches in English, Italian and Spanish.
 
 ### Develop and evaluate
 

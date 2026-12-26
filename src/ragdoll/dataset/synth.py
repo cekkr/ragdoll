@@ -119,11 +119,11 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, model_state, write_json
 
 GENERATOR = "ragdoll.dataset.synth"
-GENERATOR_VERSION = "3"
+GENERATOR_VERSION = "4"
 #: Version of the two teacher prompts (question, answer).
-SYNTH_PROMPT_VERSION = f"2+references{reasoning.REFERENCES_VERSION}"
+SYNTH_PROMPT_VERSION = f"3+references{reasoning.REFERENCES_VERSION}"
 #: Version of the question and answer checks.
-SYNTH_CHECKS_VERSION = "2"
+SYNTH_CHECKS_VERSION = "3"
 PATCHES_FILE = "patches.jsonl"
 RESULTS_FILE = "results.jsonl"
 REPORT_FILE = "synth.json"
@@ -133,8 +133,8 @@ WORLDS_LICENCE = worlds.LICENCE
 ChatFn = Callable[..., Completion]
 
 QUESTION_SYSTEM = (
-    "You write multi-step questions for a dataset that teaches a model to answer by querying a "
-    "knowledge graph step by step. You get a chain of facts in reasoning order: the first fact "
+    "You write questions of one to five steps for a dataset that teaches a model to answer by "
+    "querying a knowledge graph step by step. You get a chain of facts in reasoning order: the first fact "
     "is about the start entity, and each next fact is about the entity the previous step found. "
     "Follow each stated direction exactly. For a reverse link ask which subject points to the "
     "current object. Each line says which endpoint is known and gives its type. "
@@ -148,10 +148,11 @@ QUESTION_SYSTEM = (
     'JSON object: {"steps": ["...", ...], "question": "..."}.'
 )
 ANSWER_SYSTEM = (
-    "You answer a multi-step question step by step from a chain of facts. Write one short "
+    "You answer a question step by step from a chain of facts. Write one short "
     "sentence per fact, in the given order, that states it and puts its id in square brackets "
     "right after it, then one final sentence that gives the answer. Use only the facts given and "
-    "keep names and values exactly as written. No lists, no markdown. Reply with the answer only."
+    "include both endpoints in each sentence. Keep names and values exactly as written. "
+    "No lists, no markdown. Reply with the answer only."
 )
 
 #: Words of a question that need no support (question words and grammar).
@@ -186,6 +187,7 @@ def _measured(attr: Any) -> bool:
 
 
 _PREDICATE_SYNONYMS = {
+    "builder": ("built", "build"),
     "birth": ("born",),
     "death": ("died", "die"),
     "population": ("people", "inhabit", "resident", "live"),
@@ -355,12 +357,11 @@ def fact_line(kg: KnowledgeGraph, fact: Fact) -> str:
 def fact_clause(kg: KnowledgeGraph, fact: Fact) -> str:
     names = {e.id: e.name for e in kg.entities}
     target = fact.value if fact.value is not None else names[str(fact.object)]
-    return f"the {fact.predicate} of {names[fact.subject]} is {target} {cite(fact.id)}"
+    return f"The {fact.predicate} of {names[fact.subject]} is {target} {cite(fact.id)}"
 
 
 def template_answer(kg: KnowledgeGraph, facts: Sequence[Fact]) -> str:
-    text = ", and ".join(fact_clause(kg, f) for f in facts)
-    return text[:1].upper() + text[1:] + "."
+    return " ".join(f"{fact_clause(kg, f)}." for f in facts)
 
 
 # -- traces ---------------------------------------------------------------------
@@ -717,7 +718,12 @@ def asks_for(question: str, predicate: str) -> bool:
 
 
 def check_question(
-    kg: KnowledgeGraph, chain: Chain, reply: dict[str, Any] | None, answers: Sequence[str]
+    kg: KnowledgeGraph,
+    chain: Chain,
+    reply: dict[str, Any] | None,
+    answers: Sequence[str],
+    *,
+    guided: bool = False,
 ) -> tuple[str | None, list[str], list[str]]:
     """``(question, steps, problems)`` of a parsed teacher reply."""
     if reply is None:
@@ -759,6 +765,13 @@ def check_question(
         problems.append(f"names or numbers not in the facts: {extra}")
     if not asks_for(question, chain.answer.predicate):
         problems.append(f"does not ask for the {chain.answer.predicate}")
+    if guided and not problems:
+        protected = [*answers, *(name for name in hidden if not _contains(start, name))]
+        for n, (step, fact) in enumerate(zip(steps, chain.facts, strict=True), 1):
+            if not asks_for(step, fact.predicate) or not asks_for(question, fact.predicate):
+                problems.append(f"missing relation at step {n}")
+            if any(_contains(step, value) for value in protected):
+                problems.append(f"step {n} reveals a hidden endpoint")
     return (question if not problems else None), steps, problems
 
 
@@ -786,7 +799,17 @@ def check_answer(kg: KnowledgeGraph, chain: Chain, question: str, text: str) -> 
     value = str(chain.answer.value)
     draft = template_answer(kg, chain.facts)
     problems = teacher.check_answer(answer_record(kg, chain, question, draft, value), text)
-    order = list(dict.fromkeys(re.findall(r"\[([^\]]+)\]", text)))
+    # Bind each citation to the statement immediately before it. Merely
+    # mentioning all endpoints somewhere can still teach a broken chain.
+    parts = re.split(r"\[([^\]]+)\]", text)
+    order = parts[1::2]
+    for fact, clause in zip(chain.facts, parts[::2], strict=False):
+        target = fact.value if fact.value is not None else kg.entity(fact.object).name
+        if not all(
+            endpoint.casefold() in clause.casefold()
+            for endpoint in (kg.entity(fact.subject).name, target)
+        ):
+            problems.append(f"missing endpoint before [{fact.id}]")
     if order and order != [f.id for f in chain.facts]:
         problems.append("citations not in the chain's order")
     return [p for p in problems if p != "unchanged"]
@@ -882,13 +905,21 @@ class KBEpisodes:
     def episode(self, seed_node: str, number: int) -> Episode | None:
         builder = _KBGraph(self, random.Random(f"{self.seed}:synth-kb:{number}:{seed_node}"))
         builder.expand(seed_node, incoming=2)
-        first_ring = builder.neighbours(seed_node)
-        for node in first_ring:
-            builder.expand(node, incoming=0)
-        for node in first_ring:
-            for other in builder.neighbours(node):
-                if other != seed_node and other not in first_ring:
-                    builder.expand(other, incoming=0, relations=False)
+        # Grow only as far as the longest requested chain. Final nodes need values only.
+        seen = {seed_node}
+        frontier = [seed_node]
+        for distance in range(1, self.settings.max_hops):
+            frontier = list(
+                dict.fromkeys(
+                    other
+                    for node in frontier
+                    for other in builder.neighbours(node)
+                    if other not in seen
+                )
+            )
+            seen.update(frontier)
+            for node in frontier:
+                builder.expand(node, incoming=0, relations=distance < self.settings.max_hops - 1)
         try:
             kg = builder.graph(f"synth-kq-{self.key(seed_node)}-{number:05d}")
         except KnowledgeGraphError:
@@ -987,8 +1018,11 @@ class _KBGraph:
         if not self._usable(node):
             return
         self._node(node)
+        # Check uniqueness locally instead of scanning the full corpus for every new hop.
+        attributes = self.kb.attributes.get(node, ())
+        counts = Counter(a.key for a in attributes)
         attrs = [
-            a for a in self.kb.attributes.get(node, ()) if node in self.owner.by_key.get(a.key, ())
+            a for a in attributes if counts[a.key] == 1 and a.key.lower() in ASKABLE_ATTRIBUTES
         ]
         options: list[tuple[str, Any]] = [("value", a) for a in attrs]
         if relations:
@@ -1137,7 +1171,7 @@ class Synthesizer:
     max_facts: int
     guided: bool = False
     direction_fallback: bool = True
-    counts: Counter[str] = field(default_factory=Counter)
+    attempts_by_source: Counter[str] = field(default_factory=Counter)
     numbers: Counter[str] = field(default_factory=Counter)
 
     def ask(self, messages: list[dict[str, str]], number: int) -> Completion:
@@ -1146,7 +1180,14 @@ class Synthesizer:
 
     def chain_records(self, episode: Episode, rng: random.Random) -> tuple[list[Record], dict]:
         """The records of one chain of ``episode`` and a result row for ``results.jsonl``."""
-        hops = rng.randint(self.settings.min_hops, self.settings.max_hops)
+        if self.guided:
+            # Cycle independently per source so even a short run exercises each level.
+            source = "kqapro" if episode.real else "worlds"
+            span = self.settings.max_hops - self.settings.min_hops + 1
+            hops = self.settings.min_hops + self.attempts_by_source[source] % span
+            self.attempts_by_source[source] += 1
+        else:
+            hops = rng.randint(self.settings.min_hops, self.settings.max_hops)
         chain = find_chain(episode.kg, rng, hops, episode.start, episode.unique_hop)
         result: dict[str, Any] = {"episode": episode.id, "hops": hops}
         if chain is None:
@@ -1181,16 +1222,30 @@ class Synthesizer:
         question = None
         steps: list[str] = []
         attempts = []
-        typed = self.guided and not episode.real and chain.pattern == "inverse"
+        typed = self.guided and not episode.real and (chain.pattern == "inverse" or hops == 1)
         for number in range(1 if typed else self.settings.attempts):
             if typed:
                 raw = json.dumps(inverse_world_question(kg, chain))
             else:
                 raw = self.ask(question_messages(kg, chain), number).text
-            question, steps, problems = check_question(kg, chain, parse_reply(raw), answers)
+            question, steps, problems = check_question(
+                kg, chain, parse_reply(raw), answers, guided=self.guided
+            )
             attempts.append({"text": raw, "problems": problems})
             if question is not None or "skipped by the teacher" in problems:
                 break
+        if (
+            not question
+            and self.guided
+            and not episode.real
+            and not typed
+            and "skipped by the teacher" not in problems
+        ):
+            # Recover a dropped link with the same direction-preserving construction.
+            typed = True
+            raw = inverse_world_question(kg, chain)
+            question, steps, problems = check_question(kg, chain, raw, answers, guided=True)
+            attempts.append({"text": json.dumps(raw), "problems": problems})
         result["question_writer"] = "typed" if typed else "teacher"
         result["question_attempts"] = attempts
         if question is None:
@@ -1380,6 +1435,7 @@ def synthesize(
         "by_split": dict(Counter(r.split for r in records)),
         "answer_writer": dict(Counter(r.provenance.params["answer_writer"] for r in records)),
         "excluded_entities": len(excluded),
+        "by_hops": dict(Counter(r.provenance.params["hops"] for r in records)),
         "by_rounds": dict(Counter(len(r.trace.rounds) for r in records)),
         "discarded_items": sum(
             len(step.reply.get("discard", ())) for r in records for step in r.trace.rounds

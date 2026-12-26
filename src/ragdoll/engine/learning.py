@@ -13,9 +13,10 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from ragdoll.config import EvidenceDocument, LearningConfig
+from ragdoll.config import EvidenceDocument, LearningConfig, RetrievalConfig
 from ragdoll.evidence import Claim, Decision, check_revision, decide, instant
 from ragdoll.knowledge import Fact, KnowledgeGraph
+from ragdoll.lexicon import attribute_question, load_lexicon, translated_label
 
 TOPIC = ("subject", "predicate", "context")
 FIELDS = {*TOPIC, "value", "effective", "action", "replaces", "quote"}
@@ -48,7 +49,13 @@ def _now() -> str:
 
 
 class Journal:
-    def __init__(self, config: LearningConfig, kg: KnowledgeGraph) -> None:
+    def __init__(
+        self, config: LearningConfig, kg: KnowledgeGraph, retrieval: RetrievalConfig | None = None
+    ) -> None:
+        self.retrieval = retrieval or RetrievalConfig()
+        self.lexicon = (
+            load_lexicon(self.retrieval.wordnet_dir) if self.retrieval.wordnet_dir else None
+        )
         self.config = config
         self.kg = kg
         self.facts: dict[tuple[str, str], list[Fact]] = {}
@@ -198,6 +205,25 @@ class Journal:
         explicit = filters is not None
         if not explicit:
             filters = _parse_question(question)
+            # Resolve only an aligned attribute in a plain, single-topic question.
+            # Explicit filters, historical requests and writes always retain their keys.
+            source, target = self.retrieval.query_language, self.retrieval.graph_language
+            if self.lexicon and source != target:
+                parsed = attribute_question(question, source)
+                if (
+                    parsed
+                    and len(parsed[1]) == 1
+                    and (not filters or set(filters) == {"subject", "predicate"})
+                ):
+                    subject, labels = parsed
+                    predicate = translated_label(self.lexicon, labels[0], source, target)
+                    if predicate:
+                        translated = {"subject": subject, "predicate": predicate}
+                        try:
+                            _topic(translated)
+                        except ValueError:
+                            return None
+                        filters = translated
             if filters is None:
                 return None
         if not isinstance(filters, dict) or set(filters) - FILTERS:

@@ -1,0 +1,9 @@
+# Build wordnet-dataset and guided-synth first. Keep both original runs intact.
+name = "guided-wordnet-mix"
+kind = "dataset"
+seed = 23
+
+[curate]
+base_run = "wordnet"
+synth_run = "guided-synth"
+allowed_licences = ["Apache-2.0", "WordNet-3.0", "CC-BY-3.0"]

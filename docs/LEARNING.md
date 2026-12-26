@@ -38,6 +38,21 @@ example. The replacement and the original stay linked.
 :recall {"subject":"Atlas","predicate":"route","context":"pilot","view":"personal","history":true}
 ```
 
+## Looking up a claim in another language
+
+With the [WordNet files and language settings](REASONING.md#wordnet-training-and-retrieval),
+a simple attribute question can use a different language from a saved claim.
+For example, set `retrieval.query_language=spa` and `retrieval.graph_language=eng`.
+Save `{"subject":"Torvale","predicate":"population","value":"8231","effective":"2024-01-01"}`
+with `:learn`, then ask “¿Cuál es la población de Torvale?”
+
+Only a single predicate is translated, with an aligned reviewed label or
+one noun sense, one target term and one sense for that term. Keep the
+subject unchanged. Writes, explicit filters and dated or personal requests
+continue to use the original keys. The journal applies the same actor,
+visibility, time and priority rules and returns the usual evidence report.
+Lexical search alternatives never enter the journal comparison.
+
 ## Choosing evidence
 
 A topic has a subject, a predicate and a context (default `general`). Matching

@@ -12,4 +12,4 @@ token_budget = 4096
 
 [planning]
 guided = true
-max_rounds = 6
+max_rounds = 7

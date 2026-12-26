@@ -38,7 +38,7 @@ direction fallback](FINETUNE.md#planner-direction-fallback-2026-12-23)
 remains the baseline.
 
 Set `[planning] guided = true` to generate or serve format 2 plans.
-The [example recipe](../configs/guided-synth.toml) uses three or four facts,
+The [example recipe](../configs/guided-synth.toml) uses one to five facts,
 up to one extra exploration round, and a final decision. For example,
 in the fictional mill graph from `forward-two-hops`, these two plans can
 follow one another.
@@ -99,7 +99,7 @@ prompts on a specific exported model.
 .venv/bin/python -m ragdoll.finetune.sft configs/guided-sft.toml
 .venv/bin/python -m ragdoll.finetune.evaluate configs/guided-eval.toml --set name=guided-control --set planning.guided=false
 .venv/bin/python -m ragdoll.finetune.evaluate configs/guided-eval.toml
-.venv/bin/python -m ragdoll.engine.chat configs/toy-engine.toml --set engine.store=cheetah --set planning.guided=true --set planning.max_rounds=6 --trace
+.venv/bin/python -m ragdoll.engine.chat configs/toy-engine.toml --set engine.store=cheetah --set planning.guided=true --set planning.max_rounds=7 --trace
 ```
 
 Check `synth.json` for the distribution of rounds and total discarded
@@ -108,6 +108,139 @@ items. Inspect `discarded_items` and `discarded_citations` in
 refusals, query errors and latency. Removing a reference fact is a
 selection error even if the answer happens to match. For a promotion
 decision use the [matched-control procedure](FINETUNE.md).
+
+### Depth and context selection
+
+The guided recipe cycles through depths 1–5 separately for each source.
+Depth 1 looks up a value on the named entity. Depth 5 follows four links
+and then looks up a value. To generate only level 5, set both
+`synth.min_hops` and `synth.max_hops` to 5. The schedule balances attempts.
+Some graphs cannot supply a unique path at a given depth. Check
+`by_hops` in `synth.json` for the actual record counts. A reverse lookup
+can cost one exploratory round and the final decision costs another,
+so the recipe permits seven rounds.
+
+Guided checks look for each predicate in the combined question and
+its matching step, and reject sub-questions that name a future endpoint
+or answer. For fictional worlds, the generator can rebuild a rejected
+question from the link directions and entity types. An explicit teacher
+skip still stands. The answer check requires the subject and value or
+named object in the text preceding each citation, in chain order. These
+are lexical checks. Review the direction and meaning before release.
+
+At serving time, try `--set retrieval.hops=5 --set retrieval.focus=true`.
+The engine first tries to resolve a named start and a sequence of
+attributes, such as “What is the country of the headquarters city of
+the manufacturer of Zorvex-7 relief valve?” It also understands the
+guided world's “First find … Then find …” form, including reverse links.
+It searches for the exact start entity, reads each neighborhood with
+`about` and `get`, and keeps just the path when each step is unique.
+The log lists excluded siblings in `retrieval.pruned`. Model discards
+remain in their respective rounds. Neither operation modifies the store.
+
+A missing fact, competing answers, a truncated neighborhood, an unsupported
+question or a path longer than `hops` or `top_k` falls back to broad retrieval.
+That search still has its ordinary ranking and token limits. At depths
+4 and 5 it expands at most `max(1, anchors)` entities per hop. The same
+request budget covers both attempts and subsequent model planning.
+Keep `top_k` and `token_budget` large enough for the full path. The default
+engine keeps broad retrieval with one hop and no lexical expansion.
+
+### WordNet training and retrieval
+
+After the usual GGUF and cheetah setup, run the following from the root.
+
+```bash
+scripts/setup_env.sh --skip-venv --skip-gguf --skip-cheetah --with-wordnet
+.venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/wordnet-sft.toml
+.venv/bin/python -m ragdoll.engine.answer configs/wordnet-engine.toml "Qual è il peso di Zorvex-7 relief valve?" --json
+.venv/bin/python -m ragdoll.engine.answer configs/wordnet-engine.toml "¿Cuál es el río de Varnhollow?" --set retrieval.query_language=spa --json
+```
+
+To mix the two sources, first build the WordNet dataset and run guided
+synthesis. Then run the commands below. Curation adds only the guided
+train and validation patches, preserves the WordNet test split and leaves
+the original runs intact. Keep the guided test split for a separate
+evaluation. Adjust the import limit and world count before building to
+choose the proportions.
+
+```bash
+.venv/bin/python -m ragdoll.dataset.curate configs/guided-wordnet-mix.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/guided-sft.toml --set name=guided-wordnet-sft --set sft.dataset_run=guided-wordnet-mix
+```
+
+Setup verifies the SHA-256 of both [NLTK archives](https://github.com/nltk/nltk_data/tree/gh-pages/packages/corpora).
+The optional importer uses [Princeton WordNet 3.0](https://wordnet.princeton.edu/license-and-commercial-use)
+and two components of [Open Multilingual Wordnet 1.4](https://omwn.org/),
+Italian MultiWordNet and Spanish Multilingual Central Repository.
+Both components specify [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+for these language data in their archive licences. The sources permit
+training with their respective conditions. Retain the original notices,
+attributions and disclaimer when copying or adapting the data. Each record
+stores its sense, source languages, archive digests and notices. No other
+language components are imported.
+
+The importer joins lemmas by offset and part of speech. It picks one
+task per synset and samples by stable hash. The input must be a single
+word of at least eight letters with one indexed sense. This biases the
+training sample toward longer words. The graph links that word to the
+sense, then to a synonym or translation. The target plan searches for
+the input, queries the returned sense, discards its part of speech and
+cites both supporting facts. The question and answer use the input
+language. The lexical graph stays local to the record. Use separate
+held-out questions to measure transfer to other domains.
+
+At runtime set `[retrieval] wordnet_dir` to the archive directory and
+`query_language` and `graph_language` to `eng`, `ita` or `spa`.
+Both default to English. A single cached index supplies synonyms within
+a language and translations between languages. Initial searches and
+model search queries retain their original terms and append at most 12
+hints within the 32-term and 1,000-character limits. A direct, verified
+label takes priority. Other searches can draw up to three alternatives
+per word or short phrase and can confuse senses. The hints only select
+graph items. They supply no evidence by themselves. This is lexical
+expansion with explicit languages. It does not translate whole documents,
+train embeddings or perform general word-sense disambiguation.
+
+### Local check on 2026-12-26
+
+With the reference GGUF at `3885219b` and cheetah at `2b3ec835`, the
+guided recipe used `synth.worlds_start=131000`, `synth.limit=10`,
+`synth.validation_fraction=0.4`, `synth.test_fraction=0.0` and
+`name=depth-check`. Dataset `b54aee087c5124c6` contains two plain and
+two missing-answer records per depth. All 20 replayed in memory and on
+a private cheetah server using the recorded plans. They retired 190
+items and kept exactly the cited facts. SFT exported 48 training steps
+(including two refusals) and 56 validation steps.
+
+For each of the ten plain records, a fresh cheetah retrieval used the
+question and its trace graph without scripted plans, at five hops and
+`top_k=8`. The two settings used the same graphs.
+
+| Retrieval | All supporting facts found | Supporting facts found | Items packed |
+| --- | ---: | ---: | ---: |
+| Broad | 6/10 | 25/30 | 75 |
+| Focus enabled | 8/10 | 28/30 | 50 |
+
+Four questions fell back to broad retrieval. Two of those still lacked
+a supporting fact. On one five-step question the live GGUF cited all
+five facts and returned the correct year with focus enabled. An Italian
+weight question over the English toy graph yielded 3.8 kg with its citation.
+A Spanish population question found an English private claim only for
+its owner. After a search for “río” tied the river with a pump's flow
+rate, prioritizing the verified translation left just the river in the
+lexical hits.
+
+The WordNet recipe produced `f5280359dd30ab69` with 265 synonym and
+735 translation records. All 1,000 replayed in memory. Ten sampled
+training plans also replayed on cheetah. SFT exported 2,360 training
+steps and 644 validation steps. The combined dataset `5610513ee2190f8e`
+applied all 20 patches and replayed all 1,020 traces. Its test file
+matched the original WordNet test file byte for byte.
+These checks cover data quality and
+retrieval on small graphs. A new fine-tune and its held-out comparison
+are pending.
 
 ### Local check on 2026-12-24
 
@@ -146,7 +279,7 @@ start entity ──fact 1──▶ entity 2 ──fact 2──▶ … ──▶ 
 ```
 
 - **Start entity**: the only entity the question names, verbatim.
-- **Relation facts** (1 to 3; `[synth] min_hops`/`max_hops` count the value fact too):
+- **Relation facts** (0 to 4; `[synth] min_hops`/`max_hops` count the value fact too):
   each links the current entity to the next. A fact can be followed
   - *forwards*: the current entity is its subject ("the builder **of** Tarnwick Mill");
   - *backwards*: the current entity is its object ("the region **whose capital is** Brisk Harbour").

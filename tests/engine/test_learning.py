@@ -255,3 +255,31 @@ def test_database_ownership_and_mode(config, citing_chat):
     path.chmod(0o644)
     with pytest.raises(ConfigError, match="private"), open_service(config, chat=citing_chat):
         pass
+
+
+def test_translated_topic_keeps_privacy_and_explicit_filters(
+    config, citing_chat, monkeypatch, tmp_path
+):
+    from ragdoll.config import RetrievalConfig
+    from ragdoll.engine import learning, retrieval
+    from ragdoll.lexicon import Lexicon
+
+    lexicon = Lexicon()
+    lexicon.add("unit-n", "eng", "weight")
+    lexicon.add("unit-n", "spa", "peso")
+    for module in (learning, retrieval):
+        monkeypatch.setattr(module, "load_lexicon", lambda directory: lexicon)
+    cfg = replace(config, retrieval=RetrievalConfig(wordnet_dir=tmp_path, query_language="spa"))
+    with open_service(cfg, chat=citing_chat) as service:
+        key = service.learn(
+            {"subject": "Atlas", "predicate": "weight", "effective": "2024-01-01", "value": "42 kg"}
+        )
+        question = "¿Cuál es el peso de Atlas?"
+        assert service.answer(question).answer.citations == (key,)
+        assert key not in service.answer(question, user="bob").answer.citations
+        assert (
+            key
+            not in service.answer(
+                question, evidence={"subject": "Atlas", "predicate": "peso"}
+            ).answer.citations
+        )

@@ -1,0 +1,10 @@
+name = "wordnet-sft"
+kind = "finetune"
+seed = 23
+
+[sft]
+dataset_run = "wordnet"
+
+[planning]
+guided = true
+max_rounds = 3

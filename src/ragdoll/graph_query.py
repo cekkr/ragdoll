@@ -68,7 +68,7 @@ MAX_IDS = 64
 #: Longest ``search`` text, in characters.
 MAX_TEXT = 1000
 #: Most facts in a ``path``.
-MAX_PATH_HOPS = 4
+MAX_PATH_HOPS = 5
 #: Most entities one ``path`` query visits before it gives up (``truncated``).
 MAX_PATH_ENTITIES = 256
 

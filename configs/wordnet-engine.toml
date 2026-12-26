@@ -1,0 +1,17 @@
+# Use with scripts/setup_env.sh --with-wordnet and the local cheetah server.
+name = "wordnet-engine"
+kind = "engine"
+
+[engine]
+kg_path = "../examples/toy-kg.json"
+store = "cheetah"
+
+[retrieval]
+wordnet_dir = "../thirds/datasets/wordnet"
+query_language = "ita"
+graph_language = "eng"
+hops = 5
+focus = true
+
+[grounding]
+strict = true

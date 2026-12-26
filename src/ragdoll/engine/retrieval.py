@@ -25,6 +25,10 @@ Tokens are counted with the ``count_tokens`` callable given to the retriever:
 the model's tokenizer (``GGUFModel.count_tokens``) when a model is loaded,
 :func:`estimate_tokens` (a conservative character estimate) otherwise.
 
+With focus enabled, try an explicit fact path first. A complete unambiguous
+path bypasses broad ranking. Optional WordNet expansion enriches search
+terms but cannot supply answer items.
+
 Dense (embedding) similarity is not part of the ranking yet: no embedding model
 has been chosen (decision open in ROADMAP.md).
 """
@@ -33,13 +37,25 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from ragdoll.config import RetrievalConfig
+from ragdoll.config import ConfigError, RetrievalConfig
 from ragdoll.context import ContextBundle, serialize_context
-from ragdoll.engine.query import MAX_IDS, About, Get, QueryBudget, QueryRunner, Search
+from ragdoll.engine.focus import resolve_path
+from ragdoll.engine.query import (
+    MAX_IDS,
+    MAX_TERMS,
+    MAX_TEXT,
+    About,
+    Get,
+    QueryBudget,
+    QueryRunner,
+    Search,
+)
 from ragdoll.engine.store import ITEM_KINDS, GraphStore
+from ragdoll.engine.text import terms
+from ragdoll.lexicon import load_lexicon
 
 TokenCounter = Callable[[str], int]
 
@@ -80,6 +96,9 @@ class Retrieval:
     #: Model planning rounds (``ragdoll.engine.planner``); empty without planning.
     rounds: tuple[dict[str, Any], ...] = ()
 
+    #: Sibling items excluded when the complete question resolved to one path.
+    pruned: tuple[str, ...] = ()
+
     @property
     def items(self) -> tuple[str, ...]:
         return self.bundle.items
@@ -89,6 +108,7 @@ class Retrieval:
             "question": self.question,
             "items": list(self.items),
             "skipped": list(self.skipped),
+            "pruned": list(self.pruned),
             "context_tokens": self.context_tokens,
             "ranked": [r.to_dict() for r in self.ranked],
             "trace": list(self.trace),
@@ -114,11 +134,43 @@ class Retriever:
         self.store = store
         self.settings = settings or RetrievalConfig()
         self.count_tokens = count_tokens
+        try:
+            self.lexicon = (
+                load_lexicon(self.settings.wordnet_dir) if self.settings.wordnet_dir else None
+            )
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
+
+    def expanded(self, query: Search) -> Search:
+        """Append local lexical hints without displacing the caller's terms."""
+        if not self.lexicon:
+            return query
+        original = terms(query.text)[:MAX_TERMS]
+        s = self.settings
+        hints = self.lexicon.expand(original, s.query_language, s.graph_language)
+        text = query.text
+        for hint in hints:
+            trial = f"{text} {hint}"
+            if len(trial) <= MAX_TEXT and len(terms(trial)) <= MAX_TERMS:
+                text = trial
+        return replace(query, text=text)
+
+    def initial(
+        self, question: str, runner: QueryRunner
+    ) -> tuple[list[ScoredItem], tuple[str, ...]]:
+        if self.settings.focus and self.settings.hops:
+            resolved = resolve_path(question, self.settings, runner, self.lexicon)
+            if resolved:
+                support, pruned = resolved
+                return [ScoredItem(i, 1.0, 0.0, 1.0) for i in support], tuple(pruned)
+        return self.rank(question, runner), ()
 
     def rank(self, question: str, runner: QueryRunner) -> list[ScoredItem]:
         s = self.settings
         hits = runner.run(
-            Search(text=question, kinds=("entity", *ITEM_KINDS), limit=s.search_limit)
+            self.expanded(
+                Search(text=question, kinds=("entity", *ITEM_KINDS), limit=s.search_limit)
+            )
         )
         if not hits.ids:
             return []
@@ -142,9 +194,13 @@ class Retriever:
             frontier = {e: a for e, a in anchors.items() if e not in seen_anchors}
             if not frontier:
                 break
-            seen_anchors.update(frontier)
+            # Limit breadth for deep walks. Preserve budget for later hops and planning.
+            ordered = sorted(frontier.items(), key=lambda kv: (-kv[1], kv[0]))
+            if s.hops > 3:
+                ordered = ordered[: max(1, s.anchors)]
             reached: dict[str, float] = {}
-            for entity, activation in sorted(frontier.items(), key=lambda kv: (-kv[1], kv[0])):
+            for entity, activation in ordered:
+                seen_anchors.add(entity)
                 for relation in ("subject", "object"):
                     for item in runner.run(About(entity=entity, relation=relation)).ids:
                         value = activation * s.hop_decay
@@ -206,12 +262,13 @@ class Retriever:
 
     def retrieve(self, question: str, *, budget: QueryBudget | None = None) -> Retrieval:
         runner = QueryRunner(self.store, budget or QueryBudget())
-        ranked = self.rank(question, runner)
+        ranked, pruned = self.initial(question, runner)
         bundle, skipped, tokens = self.assemble(ranked)
         return Retrieval(
             question=question,
             bundle=bundle,
             ranked=tuple(ranked),
+            pruned=pruned,
             skipped=skipped,
             context_tokens=tokens,
             trace=tuple(r.to_dict() for r in runner.trace),

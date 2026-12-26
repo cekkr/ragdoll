@@ -65,6 +65,7 @@ from ragdoll.config import (
     RetrievalConfig,
     RunConfig,
     add_override_argument,
+    config_to_dict,
     load_run_config,
     parse_override,
     updated,
@@ -221,10 +222,6 @@ def combinations(base: RetrievalConfig, grid: dict[str, tuple[Any, ...]]) -> lis
     ]
 
 
-def _retrieval_dict(config: RetrievalConfig) -> dict[str, Any]:
-    return {f.name: getattr(config, f.name) for f in dataclasses.fields(config)}
-
-
 def _score_all(
     store: GraphStore | None, records: Sequence[Record], settings: RetrievalConfig
 ) -> tuple[list[tuple[str, dict[str, Any]]], list[tuple[Record, Retrieval, dict[str, Any]]]]:
@@ -264,7 +261,7 @@ def sweep(config: RunConfig, grid: dict[str, tuple[Any, ...]]) -> Path:
         for candidate in settings:
             rows, _details = _score_all(store, records, candidate)
             metrics = aggregate(rows)
-            results.append({"retrieval": _retrieval_dict(candidate), "metrics": metrics})
+            results.append({"retrieval": config_to_dict(candidate), "metrics": metrics})
     results.sort(key=_rank)
     write_json(
         run_dir / SWEEP_FILE,

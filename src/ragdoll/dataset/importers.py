@@ -10,6 +10,10 @@ importer without one refuses to run until the config states the licence
 
 Formats (``ragdoll.config.IMPORT_FORMATS``):
 
+``wordnet``
+    Princeton WordNet and the Italian and Spanish wordnets in OMW 1.4.
+    A guided search finds the sense, then an about query finds its term.
+
 ``musique``
     MuSiQue (Trivedi et al., TACL 2022), JSON Lines as distributed
     (``musique_ans_v1.0_*.jsonl`` / ``musique_full_v1.0_*.jsonl``): ``id``,
@@ -72,13 +76,15 @@ from urllib.parse import quote
 from ragdoll.config import ImportConfig
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite
 from ragdoll.knowledge import Chunk, KnowledgeGraph, Source
+from ragdoll.lexicon import LICENCE as WORDNET_LICENCE
 from ragdoll.records import Provenance, Record, Trace, TraceRound
 
 GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change (9: adds opc-sft;
 #: 10: MuSiQue records list the source's other accepted answers in
 #: ``provenance.params.answer_aliases``; questions, answers and traces unchanged).
-GENERATOR_VERSION = "10"
+#: 11 adds sense-aligned WordNet traces.
+GENERATOR_VERSION = "11"
 
 
 class ImportFailed(ValueError):
@@ -101,6 +107,8 @@ def import_records(config: ImportConfig) -> tuple[list[Record], dict[str, Any]]:
     """Records converted from one import, and what happened (counts, skips)."""
     importer = IMPORTERS[config.format]
     licence = resolve_licence(importer, config)
+    if config.format == "wordnet" and config.path.name != "wordnet.zip":
+        raise ImportFailed("wordnet expects wordnet.zip next to omw-1.4.zip")
     if not config.path.is_file():
         raise ImportFailed(
             f"{config.format}: {config.path} not found; download it from {importer.url}"
@@ -172,6 +180,12 @@ def pick(ids: Iterable[str], limit: int | None) -> set[str] | None:
 
 def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-._") or "x"
+
+
+def _wordnet(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
+    from ragdoll.dataset.wordnet import convert
+
+    yield from convert(config, licence)
 
 
 def _opcsft(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
@@ -557,6 +571,14 @@ def _substituter(substitutions: Mapping[str, str]) -> Callable[[str], str]:
 
 
 IMPORTERS: dict[str, Importer] = {
+    "wordnet": Importer(
+        format="wordnet",
+        title="Princeton WordNet 3.0 and Open Multilingual Wordnet 1.4",
+        url="https://github.com/nltk/nltk_data/tree/gh-pages/packages/corpora",
+        licence=WORDNET_LICENCE,
+        licence_evidence="wordnet/LICENSE and omw-1.4/{ita,mcr}/LICENSE (CC BY 3.0 for Italian and Spanish)",
+        convert=_wordnet,
+    ),
     "musique": Importer(
         format="musique",
         title="MuSiQue",

@@ -1,0 +1,11 @@
+name = "wordnet"
+kind = "dataset"
+seed = 23
+
+[dataset]
+allowed_licences = ["WordNet-3.0", "CC-BY-3.0"]
+
+[[dataset.imports]]
+format = "wordnet"
+path = "../thirds/datasets/wordnet/wordnet.zip"
+limit = 1000

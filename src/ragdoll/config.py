@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from ragdoll import paths
+from ragdoll.lexicon import LANGUAGES
 from ragdoll.records import SPLITS, TRACE_PATTERNS
 
 #: Version of the configuration format. Bump it on incompatible changes.
@@ -93,7 +94,7 @@ WORLD_PATTERNS = (
 )
 
 #: External dataset formats ragdoll.dataset.importers reads.
-IMPORT_FORMATS = ("musique", "kqapro", "opc-sft")
+IMPORT_FORMATS = ("musique", "kqapro", "opc-sft", "wordnet")
 #: Import formats that read ``pitfalls`` and ``execute``.
 CODE_IMPORT_FORMATS = ("opc-sft",)
 
@@ -201,7 +202,7 @@ class WorldsConfig:
         _check(self.start_index >= 0, "worlds.start_index must be >= 0")
         _check(6 <= self.entities <= 500, "dataset.worlds.entities must be in [6, 500]")
         _check(2 <= self.max_facts <= 16, "dataset.worlds.max_facts must be in [2, 16]")
-        _check(1 <= self.max_hops <= 3, "dataset.worlds.max_hops must be in [1, 3]")
+        _check(1 <= self.max_hops <= 5, "dataset.worlds.max_hops must be in [1, 5]")
         _check(bool(self.patterns), "dataset.worlds.patterns must not be empty")
         allowed = (*WORLD_PATTERNS, "evidence", "profile")
         unknown = sorted(set(self.patterns) - set(allowed))
@@ -252,6 +253,10 @@ class ImportConfig:
             self.format in CODE_IMPORT_FORMATS
             or (self.pitfalls is None and not self.execute and self.visible_tests == 2),
             f"dataset.imports: pitfalls, execute and visible_tests are for {CODE_IMPORT_FORMATS}",
+        )
+        _check(
+            self.format != "wordnet" or not self.counterfactual,
+            "wordnet does not support counterfactual",
         )
         _check(1 <= self.visible_tests <= 4, "dataset.imports.visible_tests must be in [1, 4]")
         _check(
@@ -483,7 +488,7 @@ class SynthConfig:
         _check(self.worlds_start >= 0 and self.worlds_count >= 0, "synth.worlds_* must be >= 0")
         _check(1 <= self.chains_per_world <= 20, "synth.chains_per_world must be in 1..20")
         _check(self.kqapro_episodes >= 0, "synth.kqapro_episodes must be >= 0")
-        _check(2 <= self.min_hops <= self.max_hops <= 4, "synth: 2 <= min_hops <= max_hops <= 4")
+        _check(1 <= self.min_hops <= self.max_hops <= 5, "synth: 1 <= min_hops <= max_hops <= 5")
         _check(bool(self.variants), "synth.variants must not be empty")
         unknown = sorted(set(self.variants) - set(SYNTH_VARIANTS))
         _check(not unknown, f"synth.variants: unknown {unknown}; known: {SYNTH_VARIANTS}")
@@ -1204,11 +1209,25 @@ class RetrievalConfig:
     top_k: int = 8
     #: Most tokens of rendered context (``serialize_context``) handed to the model.
     token_budget: int = 1024
+    #: Follow a complete, unambiguous factual path before broad graph expansion.
+    focus: bool = False
+    #: Optional pinned WordNet and OMW archives. Language codes are ISO 639-3.
+    wordnet_dir: Path | None = None
+    query_language: str = "eng"
+    graph_language: str = "eng"
 
     def __post_init__(self) -> None:
+        _check(
+            self.query_language in LANGUAGES and self.graph_language in LANGUAGES,
+            f"retrieval languages must be in {tuple(LANGUAGES)}",
+        )
+        _check(
+            self.wordnet_dir is not None or self.query_language == self.graph_language == "eng",
+            "retrieval.wordnet_dir is required for translation",
+        )
         _check(1 <= self.search_limit <= 64, "retrieval.search_limit must be in [1, 64]")
         _check(0 <= self.anchors <= 64, "retrieval.anchors must be in [0, 64]")
-        _check(0 <= self.hops <= 3, "retrieval.hops must be in [0, 3]")
+        _check(0 <= self.hops <= 5, "retrieval.hops must be in [0, 5]")
         _check(0 < self.hop_decay <= 1, "retrieval.hop_decay must be in (0, 1]")
         _check(1 <= self.top_k <= 64, "retrieval.top_k must be in [1, 64]")
         _check(self.token_budget >= 16, "retrieval.token_budget must be >= 16")
@@ -1629,7 +1648,7 @@ def updated(section: Any, changes: dict[str, Any], where: str) -> Any:
 
     The values are checked like the TOML file's (types, ranges); errors name ``where``.
     """
-    data = {f.name: getattr(section, f.name) for f in dataclasses.fields(section)}
+    data = config_to_dict(section)
     data = {k: v for k, v in {**data, **changes}.items() if v is not None}
     return _build(type(section), data, where, Path.cwd())
 

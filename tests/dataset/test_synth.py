@@ -35,7 +35,8 @@ def standin(messages, temperature=0.0):
         start = re.search(r"Start entity: (.*)", user).group(1)
         predicates = [p for _, _, p, _ in lines]
         steps = [f"What is the {p} at step {n}?" for n, p in enumerate(predicates, 1)]
-        question = f"What is the {predicates[-1]} reached from the {predicates[0]} of {start}?"
+        path = " of the ".join(reversed(predicates))
+        question = f"What is the {path} of {start}?"
         text = json.dumps({"steps": steps, "question": question})
     else:
         parts = [f"The {p} of {s} is {o} [{i}]." for i, s, p, o in lines]
@@ -291,3 +292,44 @@ def test_guided_goals_do_not_copy_teacher_leaks():
     assert "Oredale" not in goal and "1842" not in goal
     step = "When was that builder founded?"
     assert synth._lookup_goal(question, step, "founding year", True) == step
+
+
+def test_guided_coverage_rejects_missing_relations_and_leaks():
+    from ragdoll.dataset.reasoning import reference
+
+    ref = reference("three-hops-mixed")
+    kg, chain = synth.reference_chain(ref)
+
+    def problems(reply):
+        return synth.check_question(kg, chain, reply, ["312 metre"], guided=True)[2]
+
+    assert not problems(ref.reply())
+    incomplete = {**ref.reply(), "question": "What is the elevation of the maker of Kestrel-9?"}
+    assert "missing relation at step 2" in problems(incomplete)
+    leaked = {**ref.reply(), "steps": [*ref.steps[:2], "What is the elevation of Dunmarsh?"]}
+    assert "step 3 reveals a hidden endpoint" in problems(leaked)
+    broken = ref.answer.replace("in Dunmarsh", "there")
+    assert any("endpoint" in p for p in synth.check_answer(kg, chain, ref.question, broken))
+
+
+def test_guided_depth_schedule_and_replay():
+    from dataclasses import replace
+
+    cfg = replace(
+        config(min_hops=1, max_hops=5, worlds_count=10),
+        planning=PlanningConfig(guided=True, max_rounds=7),
+    )
+    attempts = []
+    records, report = synth.synthesize(cfg, standin, "fixture", attempts.append)
+    assert [row["hops"] for row in attempts] == [1, 2, 3, 4, 5] * 4
+    assert set(report["by_hops"]) == set(range(1, 6))
+    for record in records:
+        replay = replay_record(record, RetrievalConfig(token_budget=4096), cfg.planning)
+        assert replay.ok and replay.final_items == record.citations
+        assert len(record.citations) == record.provenance.params["hops"] - int(
+            not record.answerable
+        )
+        assert len(record.trace.rounds) <= 7
+    for low, high in ((0, 1), (1, 6)):
+        with pytest.raises(ConfigError):
+            config(min_hops=low, max_hops=high)

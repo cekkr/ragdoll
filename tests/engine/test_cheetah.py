@@ -248,3 +248,21 @@ def test_guided_plans_match_memory_and_cheetah(stores):
         return result.items, result.rounds
 
     assert exchange(memory) == exchange(ch)
+
+
+@pytest.mark.cheetah
+def test_focused_translation_and_search_on_both_stores(stores, monkeypatch, tmp_path):
+    from ragdoll.engine import retrieval
+    from ragdoll.lexicon import Lexicon
+
+    lexicon = Lexicon()
+    lexicon.add("unit-n", "eng", "weight")
+    lexicon.add("unit-n", "ita", "peso")
+    monkeypatch.setattr(retrieval, "load_lexicon", lambda directory: lexicon)
+    settings = RetrievalConfig(wordnet_dir=tmp_path, query_language="ita", focus=True, hops=5)
+    for store in stores[1:]:
+        retriever = Retriever(store, settings)
+        result = retriever.retrieve("Qual è il peso di Zorvex-7 relief valve?")
+        assert result.items == ("f-zorvex7-weight",)
+        assert "f-zorvex7-maker" in result.pruned
+        assert retriever.retrieve("peso").items[0] == "f-zorvex7-weight"

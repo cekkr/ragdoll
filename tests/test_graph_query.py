@@ -72,7 +72,7 @@ def test_paths_match_the_memory_store(kg):
         for end in kg.entities:
             if start.id == end.id:
                 continue
-            for hops in (1, 2, 4):
+            for hops in (1, 2, 4, 5):
                 query = FindPath(start=start.id, end=end.id, max_hops=hops)
                 result = runner.run(query)
                 assert reference_ids(kg, query) == (result.ids, result.truncated), query
@@ -100,7 +100,7 @@ def test_path_validation_and_limits():
     assert parse_query({"op": "path", "start": "e-a", "end": "e-b"}) == FindPath("e-a", "e-b", 3)
     for bad in (
         {"op": "path", "start": "e-a", "end": "e-a"},
-        {"op": "path", "start": "e-a", "end": "e-b", "max_hops": 5},
+        {"op": "path", "start": "e-a", "end": "e-b", "max_hops": 6},
         {"op": "path", "start": "e-a", "end": "e-b", "max_hops": True},
         {"op": "path", "start": "e-a"},
         {"op": "path", "start": "e a", "end": "e-b"},
