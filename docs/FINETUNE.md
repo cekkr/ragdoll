@@ -2148,10 +2148,39 @@ first adapter, with the guided planning format for the new tasks:
 So the balanced mix cured the refusals on v3, and still did not beat the published model on
 v3 or on step-by-step questions. In 5 of its 6 wrong step-by-step refusals it had discarded
 a fact it needed. Six of the 7 WordNet misses came from the planner, which rejected a whole
-plan for one discard of an item that was not in the context. The planner now ignores such a
-discard and runs the rest of the plan
-([rules](REASONING.md#guided-planning-and-evidence-selection)). A next adapter should carry more
+plan for one discard of an item that was not in the context. A next adapter should carry more
 MuSiQue traces and use a lower learning rate. Neither has been tried.
+
+**With the fixed planner (2026-12-27).** The planner now ignores a discard of an item outside
+the context, or of evidence the same reply relies on, and runs the rest of the plan
+([rules](REASONING.md#guided-planning-and-evidence-selection)). Both models answered the
+step-by-step and WordNet questions again. *First* questions are those of the table above, where
+the fault was found. *Fresh* ones are other test questions that no model had been scored on, so
+they are the fair test. None shares a question, group or id with the adapter's training data.
+
+| Questions | Published, before → after | Adapter, before → after |
+| --- | ---: | ---: |
+| First: step by step, answerable, correct | 19 → 19 of 25 | 19 → 23 of 25 |
+| First: step by step, missing, refused | 23 → 23 of 25 | 25 → 25 of 25 |
+| First: WordNet lookups | 3 → 3 of 48 | 41 → 47 of 48 |
+| Fresh: step by step, answerable, correct | 40 → 40 of 51 | 35 → 46 of 51 |
+| Fresh: step by step, missing, refused | 46 → 46 of 51 | 51 → 51 of 51 |
+| Fresh: WordNet lookups | 4 → 4 of 69 | 62 → 68 of 69 |
+
+- The fix changed the plan on 57 of the adapter's 269 questions. It corrected 27 answers and
+  broke none. On fresh questions that is 11 step-by-step answers (two-sided sign test p = 0.001)
+  and 6 lookups (p = 0.03).
+- It acted on 7 of the published model's questions and changed no score. That model was never
+  trained on this planning format.
+- The adapter's 7 remaining step-by-step errors are all refusals, none a wrong answer.
+- With the fix the adapter gets more fresh answerable step-by-step questions right than the
+  published model (46 against 40), but 51 questions are too few to be sure: 10 gained, 4 lost,
+  p = 0.18. Before the fix it was behind (35).
+- The gate result stands. The v3 test uses the older planning format, which has no discards, so
+  the fix cannot change it. The published model stays the default.
+
+This rerun did not use the [learned words](REASONING.md#wordnet-and-learned-words). Where the fix
+did not act, both planners do the same thing, so those questions ran once.
 
 ## 1. Set up the machine
 
