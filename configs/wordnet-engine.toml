@@ -7,7 +7,10 @@ kg_path = "../examples/toy-kg.json"
 store = "cheetah"
 
 [retrieval]
+# The store learns the synonyms and translations of the words the graph uses. A word
+# file (words_file, scripts/setup_env.sh --with-words) knows more and goes first.
 wordnet_dir = "../thirds/datasets/wordnet"
+# Only focused paths need the languages, to pick one exact predicate.
 query_language = "ita"
 graph_language = "eng"
 hops = 5

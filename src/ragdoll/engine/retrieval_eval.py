@@ -75,7 +75,8 @@ from ragdoll.engine.ingest import IngestError, build_engine_kg
 from ragdoll.engine.query import QueryBudget
 from ragdoll.engine.retrieval import Retrieval, Retriever
 from ragdoll.engine.session import open_store
-from ragdoll.engine.store import GraphStore, GraphStoreError, MemoryGraphStore, kg_info
+from ragdoll.engine.store import GraphStore, GraphStoreError, kg_info
+from ragdoll.engine.words import memory_store
 from ragdoll.knowledge import KnowledgeGraph
 from ragdoll.paths import REPO_ROOT
 from ragdoll.records import Record, RecordError
@@ -234,7 +235,7 @@ def _score_all(
         if current is None:
             if record.trace is None:
                 continue
-            current = Retriever(MemoryGraphStore(record.trace.graph), settings)
+            current = Retriever(memory_store(record.trace.graph, settings), settings)
         budget = QueryBudget()
         retrieval = current.retrieve(record.question, budget=budget)
         scores = score_retrieval(record, retrieval, settings.top_k, budget.nodes)
@@ -256,7 +257,11 @@ def sweep(config: RunConfig, grid: dict[str, tuple[Any, ...]]) -> Path:
     dataset_dir, manifest, records, kg = _load(config)
     run_dir = create_run_dir(config)
     results = []
-    session = open_store(config.engine, kg, workdir=run_dir) if kg is not None else nullcontext()
+    session = (
+        open_store(config.engine, kg, config.retrieval, workdir=run_dir)
+        if kg is not None
+        else nullcontext()
+    )
     with session as store:
         for candidate in settings:
             rows, _details = _score_all(store, records, candidate)
@@ -312,7 +317,11 @@ def run(config: RunConfig) -> Path:
             file=sys.stderr,
         )
     run_dir = create_run_dir(config)
-    session = open_store(config.engine, kg, workdir=run_dir) if kg is not None else nullcontext()
+    session = (
+        open_store(config.engine, kg, config.retrieval, workdir=run_dir)
+        if kg is not None
+        else nullcontext()
+    )
     with (
         session as store,
         (run_dir / RESULTS_FILE).open("w", encoding="utf-8") as out,

@@ -114,8 +114,8 @@ to the chat command. The published model was trained on the original protocol, w
 
 The [depth settings](docs/REASONING.md#depth-and-context-selection) support one to five
 facts per chain. Enable `retrieval.focus` to keep just the evidence on an unambiguous
-path. The [WordNet recipe](docs/REASONING.md#wordnet-training-and-retrieval) builds
-synonym and translation traces and expands searches in English, Italian and Spanish.
+path. With a [word file](docs/REASONING.md#wordnet-and-learned-words) the graph store learns synonyms
+and translations, so questions in English, Italian and Spanish find the same facts.
 
 ### Develop and evaluate
 

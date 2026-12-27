@@ -118,6 +118,7 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
     from ragdoll.backends.gguf import GGUFModel
     from ragdoll.config import run_config_from_dict
     from ragdoll.dataset import build
+    from ragdoll.engine import wordpack
     from ragdoll.finetune import sft, train
 
     # The independent cheetah integration tests exercise the real database.
@@ -194,10 +195,21 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
     template = json.loads((train_dir / train.TRAIN_REPORT).read_text())["parity"]["template"]
     assert template["compared"] > 0 and template["differ"] == []
 
+    words_file = tmp_path / "source.sqlite3"
+    entry = {"word": "weight", "lang": "en", "pos": "noun", "senses": [], "forms": []}
+    entry |= {"synonyms": [], "translations": [("it", "peso", "")]}
+    wordpack.build([entry], None, {}, words_file)
     hashes = []
     imatrix = {"imatrix": True, "imatrix_chunks": 4, "imatrix_ctx": 128}
     for name, settings in (
-        ("ft", {"train_dir": str(train_dir), "bf16_scratch_dir": str(tmp_path)}),
+        (
+            "ft",
+            {
+                "train_dir": str(train_dir),
+                "bf16_scratch_dir": str(tmp_path),
+                "words_file": str(words_file),
+            },
+        ),
         ("control", {"control": True, "sft_dir": str(sft_dir)}),
         ("control-imatrix", {"control": True, "sft_dir": str(sft_dir), **imatrix}),
     ):
@@ -213,6 +225,11 @@ def test_train_and_export_tiny_model_with_real_tokenizer(
             assert report["imatrix"]["tokens"] >= 4 * 128 and (out / export.IMATRIX_FILE).is_file()
         else:
             assert report["imatrix"] is None
+        shipped = out / wordpack.WORDS_FILE
+        assert shipped.exists() == (report["words"] is not None) == ("words_file" in settings)
+        if report["words"]:
+            assert report["words"]["sha256"] == wordpack.file_sha256(shipped)
+            assert (out / wordpack.NOTICE_FILE).is_file()
         assert not (out / export.MERGED_DIR).exists() and not (out / export.BF16_GGUF).exists()
         assert not list(tmp_path.glob(f"{out.name}-*"))
         model_config = InferenceConfig(gguf_path=out / "model.gguf", n_ctx=512, max_tokens=4)

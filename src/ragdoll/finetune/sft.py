@@ -70,7 +70,7 @@ from ragdoll.context import (
 )
 from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, locate_dataset
 from ragdoll.engine.retrieval import Retriever
-from ragdoll.engine.store import MemoryGraphStore
+from ragdoll.engine.words import memory_store
 from ragdoll.finetune.metrics import key_found, normalize
 from ragdoll.finetune.traces import replay_record
 from ragdoll.grounding import item_texts
@@ -131,7 +131,7 @@ def retrieved_answer(
     """An answer training step when the real retriever finds all its evidence."""
     if record.trace is None or record.split != "train" or not record.answerable:
         return None
-    store = MemoryGraphStore(record.trace.graph)
+    store = memory_store(record.trace.graph, settings)
     bundle = (
         Retriever(store, settings, count_tokens=tokenizer.count_tokens)
         .retrieve(record.question)

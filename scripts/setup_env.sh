@@ -66,6 +66,7 @@ DO_BASE=0
 DO_PRETRAINED=0
 DO_OPC=0
 DO_WORDNET=0
+DO_WORDS=0
 DO_UPDATE=0
 DO_CHEETAH=1
 DO_CHEETAH_BUILD=1
@@ -98,6 +99,8 @@ Fine-tuned model (inference GGUF from ${PRETRAINED_REPO}):
 
 Datasets (into thirds/datasets/, git-ignored):
   --with-wordnet    Download WordNet 3.0 and OMW 1.4 archives (~37 MB, checksummed).
+  --with-words      Build the word file (synonyms, translations, inflected forms) from
+                    Wiktionary and WordNet. Streams 3 GB from kaikki.org, keeps ~300 MB.
   --with-opc-sft    Download OpenCoder ${OPC_REPO} (educational_instruct and
                     package_instruct, ~340 MB, MIT, pinned and checksummed; requires hf).
                     Read the Parquet files with --extras dev,code (pyarrow).
@@ -155,6 +158,7 @@ while [[ $# -gt 0 ]]; do
     --base-dest) BASE_DIR="$(abspath "${2:?--base-dest needs a value}")"; shift 2 ;;
     --with-pretrained) DO_PRETRAINED=1; shift ;;
     --with-wordnet) DO_WORDNET=1; shift ;;
+    --with-words) DO_WORDNET=1; DO_WORDS=1; shift ;;
     --with-opc-sft) DO_OPC=1; shift ;;
     --skip-model) DO_GGUF=0; DO_BASE=0; DO_PRETRAINED=0; shift ;;
     --skip-cheetah) DO_CHEETAH=0; shift ;;
@@ -362,6 +366,23 @@ fetch_wordnet() {
   log "Verified $file"
 }
 
+# Wiktionary changes, so there is no fixed checksum: the file records the source
+# and the SHA-256 of the extract it was built from.
+build_words() {
+  local dir="${REPO_ROOT}/thirds/datasets/words" python="${VENV_DIR}/bin/python" extract
+  extract="$dir/wiktionary-en-it-es.jsonl.gz"
+  if [[ -e "$dir/words.sqlite3" ]]; then log "Keeping $dir/words.sqlite3"; return; fi
+  [[ -x "$python" ]] || die "--with-words needs the virtual environment"
+  mkdir -p "$dir"
+  if [[ ! -e "$extract" ]]; then
+    log "Reading Wiktionary (3 GB, a few minutes)"
+    curl -fLsS https://kaikki.org/dictionary/raw-wiktextract-data.jsonl.gz | gunzip -c \
+      | "$python" -m ragdoll.engine.wordpack extract --out "$extract" || die "reading Wiktionary failed"
+  fi
+  "$python" -m ragdoll.engine.wordpack build --wiktionary "$extract" \
+    --wordnet "${REPO_ROOT}/thirds/datasets/wordnet" --out "$dir/words.sqlite3" || die "building the word file failed"
+}
+
 # Downloads only the files listed in OPC_FILES at OPC_REVISION and checks each
 # SHA-256; files already present with the right checksum are kept.
 fetch_opc_sft() {
@@ -490,6 +511,7 @@ if [[ "$DO_WORDNET" -eq 1 ]]; then
   fetch_wordnet wordnet.zip cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59
   fetch_wordnet omw-1.4.zip 3b941e664852f3297b6040236626065796a2aaf7d7f9eec8779a3beaa1096c2d
 fi
+if [[ "$DO_WORDS" -eq 1 ]]; then build_words; fi
 if [[ "$DO_OPC" -eq 1 ]]; then fetch_opc_sft; fi
 if [[ "$DO_LLAMA_CPP" -eq 1 ]]; then setup_llama_cpp; fi
 log "Done"

@@ -7,3 +7,6 @@ seed = 23
 [export]
 train_run = "adapter-train"
 quant = "Q4_K_M"
+# Synonyms, translations and inflected forms for the graph store, shipped next to
+# model.gguf under its own licence (scripts/setup_env.sh --with-words).
+words_file = "../thirds/datasets/words/words.sqlite3"

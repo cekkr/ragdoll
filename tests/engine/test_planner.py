@@ -298,13 +298,53 @@ def test_guided_prunes_before_next_prompt_and_answer_without_resurrection(store)
     assert engine.retrieve(QUESTION).items == ("f-zorvex7-maker",)
 
 
-def test_guided_rejects_invisible_discard_atomically(store):
-    chat = Script({"action": "answer", "discard": ["f-zorvex7-maker", "f-kaltra-hq"]})
+def test_guided_ignores_a_discard_outside_the_context_and_runs_the_plan(store):
+    chat = Script(
+        {**about("e-kaltra"), "discard": ["f-unknown", "f-zorvex7-maker"]},
+        {"action": "answer", "discard": ["f-unknown"]},
+    )
     result = Planner(narrow(store), chat, PlanningConfig(guided=True, max_rounds=3)).retrieve(
         QUESTION
     )
-    assert result.rounds[0]["errors"][0].startswith("plan: cannot discard")
-    assert result.items == ("f-zorvex7-maker",)
+    one, two = result.rounds
+    assert one["errors"] == ["plan: ignored discard, outside the context: ['f-unknown']"]
+    assert one["queries"] and one["discarded"] == ["f-zorvex7-maker"]
+    assert one["plan"]["discard"] == ["f-unknown", "f-zorvex7-maker"]
+    assert "Discarded item ids: f-zorvex7-maker\n" in chat.prompts[1][-1]["content"]
+    assert two["errors"] and two["discarded"] == []
+    assert "f-kaltra-founded" in result.items and "f-zorvex7-maker" not in result.items
+
+
+def test_guided_keeps_the_link_it_follows(store):
+    link = {
+        **about("e-kaltra"),
+        "note": "The maker link [f-zorvex7-maker] identifies Kaltra.",
+        "discard": ["f-zorvex7-maker"],
+    }
+    side = {
+        **about("e-zorvex7"),
+        "note": "Kaltra has a headquarters [f-kaltra-hq].",
+        "discard": ["f-kaltra-hq"],
+    }
+    answer = {
+        "action": "answer",
+        "note": "[f-kaltra-founded] supplies the year.",
+        "discard": ["f-kaltra-founded"],
+    }
+    result = Planner(
+        narrow(store),
+        Script(link, side, answer),
+        PlanningConfig(guided=True, max_rounds=4),
+    ).retrieve(QUESTION)
+    one, two, three = result.rounds
+    assert one["errors"] == ["plan: ignored discard, the reply relies on it: ['f-zorvex7-maker']"]
+    assert one["discarded"] == []
+    # A cited side fact that does not lead to the next lookup may be discarded.
+    assert two["discarded"] == ["f-kaltra-hq"]
+    assert not any("discard" in error for error in two["errors"])
+    assert three["discarded"] == []
+    assert {"f-zorvex7-maker", "f-kaltra-founded"} <= set(result.items)
+    assert "f-kaltra-hq" not in result.items
 
 
 def test_guided_discard_frees_budget_for_skipped_evidence(store):

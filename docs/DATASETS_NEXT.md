@@ -63,6 +63,24 @@ Licence status: **verified** means read from the dataset's own page and recorded
 
 Apart from MuSiQue (checked for `dcb548e`), the entries come from the research notes and have not been re-checked. Confirm the URL, licence and file layout before writing an importer, and record the evidence in `IMPORTERS`.
 
+### Word and sentence data
+
+What the graph store learns similar words from ([guide](REASONING.md#wordnet-and-learned-words)). It ships with exported models, so a non-commercial licence rules a source out. Read from the sources' own pages on 2026-12-27 unless noted.
+
+| Source | Decision | Why |
+| --- | --- | --- |
+| [Wiktionary via kaikki.org](https://kaikki.org/dictionary/rawdata.html) | **used** | CC BY-SA 4.0 and GFDL. Translations, synonyms and inflected forms. The largest gain by far |
+| WordNet 3.0, MultiWordNet, Spanish MCR (OMW 1.4) | **used**, at a tenth of the weight | Open licences. More weight lost Italian and Spanish questions |
+| [SNLI](https://nlp.stanford.edu/projects/snli/) | tried, not used | CC BY-SA 4.0. Word pairs and context vectors learned from it added nothing to Wiktionary on STS-B development data. STS17 was built from its sentences, so those must be removed first |
+| STS-B, STS17 | measuring only | No clear licence for redistribution. Never learned from or shipped |
+| [SimLex-999](https://fh295.github.io/simlex.html) | measuring only | No licence stated, asks for a citation (Hill, Reichart, Korhonen 2014). Only 74 of its 999 pairs share a concept, because it rates similarity between words that are not synonyms (Spearman 0.33) |
+| [MUSE](https://github.com/facebookresearch/MUSE#ground-truth-bilingual-dictionaries) | refused | CC BY-NC 4.0 |
+| [PanLex](https://panlex.org/license/) | refused | CC BY-NC-SA 4.0 |
+| [BabelNet](https://babelnet.org/license) | refused | Non-commercial licence |
+| SICK | refused | CC BY-NC-SA 3.0 |
+| PPDB | not used | The download answered "access disabled", so neither data nor licence could be checked |
+| WordSim-353, MEN, SimVerb-3500, STS22, MultiNLI, QQP, MRPC | not used | Licences not confirmed, or mixed. The sets above cover the need |
+
 ### Downloaded files in use
 
 | File | Source | Bytes | SHA-256 |
@@ -72,5 +90,8 @@ Apart from MuSiQue (checked for `dcb548e`), the entries come from the research n
 | `thirds/datasets/opc-sft-stage2/educational_instruct/train-00000-of-00001.parquet` | `OpenCoder-LLM/opc-sft-stage2` @ `7d28f40d`, fetched 2026-12-21 | 53,572,508 | `59cc262e240140ca265655a8d14d2a0f28139164a8e532294308692408095759` |
 | `thirds/datasets/opc-sft-stage2/package_instruct/train-00000-of-00002.parquet` | same | 132,493,300 | `61a371eb5097af4ecba948e3610b8efda32cde3f67cf819dfdf0304f4f0879d8` |
 | `thirds/datasets/opc-sft-stage2/package_instruct/train-00001-of-00002.parquet` | same | 153,557,711 | `0ca80957524d41676243250d1dc6b42af470f20b51e2e0d93a813d61b6d44af4` |
+| `thirds/datasets/words/wiktionary-en-it-es.jsonl.gz` | reduced by `ragdoll.engine.wordpack extract` from kaikki.org's raw data of 2026-10-30 (3,082,476,978 bytes, SHA-256 `5ff2c072f8099f2d2ce484bd6957bf179f046d2ad37bc36555edf8bb84cb5291`), fetched 2026-12-27 | — | recorded in the word file's `sources` |
+
+kaikki.org replaces its file as Wiktionary changes, so a later word file will differ. Compare the hash in `export.json` or `run.json`, not the date.
 
 Re-download from the same source and compare the hash before reproducing a dataset version; a different file means a different dataset.

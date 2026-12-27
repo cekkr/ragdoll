@@ -26,8 +26,8 @@ the model's tokenizer (``GGUFModel.count_tokens``) when a model is loaded,
 :func:`estimate_tokens` (a conservative character estimate) otherwise.
 
 With focus enabled, try an explicit fact path first. A complete unambiguous
-path bypasses broad ranking. Optional WordNet expansion enriches search
-terms but cannot supply answer items.
+path bypasses broad ranking. A store that was taught synonyms and
+translations (``ragdoll.engine.words``) follows them in every search.
 
 Dense (embedding) similarity is not part of the ranking yet: no embedding model
 has been chosen (decision open in ROADMAP.md).
@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from ragdoll.config import ConfigError, RetrievalConfig
@@ -45,8 +45,6 @@ from ragdoll.context import ContextBundle, serialize_context
 from ragdoll.engine.focus import resolve_path
 from ragdoll.engine.query import (
     MAX_IDS,
-    MAX_TERMS,
-    MAX_TEXT,
     About,
     Get,
     QueryBudget,
@@ -54,7 +52,6 @@ from ragdoll.engine.query import (
     Search,
 )
 from ragdoll.engine.store import ITEM_KINDS, GraphStore
-from ragdoll.engine.text import terms
 from ragdoll.lexicon import load_lexicon
 
 TokenCounter = Callable[[str], int]
@@ -141,20 +138,6 @@ class Retriever:
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
 
-    def expanded(self, query: Search) -> Search:
-        """Append local lexical hints without displacing the caller's terms."""
-        if not self.lexicon:
-            return query
-        original = terms(query.text)[:MAX_TERMS]
-        s = self.settings
-        hints = self.lexicon.expand(original, s.query_language, s.graph_language)
-        text = query.text
-        for hint in hints:
-            trial = f"{text} {hint}"
-            if len(trial) <= MAX_TEXT and len(terms(trial)) <= MAX_TERMS:
-                text = trial
-        return replace(query, text=text)
-
     def initial(
         self, question: str, runner: QueryRunner
     ) -> tuple[list[ScoredItem], tuple[str, ...]]:
@@ -168,9 +151,7 @@ class Retriever:
     def rank(self, question: str, runner: QueryRunner) -> list[ScoredItem]:
         s = self.settings
         hits = runner.run(
-            self.expanded(
-                Search(text=question, kinds=("entity", *ITEM_KINDS), limit=s.search_limit)
-            )
+            Search(text=question, kinds=("entity", *ITEM_KINDS), limit=s.search_limit)
         )
         if not hits.ids:
             return []

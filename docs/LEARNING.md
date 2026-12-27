@@ -40,13 +40,13 @@ example. The replacement and the original stay linked.
 
 ## Looking up a claim in another language
 
-With the [WordNet files and language settings](REASONING.md#wordnet-training-and-retrieval),
+With the [WordNet files and language settings](REASONING.md#wordnet-and-learned-words),
 a simple attribute question can use a different language from a saved claim.
 For example, set `retrieval.query_language=spa` and `retrieval.graph_language=eng`.
 Save `{"subject":"Torvale","predicate":"population","value":"8231","effective":"2024-01-01"}`
 with `:learn`, then ask “¿Cuál es la población de Torvale?”
 
-Only a single predicate is translated, with an aligned reviewed label or
+The languages are needed here because a claim is read by its exact key. Only a single predicate is translated, with an aligned reviewed label or
 one noun sense, one target term and one sense for that term. Keep the
 subject unchanged. Writes, explicit filters and dated or personal requests
 continue to use the original keys. The journal applies the same actor,

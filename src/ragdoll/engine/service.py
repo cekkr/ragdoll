@@ -258,7 +258,9 @@ def open_service(
                 "n_ctx": config.inference.n_ctx,
                 "load_s": round(time.perf_counter() - started, 3),
             }
-        store = stack.enter_context(open_store(config.engine, kg, workdir=run_dir))
+        store = stack.enter_context(
+            open_store(config.engine, kg, config.retrieval, workdir=run_dir)
+        )
         engine = Engine(
             Retriever(store, config.retrieval, count_tokens=count_tokens),
             chat,

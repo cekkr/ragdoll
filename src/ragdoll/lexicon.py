@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from unicodedata import normalize
@@ -31,6 +30,8 @@ class Lexicon:
         self.lemmas: dict[str, dict[str, list[str]]] = {}
         self.index: dict[str, dict[str, list[str]]] = {lang: {} for lang in LANGUAGES}
         self.notices: dict[str, str] = {}
+        #: How often WordNet's tagged corpora use a sense (absent: never seen).
+        self.uses: dict[str, int] = {}
 
     def add(self, sense: str, language: str, text: str) -> None:
         word = canonical(text)
@@ -40,33 +41,6 @@ class Lexicon:
         if word not in words:
             words.append(word)
             self.index[language].setdefault(word, []).append(sense)
-
-    def alternatives(self, word: str, source: str, target: str) -> list[str]:
-        """Prefer translations confirmed by multiple senses, then source order."""
-        word = canonical(word)
-        counts: Counter[str] = Counter()
-        for sense in self.index[source].get(word, ()):
-            counts.update(self.lemmas[sense].get(target, ()))
-        counts.pop(word, None)
-        return [other for other, _ in counts.most_common()]
-
-    def expand(self, words: tuple[str, ...], source: str, target: str) -> list[str]:
-        """Bound ambiguity and search cost. Prefer matching short phrases to single words."""
-        added: dict[str, None] = {}
-        for width in (3, 2, 1):
-            for start in range(len(words) - width + 1):
-                phrase = " ".join(words[start : start + width])
-                if len(phrase) < 3:
-                    continue
-                # Prefer a verified label to unrelated senses (río → river, not pump flow).
-                exact = translated_label(self, phrase, source, target) if source != target else None
-                hints = [exact] if exact else self.alternatives(phrase, source, target)[:3]
-                for other in hints:
-                    if other not in words:
-                        added[other] = None
-                        if len(added) == 12:
-                            return list(added)
-        return list(added)
 
 
 def _read(directory: Path) -> Lexicon:
@@ -83,6 +57,12 @@ def _read(directory: Path) -> Lexicon:
                     sense = f"{fields[0]}-{pos}"
                     for word in fields[4 : 4 + 2 * int(fields[3], 16) : 2]:
                         lexicon.add(sense, "eng", re.sub(r"\((?:a|p|ip)\)$", "", word))
+        with archive.open("wordnet/index.sense") as lines:
+            for raw in lines:
+                key, offset, _, uses = raw.decode().split()
+                pos = "nvara"[int(key.split("%")[1][0]) - 1]
+                sense = f"{offset}-{pos}"
+                lexicon.uses[sense] = lexicon.uses.get(sense, 0) + int(uses)
     with ZipFile(directory / "omw-1.4.zip") as archive:
         for language, member in MEMBERS.items():
             root = f"omw-1.4/{member}"

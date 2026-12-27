@@ -60,7 +60,8 @@ from ragdoll.engine.planner import Planner
 from ragdoll.engine.query import QueryBudget, QueryRunner
 from ragdoll.engine.retrieval import Retrieval, Retriever, estimate_tokens
 from ragdoll.engine.session import open_store
-from ragdoll.engine.store import GraphStoreError, MemoryGraphStore, kg_info
+from ragdoll.engine.store import GraphStoreError, kg_info
+from ragdoll.engine.words import memory_store
 from ragdoll.finetune.metrics import (
     CLOSED_BOOK,
     PLANNED,
@@ -128,7 +129,7 @@ def trace_planner(
     def plan(record: Record) -> Retrieval:
         if record.trace is None:
             raise ValueError(f"{record.id}: planned mode needs a query trace")
-        store = MemoryGraphStore(record.trace.graph)
+        store = memory_store(record.trace.graph, retrieval)
         retriever = Retriever(store, retrieval, count_tokens=count_tokens)
         planner = Planner(retriever, chat, planning)
         runner = QueryRunner(store, QueryBudget())
@@ -320,7 +321,9 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
         count = model.count_tokens if model is not None else estimate_tokens
         retrieve = None
         if kg is not None:
-            store = stack.enter_context(open_store(config.engine, kg, workdir=run_dir))
+            store = stack.enter_context(
+                open_store(config.engine, kg, config.retrieval, workdir=run_dir)
+            )
             retriever = Retriever(store, config.retrieval, count_tokens=count)
             retrieve = Engine(retriever, chat, config.planning).retrieve
         trace_retrieve = None
@@ -328,7 +331,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
 
             def trace_retrieve(record: Record) -> Retrieval:
                 assert record.trace is not None
-                store = MemoryGraphStore(record.trace.graph)
+                store = memory_store(record.trace.graph, config.retrieval)
                 retriever = Retriever(store, config.retrieval, count_tokens=count)
                 return Engine(retriever, chat, config.planning).retrieve(record.question)
 

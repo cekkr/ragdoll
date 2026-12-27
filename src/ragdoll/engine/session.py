@@ -19,18 +19,27 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from ragdoll.config import EngineConfig
-from ragdoll.engine.store import GraphStore, MemoryGraphStore
+from ragdoll.config import EngineConfig, RetrievalConfig
+from ragdoll.engine.store import GraphStore
+from ragdoll.engine.words import memory_store, teach
 from ragdoll.knowledge import KnowledgeGraph
 
 
 @contextmanager
 def open_store(
-    settings: EngineConfig, kg: KnowledgeGraph, *, workdir: Path | None = None
+    settings: EngineConfig,
+    kg: KnowledgeGraph,
+    retrieval: RetrievalConfig | None = None,
+    *,
+    workdir: Path | None = None,
 ) -> Iterator[GraphStore]:
-    """Yield a store holding ``kg``; servers and connections close on exit."""
+    """Yield a store holding ``kg``; servers and connections close on exit.
+
+    The store knows the words ``retrieval`` configures (``ragdoll.engine.words``).
+    """
+    retrieval = retrieval or RetrievalConfig()
     if settings.store == "memory":
-        with MemoryGraphStore(kg) as store:
+        with memory_store(kg, retrieval) as store:
             yield store
         return
 
@@ -47,4 +56,5 @@ def open_store(
         info = store.info()
         if info is None or info.content_hash != kg.content_hash():
             store.load(kg)
+        teach(store, kg, retrieval)
         yield store

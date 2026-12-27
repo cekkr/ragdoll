@@ -261,13 +261,13 @@ def test_translated_topic_keeps_privacy_and_explicit_filters(
     config, citing_chat, monkeypatch, tmp_path
 ):
     from ragdoll.config import RetrievalConfig
-    from ragdoll.engine import learning, retrieval
+    from ragdoll.engine import learning, retrieval, words
     from ragdoll.lexicon import Lexicon
 
     lexicon = Lexicon()
     lexicon.add("unit-n", "eng", "weight")
     lexicon.add("unit-n", "spa", "peso")
-    for module in (learning, retrieval):
+    for module in (learning, retrieval, words):
         monkeypatch.setattr(module, "load_lexicon", lambda directory: lexicon)
     cfg = replace(config, retrieval=RetrievalConfig(wordnet_dir=tmp_path, query_language="spa"))
     with open_service(cfg, chat=citing_chat) as service:

@@ -42,7 +42,7 @@ Planned mode only (``score_plan``; the model ran the planner on a trace graph):
 
     first_action_correct the first reply has the trace's first action
                        (``answer`` at once on ``known``, ``query`` otherwise)
-    plan_valid         every reply parsed as a plan
+    plan_valid         every reply parsed as a plan and no discard was ignored
     query_errors       queries skipped as invalid or repeated, per record
     extra_rounds       planning rounds run minus the trace's rounds (negative:
                        stopped early)

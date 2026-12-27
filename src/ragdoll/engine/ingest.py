@@ -444,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
         kg = build_engine_kg(config.engine, root=REPO_ROOT)
         run_dir = create_run_dir(config)
         save_kg(kg, run_dir / KG_FILE)
-        with open_store(config.engine, kg, workdir=run_dir) as store:
+        with open_store(config.engine, kg, config.retrieval, workdir=run_dir) as store:
             info = store.info()
         report = {
             "store": config.engine.store,

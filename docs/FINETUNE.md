@@ -2091,6 +2091,11 @@ The generic recipe for a new adapter on top of the published model. Its training
 has 1,000 traces: the 700 of [`agentic-1k-v3`](../datasets/agentic-1k-v3), 180
 step-by-step questions at depths 1 to 5 that the graph answers, 40 whose answer is
 missing and 80 WordNet lookups. WordNet is always included, as one part of the mix.
+Finding a fact through a synonym or a translation does not depend on those 80: since
+2026-12-27 the graph store
+[learns the words itself](REASONING.md#wordnet-and-learned-words). The export copies the word file
+it learns from next to `model.gguf`. Build that file once with `scripts/setup_env.sh --with-words`,
+or export without it: `--set export.words_file=`.
 
 It answers what went wrong in the first adapter. Outside WordNet that one had seen as
 many unanswerable traces as answerable ones (4 and 4), 30 prompts that only teach
@@ -2098,7 +2103,7 @@ refusing and none of the earlier graph tasks. Of its 12 wrong refusals on v3, 6 
 after it missed evidence the published model had found and 4 with all the evidence in
 view. This mix therefore repeats the earlier tasks, keeps missing answers the exception
 and adds answer prompts with the evidence in view (`gold_answers`, `retrieved_answers`).
-That the mix caused the refusals is a hypothesis until this run is measured.
+The run fits that explanation: the wrong refusals on v3 are gone (below).
 
 ```bash
 .venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
@@ -2110,10 +2115,43 @@ That the mix caused the refusals is a hypothesis until this run is measured.
 .venv/bin/python -m ragdoll.finetune.evaluate configs/agentic-long-eval.toml --set name=adapter-eval --set inference.gguf_run=adapter-export
 ```
 
-Dataset `533d9626bb39576f` with the step-by-step pool `6d997d7c1b3b8b3f` gives 5,469
-training and 681 validation examples, none left out, in 342 steps. No question, group or
-id is shared with the v3, step-by-step or WordNet test questions. The ROCm run started
-on 2026-12-26 and has no results yet.
+**Results (2026-12-27).** Dataset `533d9626bb39576f` with the step-by-step pool
+`6d997d7c1b3b8b3f` gave 5,469 training and 681 validation examples, none left out. No
+question, group or id was shared with the v3, step-by-step or WordNet test questions.
+`20261226T174011Z-adapter-train` ran all 342 steps in 7.6 h and kept step 240. Validation
+loss fell from 0.5865 to 0.0599: WordNet from 0.827 to 0.0004, step-by-step from 0.829 to
+0.011. On the earlier graph tasks it rose from 0.102 to 0.108, mostly on MuSiQue (0.169
+to 0.180).
+
+`20261227T011618Z-adapter-export` **fails the v3 gate** against the published 36-hour
+model and is not promoted (`configs/agentic-long-eval.toml`, tolerance 0.02):
+
+| v3 test | Published | Adapter | Gate |
+| --- | ---: | ---: | --- |
+| Planned answers | 83.7% (154/184) | 81.5% (150/184) | failed |
+| Planned citation recall | 95.1% | 92.8% | failed |
+| Gold-context answers | 86.9% (166/191) | 84.8% (162/191) | failed |
+| Planned citation precision | 97.2% | 96.0% | passed |
+| Planned refusals | 99.5% | 100% | passed |
+
+The lost planned answers are mostly MuSiQue (66.7% to 63.3%). On the comparison used for the
+first adapter, with the guided planning format for the new tasks:
+
+| Questions | Published | First adapter | This adapter |
+| --- | ---: | ---: | ---: |
+| v3, answerable: correct | 145/184 | 143/184 | 147/184 |
+| v3, answerable: refused | 1 | 12 | 0 |
+| WordNet lookups | 3/48 | 48/48 | 41/48 |
+| Step by step, answerable: correct | 19/25 | 18/25 | 19/25 |
+| Step by step, missing: refused | 23/25 | 25/25 | 25/25 |
+
+So the balanced mix cured the refusals on v3, and still did not beat the published model on
+v3 or on step-by-step questions. In 5 of its 6 wrong step-by-step refusals it had discarded
+a fact it needed. Six of the 7 WordNet misses came from the planner, which rejected a whole
+plan for one discard of an item that was not in the context. The planner now ignores such a
+discard and runs the rest of the plan
+([rules](REASONING.md#guided-planning-and-evidence-selection)). A next adapter should carry more
+MuSiQue traces and use a lower learning rate. Neither has been tried.
 
 ## 1. Set up the machine
 

@@ -10,7 +10,7 @@ import pytest
 
 from ragdoll import paths
 from ragdoll.config import EngineConfig, RetrievalConfig
-from ragdoll.engine import cheetah
+from ragdoll.engine import cheetah, store
 from ragdoll.engine.retrieval import Retriever
 from ragdoll.engine.session import open_store
 from ragdoll.engine.store import MemoryGraphStore
@@ -19,17 +19,18 @@ from ragdoll.knowledge import load_kg
 TOY_KG = paths.REPO_ROOT / "examples" / "toy-kg.json"
 
 
-def test_lexical_score_weights_rare_terms():
-    matches = {"rare": 1, "common": 10}
-    rare = {"sources": [{"seed": "rare", "activation": 0.25, "hops": 0}]}
-    common = {
-        "sources": [
-            {"seed": "common", "activation": 0.25, "hops": 0},
-            {"seed": "rare", "activation": 0.5, "hops": 1},  # reached by a hop: ignored
-        ]
-    }
-    assert cheetah._lexical_score(rare, matches, 40) > cheetah._lexical_score(common, matches, 40)
-    assert cheetah._lexical_score({"sources": []}, matches, 40) == 0.0
+def test_scores_weigh_rarity_length_and_strength():
+    lengths = {"rare": 4, "learned": 4, "long": 40} | {f"common{i}": 4 for i in range(10)}
+    seeds = [
+        {"term": "a", "matches": [{"id": i, "score": 0.5} for i in lengths if "common" in i]},
+        {"term": "b", "matches": [{"id": "rare"}, {"id": "long"}, {"id": "not-ours"}]},
+        {"term": "b", "matches": [{"id": "learned", "word": "other", "strength": 0.5}]},
+    ]
+    scores = cheetah._scores(seeds, lengths, 4)
+    assert scores["rare"] > scores["common1"] and scores["rare"] > scores["long"]
+    # One node says "other", so it is rarer than "b", but stands for half of it.
+    assert scores["learned"] == pytest.approx(0.5 * store.bm25(1, 1, len(lengths), 1))
+    assert "not-ours" not in scores
 
 
 def test_missing_binary(tmp_path, monkeypatch):
@@ -252,16 +253,18 @@ def test_guided_plans_match_memory_and_cheetah(stores):
 
 @pytest.mark.cheetah
 def test_focused_translation_and_search_on_both_stores(stores, monkeypatch, tmp_path):
-    from ragdoll.engine import retrieval
+    from ragdoll.engine import retrieval, words
     from ragdoll.lexicon import Lexicon
 
     lexicon = Lexicon()
     lexicon.add("unit-n", "eng", "weight")
     lexicon.add("unit-n", "ita", "peso")
-    monkeypatch.setattr(retrieval, "load_lexicon", lambda directory: lexicon)
+    for module in (retrieval, words):
+        monkeypatch.setattr(module, "load_lexicon", lambda directory: lexicon)
     settings = RetrievalConfig(wordnet_dir=tmp_path, query_language="ita", focus=True, hops=5)
-    for store in stores[1:]:
-        retriever = Retriever(store, settings)
+    for each in stores[1:]:
+        words.teach(each, stores[0], settings)
+        retriever = Retriever(each, settings)
         result = retriever.retrieve("Qual è il peso di Zorvex-7 relief valve?")
         assert result.items == ("f-zorvex7-weight",)
         assert "f-zorvex7-maker" in result.pruned

@@ -15,7 +15,11 @@ Mapping (see ``ragdoll.engine.store`` for the graph shape):
 * an edge is a directed cheetah edge of the same type (``subject``,
   ``object``, ``source``);
 * the store's identity (``StoreInfo``) is the JSON value of the pair
-  ``ragdoll:kg``.
+  ``ragdoll:kg``, and the word count of every searchable node that of
+  ``ragdoll:lengths``;
+* learned words are cheetah's own (``GRAPH_WORDS``); the pair ``ragdoll:words``
+  holds the digest of what was taught, so a server that is still running is not
+  taught again.
 
 ``search`` is ``GRAPH_RECALL`` with the query terms as free-text seeds,
 ``cache=off`` (the association cache learns from every recall, which would make
@@ -27,16 +31,17 @@ Known limit: cheetah indexes at most ~12 tokens of a node's id and labels plus
 20 property tokens plus 20 reference tokens (``graphNodeIndexTokens``), so only
 the first ~40 distinct terms of a long chunk are searchable; keep ingestion
 chunks short (``[engine] chunk_words``). The server finds which nodes each term
-matches; ragdoll scores them (IDF-weighted sum, see :func:`_lexical_score`),
-because the association's own noisy-OR ``score`` saturates.
+matches; ragdoll scores them like the memory store (:func:`_scores`).
 """
 
 from __future__ import annotations
 
-import math
+import hashlib
+import json
 import socket
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
 
@@ -50,21 +55,32 @@ from ragdoll.engine.store import (
     Hit,
     NodeRecord,
     StoreInfo,
+    bm25,
     check_edge_request,
     kg_edges,
     kg_info,
     kg_node_records,
+    text_counts,
 )
 from ragdoll.engine.text import node_texts, terms
+from ragdoll.engine.words import MAX_TEXTS, MINOR, Comparison, Concepts, text_tokens
 from ragdoll.knowledge import KnowledgeGraph
 
 #: Pair holding the JSON ``StoreInfo`` of the loaded graph.
 INFO_KEY = "ragdoll:kg"
+#: What ``load`` writes; raise it when that changes (2: ``ragdoll:lengths``).
+LAYOUT = 2
+#: Pair holding how many search words each node says.
+LENGTHS_KEY = "ragdoll:lengths"
+#: Pair holding the digest of the learned words; absent when nothing was taught.
+WORDS_KEY = "ragdoll:words"
 
 #: GRAPH_RECALL accepts at most this many seeds per call.
 MAX_SEEDS = 32
 
 _EDGE_BATCH = 256
+_WORDS_BATCH = 256
+_TRAITS_BATCH = 4096
 #: Most nodes a single search term may match (cheetah caps candidates at 512).
 _SEED_LIMIT = 512
 _MAX_RECALL_LIMIT = 2048
@@ -102,7 +118,7 @@ class CheetahGraphStore(GraphStore):
         self._kv = kv
         self._error = cheetah_db.CheetahError
         self.database = database
-        self._nodes: int | None = None
+        self._lengths: dict[str, int] | None = None
         #: One ``GRAPH_NODE_GET ids=…`` per 256 nodes; off after an older server refuses it.
         self._batched = hasattr(graph, "get_nodes")
         self._conn = cheetah_db.CheetahClient(host, port, database=database, timeout=timeout)
@@ -122,7 +138,7 @@ class CheetahGraphStore(GraphStore):
 
     def reset(self) -> None:
         """Clear just the selected database, even if its graph hash matches."""
-        self._nodes = None
+        self._lengths = None
         response = self._call("RESET_DB", self._conn.reset_database, self.database)
         if not response.ok:
             raise GraphStoreError(f"cheetah RESET_DB {self.database} failed: {response.reason}")
@@ -163,18 +179,82 @@ class CheetahGraphStore(GraphStore):
                 )
                 if result.get("failed"):
                     raise GraphStoreError(f"cheetah edge batch failed: {result}")
+        lengths = {node_id: counts.total() for node_id, counts in text_counts(kg).items()}
+        self._call(
+            "PAIR_SET ragdoll:lengths",
+            self._kv.put_json,
+            self._conn,
+            LENGTHS_KEY,
+            lengths,
+            upsert=True,
+        )
         self._call(
             "PAIR_SET ragdoll:kg",
             self._kv.put_json,
             self._conn,
             INFO_KEY,
-            kg_info(kg).to_dict(),
+            {**kg_info(kg).to_dict(), "layout": LAYOUT},
             upsert=True,
         )
 
+    def learn_words(
+        self,
+        concepts: Concepts,
+        *,
+        other: Mapping[str, float] | None = None,
+        minor: Collection[str] = (),
+    ) -> None:
+        traits = {word: {"other": weight} for word, weight in (other or {}).items()}
+        for word in minor:
+            traits.setdefault(word, {})["importance"] = MINOR
+        digest = None
+        if concepts or traits:
+            canonical = json.dumps([concepts, traits], sort_keys=True, ensure_ascii=False)
+            digest = hashlib.sha256(canonical.encode()).hexdigest()
+        known = self._call("PAIR_GET ragdoll:words", self._kv.get_json, self._conn, WORDS_KEY)
+        if known == digest:
+            return
+        self._call("DEL graph_words", self._graph.forget_words, self._conn, everything=True)
+        rows = list(concepts.items())
+        for start in range(0, len(rows), _WORDS_BATCH):
+            self._call(
+                "GRAPH_WORDS learn",
+                self._graph.learn_words,
+                self._conn,
+                dict(rows[start : start + _WORDS_BATCH]),
+            )
+        described = list(traits.items())
+        for start in range(0, len(described), _TRAITS_BATCH):
+            self._call(
+                "GRAPH_WORDS learn",
+                self._graph.describe_words,
+                self._conn,
+                dict(described[start : start + _TRAITS_BATCH]),
+            )
+        # Last, so an interrupted lesson is taught again.
+        self._call(
+            "PAIR_SET ragdoll:words", self._kv.put_json, self._conn, WORDS_KEY, digest, upsert=True
+        )
+
+    def compare(self, text: str, others: Sequence[str]) -> list[Comparison]:
+        text_tokens(text)
+        found: list[Comparison] = []
+        for start in range(0, len(others), MAX_TEXTS):
+            part = list(others[start : start + MAX_TEXTS])
+            for other in part:
+                text_tokens(other)
+            rows = self._call(
+                "GRAPH_WORDS compare", self._graph.compare_texts, self._conn, text, part
+            )
+            found += [Comparison(r["score"], r["covers"], r["covered"]) for r in rows]
+        return found
+
     def info(self) -> StoreInfo | None:
         data = self._call("PAIR_GET ragdoll:kg", self._kv.get_json, self._conn, INFO_KEY)
-        return None if data is None else StoreInfo.from_dict(data)
+        # A graph written in an older layout counts as none, so it is loaded again.
+        if data is None or data.get("layout") != LAYOUT:
+            return None
+        return StoreInfo.from_dict(data)
 
     def nodes(self, ids: Iterable[str]) -> dict[str, NodeRecord]:
         wanted = list(dict.fromkeys(ids))
@@ -262,47 +342,53 @@ class CheetahGraphStore(GraphStore):
             "seed_limit": _SEED_LIMIT,
             "include_seeds": 1,
             "cache": "off",
+            # The seeds are the words of one text: a learned phrase may span them.
+            "phrases": 1,
         }
         response = self._conn.send(protocol.build_key_value_command("GRAPH_RECALL", fields))
         if not response.ok:
             raise GraphStoreError(f"cheetah GRAPH_RECALL failed: {response.reason}")
         payload = response.payload() or {}
-        matches = {s["term"]: len(s.get("matches") or ()) for s in payload.get("seeds") or ()}
+        lengths = self._text_lengths()
+        average = sum(lengths.values()) / max(1, len(lengths))
+        scores = _scores(payload.get("seeds") or (), lengths, average)
         wanted = set(kinds)
-        total = self._node_count()
         hits = [
-            Hit(a["id"], round(_lexical_score(a, matches, total), 6))
-            for a in payload.get("associations") or []
-            if a.get("distance") == 0 and wanted & set(a.get("labels") or ())
+            Hit(a["id"], round(scores[a["id"]], 6))
+            for a in payload.get("associations") or ()
+            if a["id"] in scores and wanted & set(a.get("labels") or ())
         ]
         hits.sort(key=lambda h: (-h.score, h.id))
         return hits[:limit]
 
-    def _node_count(self) -> int:
-        if self._nodes is None:
-            info = self.info()
-            self._nodes = sum(info.counts.values()) if info is not None else 0
-        return self._nodes
+    def _text_lengths(self) -> dict[str, int]:
+        if self._lengths is None:
+            what = "PAIR_GET ragdoll:lengths"
+            self._lengths = self._call(what, self._kv.get_json, self._conn, LENGTHS_KEY) or {}
+        return self._lengths
 
 
-def _lexical_score(association: dict[str, Any], matches: dict[str, int], total: int) -> float:
-    """IDF-weighted sum over the terms that matched a node directly.
+def _scores(
+    seeds: Iterable[dict[str, Any]], lengths: dict[str, int], average: float
+) -> dict[str, float]:
+    """The memory store's BM25 over cheetah's matches, for the nodes ragdoll indexed.
 
-    cheetah reports, per seed term, which nodes it matched (``seeds[].matches``)
-    and, per node, the activation each term gave it. Its per-term activation
-    hardly depends on how rare the term is, and the association's own
-    ``score`` combines terms by noisy-OR, which saturates: a node matching five
-    common terms would outrank one matching two rare ones. So each matched term
-    counts ``activation x log(1 + N / df)``, ``df`` being the term's match
-    count in this response and ``N`` the stored node count, and terms add up.
+    cheetah's own ``score`` weighs a match by the words of the node's *id*, which
+    say nothing about a ragdoll node, and combines terms by noisy-OR, which
+    saturates. So only the match counts here: the rarity of the word that was
+    found (a learned word is as rare as it is itself, whatever was asked), the
+    node's length, and ``strength``, how far that word stands for the asked one.
+    cheetah does not say how often a node repeats a word; once is assumed.
     """
-    score = 0.0
-    for source in association.get("sources") or ():
-        if source.get("hops") != 0:
-            continue
-        df = max(matches.get(source.get("seed"), 1), 1)
-        score += float(source["activation"]) * math.log(1 + max(total, df) / df)
-    return score
+    scores: dict[str, float] = defaultdict(float)
+    for seed in seeds:
+        rows = [row for row in seed.get("matches") or () if row["id"] in lengths]
+        found = Counter(row.get("word") for row in rows)
+        for row in rows:
+            length = lengths[row["id"]] / average
+            score = bm25(1, found[row.get("word")], len(lengths), length)
+            scores[row["id"]] += score * float(row.get("strength", 1.0))
+    return scores
 
 
 def free_port() -> int:

@@ -81,8 +81,8 @@ from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
 from ragdoll.engine.planner import Planner
 from ragdoll.engine.query import QueryBudget, QueryRunner
 from ragdoll.engine.retrieval import Retriever, estimate_tokens
-from ragdoll.engine.store import MemoryGraphStore
 from ragdoll.engine.text import terms
+from ragdoll.engine.words import memory_store
 from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import (
     PATCH_FORMAT_VERSION,
@@ -170,7 +170,7 @@ def replay_record(
         prompt = messages[-1]["content"]
         return Completion(text, None, text, prompt, count_tokens(prompt), 0, "stop")
 
-    store = MemoryGraphStore(trace.graph)
+    store = memory_store(trace.graph, retrieval)
     retriever = Retriever(store, retrieval, count_tokens=count_tokens)
     planner = Planner(
         retriever,

@@ -20,7 +20,9 @@ entities unless the query names ``kinds``; ``search`` and ``about`` limits are
 capped at ``[planning] query_limit``.
 
 Guided plans can discard visible items before the next prompt or the answer.
-Their ids remain excluded for the request, even on a different lookup. After
+Their ids remain excluded for the request, even on a different lookup. A bad
+discard is ignored and reported, and the rest of the plan runs: an item outside
+the context, or evidence the same reply relies on (see :func:`_relied_on`). After
 one unproductive lookup the guided model may change tack or explicitly finish.
 
 Legacy planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
@@ -45,7 +47,7 @@ from typing import Any
 
 from ragdoll.backends.gguf import Completion
 from ragdoll.config import PlanningConfig
-from ragdoll.context import ContextBundle
+from ragdoll.context import ContextBundle, extract_citations
 from ragdoll.engine.query import (
     MAX_TERMS,
     About,
@@ -63,7 +65,7 @@ from ragdoll.engine.store import ITEM_KINDS
 from ragdoll.engine.text import terms
 from ragdoll.graph_query import query_key
 from ragdoll.knowledge import Entity
-from ragdoll.planning import PlanError, build_planning_messages, parse_plan
+from ragdoll.planning import Plan, PlanError, build_planning_messages, parse_plan
 
 ChatFn = Callable[[list[dict[str, str]]], Completion]
 
@@ -145,16 +147,20 @@ class Planner:
                 record["errors"].append(f"plan: {exc}")
                 break
             record["plan"] = plan.to_dict()
-            unknown = sorted(set(plan.discard) - set(bundle.items))
-            if unknown:
-                record["errors"].append(f"plan: cannot discard items outside context: {unknown}")
-                break
             before = set(bundle.items)
+            relied_on = _relied_on(plan, bundle)
+            discard = [i for i in plan.discard if i in before and i not in relied_on]
+            for reason, ignored in (
+                ("outside the context", set(plan.discard) - before),
+                ("the reply relies on it", relied_on.intersection(plan.discard)),
+            ):
+                if ignored:
+                    record["errors"].append(f"plan: ignored discard, {reason}: {sorted(ignored)}")
             if plan.action == "answer":
-                if plan.discard:
-                    record["discarded"] = list(plan.discard)
+                if discard:
+                    record["discarded"] = discard
                     # Do not silently add unseen, previously skipped candidates on answer.
-                    kept = [i for i in bundle.items if i not in plan.discard]
+                    kept = [i for i in bundle.items if i not in discard]
                     bundle, _, tokens = self.retriever.pack(kept)
                 break
 
@@ -202,9 +208,9 @@ class Planner:
                         if entity.id not in found_entities and entity.id not in bundle.graph:
                             found_entities[entity.id] = entity
                             record["new_entities"].append(entity.id)
-            if plan.discard and record["queries"]:
-                discarded.update(dict.fromkeys(plan.discard))
-                record["discarded"] = list(plan.discard)
+            if discard and record["queries"]:
+                discarded.update(dict.fromkeys(discard))
+                record["discarded"] = discard
                 candidates = [i for i in candidates if i not in discarded]
             if record["new_items"] or record["discarded"]:
                 bundle, skipped, tokens = self.retriever.pack(candidates)
@@ -235,13 +241,9 @@ class Planner:
     def _query(self, raw: Any) -> Search | About | Get:
         """Validate one planned query; default and cap its kinds and limit."""
         query = parse_query(raw)
-        if isinstance(query, Search):
-            if "kinds" not in raw:
-                query = dataclasses.replace(query, kinds=("entity", *ITEM_KINDS))
-            return self.retriever.expanded(
-                dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
-            )
-        if isinstance(query, About):
+        if isinstance(query, Search) and "kinds" not in raw:
+            query = dataclasses.replace(query, kinds=("entity", *ITEM_KINDS))
+        if isinstance(query, (Search, About)):
             return dataclasses.replace(query, limit=min(query.limit, self.settings.query_limit))
         if isinstance(query, Get):
             return query
@@ -279,6 +281,24 @@ class Planner:
         listed = list(bundle.graph.entities)
         listed.extend(e for e in found.values() if e.id not in bundle.graph)
         return listed[: self.settings.max_entities]
+
+
+def _relied_on(plan: Plan, bundle: ContextBundle) -> set[str]:
+    """Context items cited in the plan's note that its next step depends on.
+
+    Before an answer that is every cited item. Before a query it is a cited fact
+    about an entity the plan asks about next: the link that led there. A note may
+    also cite a side fact in order to discard it, and that discard stands.
+    """
+    cited = set(extract_citations(plan.note or "")).intersection(bundle.items)
+    if plan.action == "answer":
+        return cited
+    asked = {q["entity"] for q in plan.queries if isinstance(q.get("entity"), str)}
+    return {
+        f.id
+        for f in bundle.graph.facts
+        if f.id in cited and asked.intersection((f.subject, f.object))
+    }
 
 
 def _lookup_key(query: Search | About | Get) -> str:

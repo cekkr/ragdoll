@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from datetime import UTC, datetime, timedelta, timezone
@@ -19,6 +20,7 @@ from ragdoll.runs import (
     model_state,
     package_versions,
     parse_submodule_status,
+    words_state,
 )
 
 NOW = datetime(2026, 12, 9, 13, 4, 5, tzinfo=UTC)
@@ -36,6 +38,7 @@ def test_create_run_dir_layout_and_record(tmp_path):
     assert set(record["git"]) == {"commit", "dirty", "submodules"}
     assert set(record["packages"]) == set(TRACKED_PACKAGES)
     assert record["model"]["gguf_path"] == str(config.inference.resolved_gguf_path())
+    assert record["words"] is None
 
 
 def test_timestamp_is_utc(tmp_path):
@@ -131,3 +134,10 @@ def test_latest_run(tmp_path):
     create_run_dir(RunConfig(name="toy-2", kind="smoke"), root=tmp_path, now=NOW)
     assert older != newer
     assert latest_run("smoke", "toy", root=tmp_path) == newer
+
+
+def test_words_state_identifies_the_word_file(tmp_path):
+    path = tmp_path / "words.sqlite3"
+    assert words_state(path) == {"path": str(path), "sha256": None}
+    path.write_bytes(b"words")
+    assert words_state(path)["sha256"] == hashlib.sha256(b"words").hexdigest()

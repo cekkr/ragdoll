@@ -563,7 +563,7 @@ def probe_model(
     )
     rows: list[dict[str, Any]] = []
     started = time.perf_counter()
-    with open_store(engine_config, probes.graph, workdir=run_dir) as store:
+    with open_store(engine_config, probes.graph, config.retrieval, workdir=run_dir) as store:
         loaded = time.perf_counter() - started
         store_report, right = check_store(
             store, index, [p.probe for p in probes.probes], config.planning.query_limit

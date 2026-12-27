@@ -21,6 +21,11 @@ def test_verified_archives_and_pos_alignment(tmp_path, monkeypatch):
                     "adj": "00000001 00 s 01 heavy(p) 0 000 | ignored",
                 }.get(part, ""),
             )
+        archive.writestr(
+            "wordnet/index.sense",
+            "weight%1:07:00:: 00000001 1 4\nfree_weight%1:07:00:: 00000001 1 3\n"
+            "heavy%5:00:00:big:00 00000001 1 2\n",
+        )
     with ZipFile(tmp_path / "omw-1.4.zip", "w") as archive:
         for language, member in lexicon.MEMBERS.items():
             root = f"omw-1.4/{member}"
@@ -37,8 +42,13 @@ def test_verified_archives_and_pos_alignment(tmp_path, monkeypatch):
         )
     data = load_lexicon(tmp_path)
     assert data is load_lexicon(tmp_path)
-    assert data.alternatives("Peso", "ita", "eng") == ["weight", "free weight"]
-    assert data.alternatives("heavy", "eng", "spa") == ["pesante"]
+    assert data.lemmas["00000001-n"] == {
+        "eng": ["weight", "free weight"],
+        "ita": ["peso"],
+        "spa": ["peso"],
+    }
+    assert data.lemmas["00000001-a"]["eng"] == ["heavy"]
+    assert data.uses == {"00000001-n": 7, "00000001-a": 2}
     assert translated_label(data, "Peso", "spa", "eng") == "weight"
     assert translated_label(data, "pesante", "ita", "eng") is None
     assert translated_label(data, "fiume", "ita", "eng") is None
@@ -47,15 +57,7 @@ def test_verified_archives_and_pos_alignment(tmp_path, monkeypatch):
         load_lexicon(tmp_path)
 
 
-def test_no_chaining_across_homonyms_and_bounded_expansion():
-    data = Lexicon()
-    for sense, words in (("x", ["shore", "bank"]), ("y", ["bank", "lender"])):
-        for word in words:
-            data.add(sense, "eng", word)
-    assert data.expand(("shore",), "eng", "eng") == ["bank"]
-    for word in "abcde":
-        data.add("x", "spa", word)
-    assert len(data.expand(("shore",), "eng", "spa")) == 3
+def test_attribute_questions_and_languages():
     assert attribute_question("¿Cuál es el peso de Atlas?", "spa") == ("Atlas", ["peso"])
     assert attribute_question("Qual è il peso di Atlas?", "ita") == ("Atlas", ["peso"])
     with pytest.raises(ConfigError):
@@ -73,11 +75,3 @@ def test_exact_label_requires_unambiguous_noun_pair_or_reviewed_alignment():
     assert translated_label(data, "riva", "ita", "eng") is None
     data.add("1-n", "eng", "bank")
     assert translated_label(data, "riva", "ita", "eng") is None
-
-
-def test_prefer_verified_translation_over_incidental_senses():
-    data = Lexicon()
-    for sense, word in (("x-n", "flow"), ("y-n", "river")):
-        data.add(sense, "eng", word)
-        data.add(sense, "spa", "río")
-    assert data.expand(("río",), "spa", "eng") == ["river"]

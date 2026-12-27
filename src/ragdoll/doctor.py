@@ -251,6 +251,14 @@ def check_go() -> Check:
     return Check("go", OK, out.strip().removeprefix("go version "), "building the cheetah server")
 
 
+def check_words() -> Check:
+    path = paths.THIRDS_DIR / "datasets" / "words" / "words.sqlite3"
+    needed = "synonyms and translations in searches ([retrieval] words_file), adapter-export.toml"
+    if not path.is_file():
+        return Check("words", MISSING, f"no {path.name}", needed, f"{SETUP} --with-words")
+    return Check("words", OK, f"{path.name}, {path.stat().st_size / 1e6:.0f} MB", needed)
+
+
 def check_imports() -> Check:
     root = paths.THIRDS_DIR / "datasets"
     have, lack = [], []
@@ -312,6 +320,7 @@ CHECKS: tuple[Callable[[], Check], ...] = (
     check_cheetah,
     check_llama_cpp,
     check_go,
+    check_words,
     check_imports,
     check_releases,
 )

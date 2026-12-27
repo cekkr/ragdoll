@@ -965,6 +965,8 @@ class ExportConfig:
     imatrix_ctx: int = 512
     #: Permit evaluation of a candidate that failed guarded validation.
     allow_failed_guard: bool = False
+    #: Word file (``ragdoll.engine.wordpack``) to ship next to ``model.gguf``.
+    words_file: Path | None = None
 
     def __post_init__(self) -> None:
         if self.control:
@@ -1221,6 +1223,9 @@ class RetrievalConfig:
     token_budget: int = 1024
     #: Follow a complete, unambiguous factual path before broad graph expansion.
     focus: bool = False
+    #: Optional word file of a model (``ragdoll.engine.wordpack``): the store
+    #: learns its synonyms, translations and inflected forms.
+    words_file: Path | None = None
     #: Optional pinned WordNet and OMW archives. Language codes are ISO 639-3.
     wordnet_dir: Path | None = None
     query_language: str = "eng"

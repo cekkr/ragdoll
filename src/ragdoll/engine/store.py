@@ -9,6 +9,9 @@ query layer (``ragdoll.engine.query``) needs:
 * ``search(terms, kinds, limit)`` — lexical candidates for query terms;
 * ``info()`` — which graph (id, version, content hash) the store holds.
 
+A store can also be taught which words mean the same (``learn_words``,
+``ragdoll.engine.words``); ``search`` then follows them.
+
 The graph's shape in a store is fixed here, for every backend:
 
 * one node per source, entity, fact, procedure and chunk, under its KG id;
@@ -26,11 +29,12 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Self
 
 from ragdoll.engine.text import node_texts, terms, tokens
+from ragdoll.engine.words import Comparison, Concepts, WordConcepts
 from ragdoll.graph_query import (
     DIRECTIONS,
     ITEM_KINDS,
@@ -169,6 +173,26 @@ class GraphStore(ABC):
         Scores are only comparable within one result list.
         """
 
+    @abstractmethod
+    def learn_words(
+        self,
+        concepts: Concepts,
+        *,
+        other: Mapping[str, float] | None = None,
+        minor: Collection[str] = (),
+    ) -> None:
+        """Know exactly ``concepts`` (see ``ragdoll.engine.words``); empty forgets all.
+
+        ``other``: per word, the weight of its senses outside ``concepts``.
+        ``minor``: words that count little when texts are compared.
+
+        ``load`` forgets them too: they were chosen for the graph it replaces.
+        """
+
+    @abstractmethod
+    def compare(self, text: str, others: Sequence[str]) -> list[Comparison]:
+        """How much ``text`` says the same as each of ``others``, with the learned words."""
+
     def close(self) -> None:
         """Release connections; the stored graph is left as it is."""
 
@@ -224,6 +248,26 @@ def check_edge_request(direction: str, relation: str | None, limit: int) -> None
         raise GraphStoreError("limit must be >= 1")
 
 
+#: BM25 parameters (Robertson/Sparck Jones defaults), the same for every backend.
+K1 = 1.2
+B = 0.75
+
+
+def bm25(tf: int, df: int, n_docs: int, length: float) -> float:
+    """BM25 of one term; ``length`` is the node's word count over the average one."""
+    idf = math.log(1 + (n_docs - df + 0.5) / (df + 0.5))
+    return idf * tf * (K1 + 1) / (tf + K1 * (1 - B + B * length))
+
+
+def text_counts(kg: KnowledgeGraph) -> dict[str, Counter[str]]:
+    """How often each searchable node of ``kg`` says each of its search terms."""
+    counts = {}
+    for node_id, text in node_texts(kg).items():
+        keep = set(terms(text))
+        counts[node_id] = Counter(t for t in tokens(text) if t in keep)
+    return counts
+
+
 class MemoryGraphStore(GraphStore):
     """In-process store: dictionaries plus a BM25 index over node texts.
 
@@ -233,10 +277,6 @@ class MemoryGraphStore(GraphStore):
 
     backend = "memory"
 
-    #: BM25 parameters (Robertson/Sparck Jones defaults).
-    K1 = 1.2
-    B = 0.75
-
     def __init__(self, kg: KnowledgeGraph | None = None) -> None:
         self._info: StoreInfo | None = None
         self._records: dict[str, NodeRecord] = {}
@@ -244,6 +284,8 @@ class MemoryGraphStore(GraphStore):
         self._in: dict[str, list[Edge]] = {}
         self._postings: dict[str, dict[str, int]] = {}
         self._lengths: dict[str, int] = {}
+        self._average = 0.0
+        self._words = WordConcepts({})
         if kg is not None:
             self.load(kg)
 
@@ -258,14 +300,26 @@ class MemoryGraphStore(GraphStore):
         self._in = {k: sorted(v, key=lambda e: (e.source, e.relation)) for k, v in into.items()}
         postings: dict[str, dict[str, int]] = defaultdict(dict)
         self._lengths = {}
-        for node_id, text in node_texts(kg).items():
-            keep = set(terms(text))
-            counts = Counter(t for t in tokens(text) if t in keep)
+        for node_id, counts in text_counts(kg).items():
             self._lengths[node_id] = sum(counts.values())
             for term, count in counts.items():
                 postings[term][node_id] = count
         self._postings = dict(postings)
+        self._average = sum(self._lengths.values()) / max(1, len(self._lengths))
+        self._words = WordConcepts({})
         self._info = kg_info(kg)
+
+    def learn_words(
+        self,
+        concepts: Concepts,
+        *,
+        other: Mapping[str, float] | None = None,
+        minor: Collection[str] = (),
+    ) -> None:
+        self._words = WordConcepts(concepts, other, minor)
+
+    def compare(self, text: str, others: Sequence[str]) -> list[Comparison]:
+        return self._words.compare(text, others)
 
     def info(self) -> StoreInfo | None:
         return self._info
@@ -292,18 +346,31 @@ class MemoryGraphStore(GraphStore):
         if not self._lengths:
             return []
         wanted = set(kinds)
-        n_docs = len(self._lengths)
-        average = sum(self._lengths.values()) / n_docs
+        query = list(dict.fromkeys(query_terms))
+        learned = self._words.substitutes(query, self._postings.__contains__)
         scores: dict[str, float] = defaultdict(float)
-        for term in dict.fromkeys(query_terms):
-            postings = self._postings.get(term)
-            if not postings:
-                continue
-            idf = math.log(1 + (n_docs - len(postings) + 0.5) / (len(postings) + 0.5))
-            for node_id, tf in postings.items():
-                if self._records[node_id].kind not in wanted:
-                    continue
-                norm = tf + self.K1 * (1 - self.B + self.B * self._lengths[node_id] / average)
-                scores[node_id] += idf * tf * (self.K1 + 1) / norm
+        for term in query:
+            best = self._bm25(term)
+            for word, strength in learned.get(term, {}).items():
+                for node_id, score in self._phrase(word).items():
+                    best[node_id] = max(best.get(node_id, 0.0), strength * score)
+            for node_id, score in best.items():
+                if self._records[node_id].kind in wanted:
+                    scores[node_id] += score
         ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
         return [Hit(node_id, round(score, 6)) for node_id, score in ranked[:limit]]
+
+    def _bm25(self, term: str) -> dict[str, float]:
+        postings = self._postings.get(term, {})
+        return {
+            node_id: bm25(
+                tf, len(postings), len(self._lengths), self._lengths[node_id] / self._average
+            )
+            for node_id, tf in postings.items()
+        }
+
+    def _phrase(self, phrase: str) -> dict[str, float]:
+        """Nodes saying every word of ``phrase``, with the words' mean score."""
+        words = [self._bm25(word) for word in phrase.split()]
+        common = set(words[0]).intersection(*words[1:])
+        return {node_id: sum(w[node_id] for w in words) / len(words) for node_id in common}

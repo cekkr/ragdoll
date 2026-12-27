@@ -13,6 +13,7 @@ name collision raises instead of overwriting earlier results.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import json
 import platform
@@ -69,6 +70,7 @@ def create_run_dir(
         "config": config_to_dict(config),
         "git": git_state(paths.REPO_ROOT),
         "model": model_state(config.inference.resolved_gguf_path()),
+        "words": words_state(config.retrieval.words_file),
         "ragdoll_version": __version__,
         "packages": package_versions(),
         "python": platform.python_version(),
@@ -147,6 +149,17 @@ def model_state(gguf_path: Path) -> dict[str, Any]:
         "size_bytes": gguf_path.stat().st_size if exists else None,
         "repo_commit": commit,
     }
+
+
+def words_state(path: Path | None) -> dict[str, Any] | None:
+    """The word file the graph store learns from, if one is configured."""
+    if path is None:
+        return None
+    digest = None
+    if path.is_file():
+        with path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    return {"path": str(path), "sha256": digest}
 
 
 def _git(repo: Path, *args: str) -> str | None:

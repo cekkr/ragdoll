@@ -65,6 +65,7 @@ from ragdoll.config import (
     add_override_argument,
     load_run_config,
 )
+from ragdoll.engine.wordpack import WordPack, ship
 from ragdoll.finetune.sft import SFT_REPORT, TEMPLATE_FILE, sft_file
 from ragdoll.finetune.train import ADAPTER_DIR, TRAIN_REPORT
 from ragdoll.runs import create_run_dir, git_state, latest_run, write_json
@@ -359,6 +360,9 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         )
     )
 
+    if settings.words_file is not None:
+        WordPack(settings.words_file).close()  # a bad file fails before the long part
+
     run_dir = create_run_dir(config)
     if settings.control:
         merged = stage_base(base_dir, template, run_dir / MERGED_DIR)
@@ -400,6 +404,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
     verification = verify_gguf(
         final, sft, template, layers=text_layers(merged), imatrix=settings.imatrix
     )
+    words = None if settings.words_file is None else ship(settings.words_file, run_dir)
     report = {
         "control": settings.control,
         "guard_passed": guard_passed,
@@ -416,6 +421,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         "gguf_sha256": _sha256(final),
         "chat_template_sha256": hashlib.sha256(template.encode()).hexdigest(),
         "verification": verification,
+        "words": words,
         "kept_intermediate": settings.keep_intermediate or not verification["ok"],
     }
     if not report["kept_intermediate"]:

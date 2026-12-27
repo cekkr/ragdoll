@@ -73,9 +73,15 @@ the same initial context and query targets up to the last lookup.
   the query in the supervised completion. They never serve as evidence.
 - At inference the GGUF backend constrains guided planning to one JSON
   plan with thinking off. A note can have up to 384 printable characters.
-  At most 32 distinct visible item ids may be discarded per round. An
-  invalid list ends planning without applying it. Discards affect only
-  this request. The next prompt includes retired ids and previous
+  At most 32 distinct visible item ids may be discarded per round. A
+  malformed list ends planning without applying it.
+- A bad discard is ignored and logged, and the rest of the plan runs
+  (since 2026-12-27). That covers an item outside the context, a cited
+  fact about the entity the same reply asks about next, and any item
+  cited in the note of an `answer` plan. A cited side fact can still be
+  discarded, as the training traces do. The round's `errors` list the
+  ignored ids, and the reply still counts against `plan_valid`.
+- Discards affect only this request. The next prompt includes retired ids and previous
   queries, and the answer sees only the retained graph context.
 - A guided planner gets one chance to change course after a lookup adds
   nothing visible. A second consecutive stall, a batch with no executable
@@ -144,23 +150,85 @@ That search still has its ordinary ranking and token limits. At depths
 4 and 5 it expands at most `max(1, anchors)` entities per hop. The same
 request budget covers both attempts and subsequent model planning.
 Keep `top_k` and `token_budget` large enough for the full path. The default
-engine keeps broad retrieval with one hop and no lexical expansion.
+engine keeps broad retrieval with one hop and no learned words.
 
-### WordNet training and retrieval
+### WordNet and learned words
 
-After the usual GGUF and cheetah setup, run the following from the root.
+"Qual è il peso di …" and "What is the weight of …" should find the same fact. That is the
+graph's job, not the model's: the store learns which words mean the same, and a search for one
+of them follows the others.
 
 ```bash
-scripts/setup_env.sh --skip-venv --skip-gguf --skip-cheetah --with-wordnet
-.venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
-.venv/bin/python -m ragdoll.engine.answer configs/wordnet-engine.toml "Qual è il peso di Zorvex-7 relief valve?" --json
-.venv/bin/python -m ragdoll.engine.answer configs/wordnet-engine.toml "¿Cuál es el río de Varnhollow?" --set retrieval.query_language=spa --json
+scripts/setup_env.sh --skip-venv --skip-gguf --skip-cheetah --with-words   # streams 3 GB, keeps about 300 MB
+.venv/bin/python -m ragdoll.engine.answer configs/toy-engine.toml "Qual è il peso di Zorvex-7 relief valve?" \
+    --set retrieval.words_file=thirds/datasets/words/words.sqlite3 --json
 ```
 
-WordNet is one part of the training mix, not a fine-tune of its own. The
-[adapter recipe](FINETUNE.md#adapter-on-a-balanced-mix) adds a few of these traces to
-graph and step-by-step traces. Trained almost alone, they made the model refuse
-other questions it could answer.
+`[retrieval] words_file` names the **word file**: 475,592 concepts from Wiktionary and WordNet,
+with English, Italian and Spanish words and their inflected forms (`ragdoll.engine.wordpack`,
+157 MB). When the engine opens its store, it teaches it the part the graph can use. cheetah keeps
+it as its own [learned words](https://github.com/Geckos-Ink/cheetah#learned-words-synonyms-and-translations)
+(`GRAPH_WORDS`) and follows them in `GRAPH_RECALL`. The memory store applies the same rule.
+
+- **It ships with an exported model.** `[export] words_file` copies it next to `model.gguf` with
+  its licence notice and records its hash in `export.json`. The model itself does not change:
+  point `retrieval.words_file` at the copy to use it.
+- **No language to declare.** Questions and model queries stay as they were written, and one
+  question may mix languages. `query_language` and `graph_language` matter only for
+  [focused paths](#depth-and-context-selection) and private claims, which need one exact predicate
+  and `wordnet_dir`.
+- **Ambiguity costs.** Two words count as much as the senses they share. Common senses weigh more.
+- **The words themselves come first.** A node that says the asked word keeps its full score. If
+  any node says it, loose synonyms count far less and exact translations still count in full.
+- **WordNet alone** also works, without Wiktionary: `--with-wordnet` and `[retrieval] wordnet_dir`
+  (`configs/wordnet-engine.toml`). It finds less and knows few inflected forms.
+
+**Finding facts, measured on 2026-12-27.** 1,166 questions about 12 fictional worlds (1,209 graph
+nodes), in English, in Italian and Spanish and in other English words. Translations and
+rewordings were written by hand, not taken from the dictionaries. Retrieval only, no model. The table
+shows how often the right fact ranks first. Settings were chosen on 12 other worlds.
+
+| Question in | No words, memory | WordNet, memory | Word file, memory | Word file, cheetah |
+| --- | ---: | ---: | ---: | ---: |
+| English, same words | 100% | 100% | 100% | 100% |
+| Italian | 25.4% | 92.4% | 100% | 100% |
+| Spanish | 28.5% | 86.9% | 100% | 100% |
+| English, other words | 46.6% | 60.3% | 67.8% | 68.8% |
+
+These worlds have few predicates, so expect less on a real graph. On plain English multi-hop
+questions the word file is about neutral: over 400 MuSiQue training questions the needed
+paragraphs within the first 4, 8 and 16 went from 53.4%, 67.7% and 83.7% to 52.9%, 66.9% and
+85.1%. Teaching these worlds takes 1.3 s in memory and 8.3 s on cheetah. A search went from 0.5 to
+0.8 ms and from 7.3 to 7.5 ms.
+
+**Comparing sentences.** `GraphStore.compare(text, others)` scores how much texts say the same,
+with the same words. Each word looks for itself or its best stand-in in the other text, and
+grammatical words count little. Correlation (Pearson) with human scores, on test sets used only
+for measuring:
+
+| Test set | Shared words only | With the word file |
+| --- | ---: | ---: |
+| STS-B test, English | 0.538 | 0.721 |
+| STS17 English | 0.723 | 0.800 |
+| STS17 Spanish | 0.724 | 0.780 |
+| STS17 Spanish–English | 0.055 | 0.612 |
+| STS17 Italian–English | 0.119 | 0.629 |
+
+It does not see word order or negation: "the dog bites the man" equals "the man bites the dog".
+Retrieval does not use it. As a re-ranker on 400 validation traces it lowered the evidence found
+within the first 8 items. The test sets were scored twice, before and after a counting fix for words
+spelled the same in two languages. The table shows the second time, and no setting was chosen on them.
+
+Which datasets were used, refused or only measured with, and why:
+[word and sentence data](DATASETS_NEXT.md#word-and-sentence-data).
+
+#### WordNet traces
+
+An importer also turns WordNet into lookup questions for training
+(`.venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml`). The
+[adapter recipe](FINETUNE.md#adapter-on-a-balanced-mix) adds a few of them to graph and
+step-by-step traces, never as a fine-tune of its own. They teach the model to look a word up
+in a graph. Learned words do not need them and work with any model.
 
 Setup verifies the SHA-256 of both [NLTK archives](https://github.com/nltk/nltk_data/tree/gh-pages/packages/corpora).
 The optional importer uses [Princeton WordNet 3.0](https://wordnet.princeton.edu/license-and-commercial-use)
@@ -182,18 +250,6 @@ the input, queries the returned sense, discards its part of speech and
 cites both supporting facts. The question and answer use the input
 language. The lexical graph stays local to the record. Use separate
 held-out questions to measure transfer to other domains.
-
-At runtime set `[retrieval] wordnet_dir` to the archive directory and
-`query_language` and `graph_language` to `eng`, `ita` or `spa`.
-Both default to English. A single cached index supplies synonyms within
-a language and translations between languages. Initial searches and
-model search queries retain their original terms and append at most 12
-hints within the 32-term and 1,000-character limits. A direct, verified
-label takes priority. Other searches can draw up to three alternatives
-per word or short phrase and can confuse senses. The hints only select
-graph items. They supply no evidence by themselves. This is lexical
-expansion with explicit languages. It does not translate whole documents,
-train embeddings or perform general word-sense disambiguation.
 
 ### Local check on 2026-12-26
 
@@ -220,9 +276,8 @@ a supporting fact. On one five-step question the live GGUF cited all
 five facts and returned the correct year with focus enabled. An Italian
 weight question over the English toy graph yielded 3.8 kg with its citation.
 A Spanish population question found an English private claim only for
-its owner. After a search for “río” tied the river with a pump's flow
-rate, prioritizing the verified translation left just the river in the
-lexical hits.
+its owner. These checks used the query expansion that
+[learned words](#wordnet-and-learned-words) have since replaced.
 
 The WordNet recipe produced `f5280359dd30ab69` with 265 synonym and
 735 translation records. All 1,000 replayed in memory. Ten sampled
