@@ -1,0 +1,54 @@
+# The complete training mix: everything agentic-next holds (fictional worlds, MuSiQue, KQA Pro,
+# earlier step-by-step traces, retried searches, two-attribute questions) plus guided
+# step-by-step questions and WordNet lookups. The test split is agentic-1k-v3's, unchanged.
+#   715 step-by-step questions the graph answers, 240 with the answer missing (three to one, so
+#       refusing stays the exception), from the pools guided-synth and full-synth. A question and
+#       its twin with the answer missing are never both used
+#   400 WordNet lookups (synonyms and translations in English, Italian and Spanish)
+# Build agentic-next (docs/FINETUNE.md, "The next version") and these pools first:
+#   .venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
+#   .venv/bin/python -m ragdoll.dataset.synth configs/guided-synth.toml
+#   .venv/bin/python -m ragdoll.dataset.synth configs/full-synth.toml
+# A new synth run has another version: put it in both of its pool_version entries.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/full-dataset.toml
+name = "full-dataset"
+kind = "dataset"
+seed = 47
+
+[curate]
+base_run = "agentic-next"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0", "WordNet-3.0", "CC-BY-3.0"]
+
+[[curate.parts]]
+pool_run = "guided-synth"
+pool_version = "6d997d7c1b3b8b3f"
+patterns = ["chain", "inverse"]
+train_records = 195
+validation_records = 30
+
+[[curate.parts]]
+pool_run = "guided-synth"
+pool_version = "6d997d7c1b3b8b3f"
+patterns = ["missing"]
+train_records = 65
+validation_records = 12
+
+[[curate.parts]]
+pool_run = "full-synth"
+pool_version = "4a46fa26719d36b9"
+patterns = ["chain", "inverse"]
+train_records = 520
+validation_records = 60
+
+[[curate.parts]]
+pool_run = "full-synth"
+pool_version = "4a46fa26719d36b9"
+patterns = ["missing"]
+train_records = 175
+validation_records = 25
+
+[[curate.parts]]
+pool_run = "wordnet"
+pool_version = "f5280359dd30ab69"
+train_records = 400
+validation_records = 60

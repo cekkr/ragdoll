@@ -1,0 +1,23 @@
+# The complete fine-tune on full-sft: a warm start from the published 36-hour adapter
+# (agentic-long-train) at half its peak learning rate, like agentic-next-train.toml. 900 steps
+# are about 16 hours on the RX 7600 XT plus validation, and see a random fifth of the examples.
+# Run: .venv/bin/python -m ragdoll.finetune.train configs/full-train.toml
+name = "full-train"
+kind = "finetune"
+seed = 47
+
+[train]
+sft_run = "full-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+learning_rate = 5e-5
+max_steps = 900
+max_hours = 24.0
+warmup_ratio = 0.05
+eval_every = 150
+evaluate_before = true
+validation_examples = 800
+checkpoint_every = 0
+checkpoint_interval_seconds = 600
+transcript_every = 100

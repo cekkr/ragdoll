@@ -1,0 +1,20 @@
+# A second batch of step-by-step questions (depths 1 to 5) over fresh fictional worlds, for
+# full-dataset.toml. Its worlds are none of guided-synth.toml's (100000 to 100199), whose test
+# split stays a held-out set.
+# Run: .venv/bin/python -m ragdoll.dataset.synth configs/full-synth.toml   (about 70 minutes on the RX 7600 XT)
+name = "full-synth"
+kind = "teacher"
+seed = 47
+
+[synth]
+sources = ["worlds"]
+worlds_start = 101000
+worlds_count = 600
+chains_per_world = 2
+min_hops = 1
+max_hops = 5
+distractors = 3
+
+[planning]
+guided = true
+max_rounds = 7

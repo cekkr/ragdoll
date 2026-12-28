@@ -2025,7 +2025,7 @@ So the next version changes the data.
 
 ### The next version
 
-Not trained yet. [`agentic-next.toml`](../configs/agentic-next.toml) adds
+[`agentic-next.toml`](../configs/agentic-next.toml) adds
 [data aimed at these mistakes](DATASETS.md#data-aimed-at-measured-mistakes): dataset
 `acf70d9a81b31e6e`, 58,708 training steps (47,105 before). Two steps over 3,700 tokens are left
 out: the memory check failed on one of 4,001 tokens.
@@ -2046,8 +2046,28 @@ validation.
 ```
 
 On a 16 GB card use `PYTORCH_ALLOC_CONF=per_process_memory_fraction:0.90`: at 0.85 an example of
-3,602 tokens ran out of memory. Gate the result against the published model on v3, then look at
-the 500-question pool, MuSiQue first, and at the probes with missing attributes.
+3,602 tokens ran out of memory.
+
+**Results (2026-12-27).** The run was stopped on request at step 658 and resumed from step 655 as
+`20261227T084709Z-agentic-next-train`. Validation loss fell from 0.04050 (step 150) to 0.03655 at
+the last step, 900, which was kept. The verified export `20261227T140017Z-agentic-next-export`
+**fails the v3 gate** against the published 36-hour model and is not promoted:
+
+| Questions | Published | Next version | Gained / lost |
+| --- | ---: | ---: | ---: |
+| v3, planned answers | 83.7% (154/184) | 80.4% (148/184) | 3 / 9 |
+| v3, gold-context answers | 86.9% (166/191) | 86.9% (166/191) | 4 / 4 |
+| 500 validation questions, planned answers | 94.2% (356/378) | 93.9% (355/378) | 5 / 6 |
+| 500 validation questions, gold-context answers | 96.3% (364/378) | 96.3% (364/378) | 3 / 3 |
+| Probes solved | 89.8% (106/118) | 87.3% (103/118) | 1 / 4 |
+
+- Only planned answers failed the gate (tolerance 0.02). The loss is within noise (two-sided sign
+  test p = 0.15), but nothing improved either.
+- All 12 changed v3 planned answers are MuSiQue, the source the new data was meant to help (66.7%
+  to 60.0%). With the gold context the score is unchanged. In planning, the model found slightly
+  less of the MuSiQue evidence (97.4% to 95.6%).
+- Probes with missing attributes, the other target, did not move: 13 of 17 recognized by both.
+- Validation loss kept falling while these scores did not rise, so it does not predict them.
 
 ### First adapter from the published model (2026-12-26)
 
@@ -2181,6 +2201,35 @@ they are the fair test. None shares a question, group or id with the adapter's t
 
 This rerun did not use the [learned words](REASONING.md#wordnet-and-learned-words). Where the fix
 did not act, both planners do the same thing, so those questions ran once.
+
+### The complete mix
+
+The full fine-tune with WordNet and step-by-step questions as parts of it (decision 2026-12-27).
+In training since 2026-12-27. [`full-dataset.toml`](../configs/full-dataset.toml) adds to
+[`agentic-next`](#the-next-version) 715 step-by-step questions the graph answers, 240 whose answer
+is missing and 400 WordNet lookups. The step-by-step ones come from `guided-synth` and a larger
+second batch over other fictional worlds, [`full-synth.toml`](../configs/full-synth.toml). A
+question and its twin with the answer missing share their text, so curation keeps one of the two.
+[`full-train.toml`](../configs/full-train.toml) starts from the published adapter and runs 900
+steps at 5e-5, like `agentic-next-train.toml`.
+
+Built on 2026-12-27: the `full-synth` batch is `4a46fa26719d36b9` (2,348 records from 1,174 of
+1,200 chains) and the dataset `aaaa1a6b9c9a4d1b`, with 66,781 training and 7,035 validation
+examples. Two over-long steps are left out. No id, group or question is shared with 601 held-out
+records, among them the 269 comparison questions. 900 steps of 16 examples cover about 22% of
+the training examples.
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/wordnet-dataset.toml
+.venv/bin/python -m ragdoll.dataset.synth configs/guided-synth.toml
+.venv/bin/python -m ragdoll.dataset.synth configs/full-synth.toml
+# If the full-synth version differs from the one in configs/full-dataset.toml, put it there (two entries).
+.venv/bin/python -m ragdoll.dataset.curate configs/full-dataset.toml
+.venv/bin/python -m ragdoll.finetune.sft configs/full-sft.toml     # exit 1: over-long steps left out
+.venv/bin/python -m ragdoll.finetune.train configs/full-train.toml --check
+.venv/bin/python -m ragdoll.finetune.train configs/full-train.toml
+.venv/bin/python -m ragdoll.finetune.export configs/agentic-long-export.toml --set name=full-export --set export.train_run=full-train
+```
 
 ## 1. Set up the machine
 

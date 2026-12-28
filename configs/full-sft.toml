@@ -1,0 +1,23 @@
+# Token ids of the full-dataset traces, with the settings of agentic-next-sft.toml. Every trace
+# keeps its own planning format; the seven rounds are for the step-by-step traces.
+# Exit 1 is expected: it reports the steps left out because they are too long for a 16 GB card.
+# Run: .venv/bin/python -m ragdoll.finetune.sft configs/full-sft.toml
+name = "full-sft"
+kind = "finetune"
+seed = 47
+
+[sft]
+dataset_run = "full-dataset"
+retrieved_answers = true
+gold_answers = true
+empty_context_share = 0.15
+max_tokens = 3700
+empty_context_kinds = ["closed_book", "unrelated_context"]
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7
