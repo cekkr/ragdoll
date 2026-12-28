@@ -105,3 +105,67 @@ def test_code_gate_requires_functional_coverage_when_measured():
     assert len(failures) == 2
     assert "code_entry_point" in failures[0] and "code_correct" in failures[1]
     assert gate(metrics({"code_correct": None}), candidate) == []
+
+
+def prediction(record, answer=None, refusal=None, mode="planned"):
+    score = {"answer_correct": answer, "refusal_correct": refusal}
+    return {"mode": mode, "record_id": record, "score": score}
+
+
+def test_paired_counts_gained_and_lost_questions_per_source():
+    old = [
+        prediction("mq.2hop__1", True, True),
+        prediction("mq.2hop__2", False, True),
+        prediction("wd.w1.known.01", True, True),
+        prediction("sy.w1.0.absent.01", None, True),
+        prediction("kq.val.1", True, True),  # only the baseline scored it
+    ]
+    new = [
+        prediction("mq.2hop__1", False, True),
+        prediction("mq.2hop__2", True, True),
+        prediction("wd.w1.known.01", False, False),
+        prediction("sy.w1.0.absent.01", None, False),
+    ]
+    rows = {(r["kind"], r["source"]): r for r in compare.paired(old, new)}
+    assert next(iter(rows)) == ("answer", "all")
+    total = rows["answer", "all"]
+    assert (total["n"], total["baseline"], total["candidate"]) == (3, 2, 1)
+    assert (total["gained"], total["lost"], total["p"]) == (1, 2, 1.0)
+    assert (rows["answer", "musique"]["gained"], rows["answer", "musique"]["lost"]) == (1, 1)
+    assert rows["refusal", "synth"]["lost"] == 1
+    assert ("answer", "kqapro") not in rows
+
+
+def test_sign_test():
+    assert compare.sign_test(0, 0) == 1.0
+    assert compare.sign_test(6, 11) == pytest.approx(0.3323, abs=1e-4)
+    assert compare.sign_test(11, 0) == pytest.approx(2 / 2**11)
+
+
+def test_notes_name_other_code_and_settings():
+    def run(commit, rounds, dirty=False, **extra):
+        return {
+            "git": {"commit": commit, "dirty": dirty},
+            "config": {"planning": {"max_rounds": rounds, **extra}},
+        }
+
+    assert compare.run_notes(run("a" * 40, 5), run("a" * 40, 5, guided=True)) == []
+    notes = compare.run_notes(run("a" * 40, 5), run("b" * 40, 7))
+    assert notes == [
+        "ragdoll code may differ: aaaaaaa vs bbbbbbb",
+        "planning.max_rounds: 5 vs 7",
+    ]
+    assert "unknown code" in compare.run_notes(run(None, 5), run(None, 5))[0]
+    assert "local changes" in compare.run_notes(run("a", 5, True), run("a", 5, True))[0]
+
+
+def test_cli_prints_the_paired_table(tmp_path, capsys):
+    for name, right in (("a", True), ("b", False)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "metrics.json").write_text(json.dumps(metrics()))
+        (tmp_path / name / "predictions.jsonl").write_text(
+            json.dumps(prediction("mq.2hop__1", right, True)) + "\n"
+        )
+    assert compare.main([str(tmp_path / "a"), str(tmp_path / "b")]) == 0
+    out = capsys.readouterr().out
+    assert "gained" in out and "musique" in out and "note: ragdoll code may differ" in out

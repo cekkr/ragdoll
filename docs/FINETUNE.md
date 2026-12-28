@@ -2168,8 +2168,8 @@ first adapter, with the guided planning format for the new tasks:
 So the balanced mix cured the refusals on v3, and still did not beat the published model on
 v3 or on step-by-step questions. In 5 of its 6 wrong step-by-step refusals it had discarded
 a fact it needed. Six of the 7 WordNet misses came from the planner, which rejected a whole
-plan for one discard of an item that was not in the context. A next adapter should carry more
-MuSiQue traces and use a lower learning rate. Neither has been tried.
+plan for one discard of an item that was not in the context. The [complete mix](#the-complete-mix)
+then tried more MuSiQue traces and a lower learning rate. Neither helped on v3.
 
 **With the fixed planner (2026-12-27).** The planner now ignores a discard of an item outside
 the context, or of evidence the same reply relies on, and runs the rest of the plan
@@ -2205,7 +2205,8 @@ did not act, both planners do the same thing, so those questions ran once.
 ### The complete mix
 
 The full fine-tune with WordNet and step-by-step questions as parts of it (decision 2026-12-27).
-In training since 2026-12-27. [`full-dataset.toml`](../configs/full-dataset.toml) adds to
+It learned WordNet and is not promoted ([results](#results-of-the-complete-mix-2026-12-28)).
+[`full-dataset.toml`](../configs/full-dataset.toml) adds to
 [`agentic-next`](#the-next-version) 715 step-by-step questions the graph answers, 240 whose answer
 is missing and 400 WordNet lookups. The step-by-step ones come from `guided-synth` and a larger
 second batch over other fictional worlds, [`full-synth.toml`](../configs/full-synth.toml). A
@@ -2229,7 +2230,60 @@ the training examples.
 .venv/bin/python -m ragdoll.finetune.train configs/full-train.toml --check
 .venv/bin/python -m ragdoll.finetune.train configs/full-train.toml
 .venv/bin/python -m ragdoll.finetune.export configs/agentic-long-export.toml --set name=full-export --set export.train_run=full-train
+scripts/test_model.sh runs/finetune/<UTC>-full-export/model.gguf <published GGUF> --name full
 ```
+
+#### Results of the complete mix (2026-12-28)
+
+`20261227T172522Z-full-train` ran all 900 steps in 17.8 h without a restart and kept the last one.
+Validation loss fell from 0.2662 to 0.0299. The verified export `20261228T111037Z-full-export`
+**fails the v3 gate** against the published 36-hour model and is not promoted. It fails on planned
+answers and on planned query errors (0 to 0.026 per question, tolerance 0.02).
+
+| Correct answers | Published | Complete mix | Gained / lost | p |
+| --- | ---: | ---: | ---: | ---: |
+| v3, planned answers | 154/184 | 149/184 | 6 / 11 | 0.33 |
+| v3, gold-context answers | 166/191 | 166/191 | 6 / 6 | 1.0 |
+| 500 validation questions, planned answers | 356/378 | 354/378 | 3 / 5 | 0.73 |
+| 500 validation questions, gold-context answers | 364/378 | 364/378 | 3 / 3 | 1.0 |
+| Step by step, answerable | 59/76 | 62/76 | 11 / 8 | 0.65 |
+| Step by step, answer missing: refused | 69/76 | 68/76 | 6 / 7 | 1.0 |
+| WordNet lookups | 7/117 | 111/117 | 104 / 0 | < 0.001 |
+
+*p* is a two-sided sign test on the questions whose result changed. The last three rows are the
+269 questions of the [adapter's](#adapter-on-a-balanced-mix) second comparison, *first* and *fresh*
+together, with the same code for every model.
+
+- WordNet lookups were learned. Nothing else improved measurably.
+- Ten of the 11 lost v3 answers are MuSiQue (60 to 56 of 90). On MuSiQue validation questions
+  nothing moved (42 to 43 of 63).
+- All 14 missed answerable step-by-step questions are refusals.
+- Validation loss fell throughout and again did not predict these scores.
+
+**The short adapter did better on step-by-step questions.** It got 69 of the 76 answerable ones
+and refused all 76 with a missing answer. Of the 152, the complete mix gained 3 on it and lost 18
+(p = 0.001). The number of examples does not explain that, because both runs saw about the same:
+
+| Training examples seen | Adapter (342 steps) | Complete mix (900 steps) |
+| --- | ---: | ---: |
+| All | 5,472 | 14,400 |
+| Part of the data covered | 100% | 21.6% |
+| Step by step, guided | 1,295 (23.7%) | 1,291 (9.0%) |
+| WordNet, guided | 403 (7.4%) | 434 (3.0%) |
+| MuSiQue | 1,881 (34.4%) | 3,790 (26.3%) |
+| Peak learning rate | 1e-4 | 5e-5 |
+
+The adapter was exported from step 240, so it had seen even fewer than its column says.
+Two differences remain: the adapter's peak rate was twice as high, and guided questions were a
+larger part of every step. The two runs cannot tell them apart. Neither recipe passed v3, so a
+higher rate alone is not expected to. To separate them, train the adapter's data at 5e-5, or this
+mix at 1e-4.
+
+**What changed in the scripts.** `train` and `train --check` now report this table as `mix`, before
+any hours are spent. `compare` lists gained and lost questions per source and names differences in
+code and settings between two runs. [`scripts/test_model.sh`](../scripts/test_model.sh) runs all
+the tests on both models with one checkout. The script it replaces mixed two versions of the
+planner, crashed after the v3 test and left the other two tests unrun.
 
 ## 1. Set up the machine
 

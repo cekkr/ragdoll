@@ -105,3 +105,74 @@ def test_mixed_script_keeps_the_reset_target_separate_from_export(tmp_path, monk
         commands[-1]
         == f"-m ragdoll.finetune.train configs/{recipe}-train.toml --set train.cheetah_port=4500"
     )
+
+
+FAKE_PYTHON = """#!/bin/bash
+echo "$*" >> "$CALLS"
+if [[ $2 == ragdoll.finetune.compare ]]; then
+  [[ " $* " == *" --gate"* ]] && exit "${GATE:-0}"
+  exit 0
+fi
+for arg in "$@"; do [[ $arg == name=* ]] && name=${arg#name=}; done
+[[ $name == "${BREAK:-}" ]] && exit 2
+n=$(ls "$RAGDOLL_RUNS_DIR/eval" 2>/dev/null | wc -l)
+run="$RAGDOLL_RUNS_DIR/eval/20260101T0000$(printf %02d $n)Z-$name"
+mkdir -p "$run" && echo "{}" > "$run/metrics.json"
+"""
+
+
+@pytest.mark.parametrize(
+    ("options", "env", "code", "scored", "compared"),
+    [
+        ([], {}, 0, 8, 4),
+        ([], {"GATE": "1"}, 1, 8, 4),
+        # One broken test: the others still run, and nothing older is compared in its place.
+        ([], {"BREAK": "candidate-guided"}, 2, 8, 3),
+        (["--name", "baseline"], {}, 2, 0, 0),
+    ],
+)
+def test_model_test_script(tmp_path, options, env, code, scored, compared):
+    import os
+    import subprocess
+
+    calls, python = tmp_path / "calls", tmp_path / "python"
+    calls.touch()
+    python.write_text(FAKE_PYTHON)
+    python.chmod(0o700)
+    for name in ("new.gguf", "base.gguf"):
+        (tmp_path / name).touch()
+
+    def test(*extra):
+        calls.write_text("")
+        result = subprocess.run(
+            ["bash", str(SCRIPT.with_name("test_model.sh")), "new.gguf", "base.gguf", *extra],
+            cwd=tmp_path,
+            env=os.environ
+            | {"PYTHON": str(python), "CALLS": str(calls), "RAGDOLL_RUNS_DIR": str(tmp_path / "r")}
+            | env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        lines = calls.read_text().splitlines()
+        return (
+            result,
+            [x for x in lines if ".evaluate " in x],
+            [x for x in lines if ".compare " in x],
+        )
+
+    result, evaluations, comparisons = test(
+        *options, "--limit", "5", "--set", "inference.max_tokens=9"
+    )
+    assert result.returncode == code, result.stderr
+    assert (len(evaluations), len(comparisons)) == (scored, compared)
+    assert all(
+        f"gguf_path={tmp_path}/" in x and "eval.limit=5" in x and x.endswith("max_tokens=9")
+        for x in evaluations
+    )
+    if env.get("BREAK"):
+        assert "Could not run: guided" in result.stderr
+    if code == 0:
+        assert sum("--gate" in x for x in comparisons) == 1
+        _, evaluations, comparisons = test("--reuse-baseline")
+        assert (len(evaluations), len(comparisons)) == (4, 4)

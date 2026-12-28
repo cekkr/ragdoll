@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -230,6 +231,8 @@ def test_check_mode_and_parity_failure(setup, tmp_path, resets):
     )
     check = json.loads((run_dir / train.CHECK_REPORT).read_text())
     assert ok and check["ok"] and check["estimated_hours"] >= 0
+    assert check["mix"]["steps"] == [1, check["steps_planned"]]
+    assert check["mix"]["coverage"] == 1.0
     assert not (run_dir / train.ADAPTER_DIR).exists()
     assert not (run_dir / TRAIN_DATA).exists()
 
@@ -725,6 +728,28 @@ def test_old_checkpoint_requires_uniform_weight(tmp_path):
     weighted = config(tmp_path, tmp_path / "sft", tmp_path / "base", first_token_weight=6)
     with pytest.raises(train.TrainError, match="original training settings"):
         train.recovery_rows(tmp_path, weighted, 1)
+
+
+def test_planned_mix_counts_what_the_steps_see(tmp_path):
+    names = ["musique"] * 60 + ["synth:guided"] * 20
+    examples = [train.Example([1], [2], str(i), "plan", s) for i, s in enumerate(names)]
+    settings = replace(config(tmp_path, tmp_path, tmp_path).train, grad_accumulation=4)
+    short = train.planned_mix(examples, settings, 3, 0, 5)
+    assert (short["steps"], short["examples"], short["coverage"]) == ([1, 5], 20, 0.25)
+    expected = [
+        e.source
+        for batch in itertools.islice(train.training_batches(examples, 4, 3), 5)
+        for e in batch
+    ]
+    assert short["sources"]["musique"] == {
+        "seen": expected.count("musique"),
+        "share": expected.count("musique") / 20,
+        "available": 60,
+    }
+    twice = train.planned_mix(examples, settings, 3, 0, 40)
+    assert twice["coverage"] == 1.0 and twice["sources"]["synth:guided"]["seen"] == 40
+    # New data on resume: only the remaining steps count.
+    assert train.planned_mix(examples, settings, 3, 30, 40)["examples"] == 40
 
 
 def test_mixed_permutation_and_resume():

@@ -76,7 +76,7 @@ from ragdoll.finetune.traces import replay_record
 from ragdoll.grounding import item_texts
 from ragdoll.knowledge import Fact, KnowledgeGraph
 from ragdoll.planning import LEGACY_PLANNING_FORMAT
-from ragdoll.records import Record, RecordError
+from ragdoll.records import Record, RecordError, record_source
 from ragdoll.runs import create_run_dir, model_state, write_json
 
 #: Layout of an ``sft-<split>.jsonl`` line and of ``sft.json``.
@@ -253,6 +253,12 @@ def objective(record: Record, kind: str) -> str:
     return "citation" if record.citations else "answer"
 
 
+def step_source(record: Record) -> str:
+    """Source of a step's record; ``:guided`` marks traces in planning format 2."""
+    guided = record.trace is not None and record.trace.planning_format > LEGACY_PLANNING_FORMAT
+    return record_source(record.id) + (":guided" if guided else "")
+
+
 def export_steps(
     records: Iterable[Record],
     tokenizer: Tokenizer,
@@ -263,6 +269,7 @@ def export_steps(
 ) -> dict[str, Any]:
     """Write every step of ``records`` with ``write``; return counts, lengths and left-outs."""
     counts: Counter[str] = Counter()
+    sources: dict[str, Counter[str]] = {}
     lengths: list[int] = []
     completion_lengths: list[int] = []
     left_out: list[dict[str, Any]] = []
@@ -328,10 +335,12 @@ def export_steps(
                     "objective": "gold"
                     if source == "gold_validation" and record.answerable
                     else objective(record, step["kind"]),
+                    "source": step_source(record),
                     "prompt_ids": ids.prompt_ids,
                     "completion_ids": ids.completion_ids,
                 }
             )
+            sources.setdefault(record.split, Counter())[step_source(record)] += 1
             counts[f"{record.split}:steps"] += 1
             counts[f"{record.split}:{step['kind']}"] += 1
             if source is not None:
@@ -367,6 +376,7 @@ def export_steps(
 
     return {
         "counts": dict(sorted(counts.items())),
+        "sources": {split: dict(sorted(found.items())) for split, found in sources.items()},
         "lengths": stats(lengths),
         "completion_lengths": stats(completion_lengths),
         "left_out": left_out,

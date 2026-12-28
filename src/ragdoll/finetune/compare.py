@@ -20,6 +20,11 @@ group is worse than the baseline by more than ``--tolerance`` (absolute, default
 a mode or metric the baseline has. Per-group changes are not gated: small groups
 move by whole records.
 
+When both runs hold their ``predictions.jsonl``, a second table pairs them question by
+question: how many answers the candidate gained and lost per source, with a two-sided
+sign test. Two models can score alike and still answer different questions. Notes name
+what else differs between the runs: ragdoll commit, planning and retrieval settings.
+
 Exit status: 0 compared (and the gate passed), 1 the gate failed, 2 refused or
 unreadable.
 """
@@ -29,10 +34,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import defaultdict
+from math import comb
 from pathlib import Path
 from typing import Any
 
+from ragdoll.records import record_source
+
 METRICS_FILE = "metrics.json"
+PREDICTIONS_FILE = "predictions.jsonl"
 RUN_FILE = "run.json"
 #: Metrics where a smaller value is the improvement.
 LOWER_IS_BETTER = frozenset(
@@ -185,6 +195,103 @@ def gate(
     return failures
 
 
+def sign_test(gained: int, lost: int) -> float:
+    """Two-sided exact sign test: the chance of a split at least this uneven by luck."""
+    n = gained + lost
+    if n == 0:
+        return 1.0
+    tail = sum(comb(n, k) for k in range(min(gained, lost) + 1))
+    return min(1.0, 2 * tail / 2**n)
+
+
+def paired(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Gained and lost questions per mode, kind and source (``all`` first).
+
+    ``answer`` rows count correct answers; ``refusal`` rows the questions without an answer
+    to score, where refusing is what is asked. Only questions both runs scored count.
+    """
+    old = {(row["mode"], row["record_id"]): row["score"] for row in baseline}
+    groups: dict[tuple[str, str, str], list[tuple[bool, bool]]] = defaultdict(list)
+    for row in candidate:
+        before, after = old.get((row["mode"], row["record_id"])), row["score"]
+        if before is None:
+            continue
+        for kind, metric in (("answer", "answer_correct"), ("refusal", "refusal_correct")):
+            if before.get(metric) is not None and after.get(metric) is not None:
+                pair = (bool(before[metric]), bool(after[metric]))
+                for source in ("all", record_source(row["record_id"])):
+                    groups[row["mode"], kind, source].append(pair)
+                break
+    rows = []
+    for (mode, kind, source), pairs in sorted(
+        groups.items(), key=lambda item: (item[0][:2], item[0][2] != "all", item[0][2])
+    ):
+        gained = sum(new and not was for was, new in pairs)
+        lost = sum(was and not new for was, new in pairs)
+        rows.append(
+            {
+                "mode": mode,
+                "kind": kind,
+                "source": source,
+                "n": len(pairs),
+                "baseline": sum(was for was, _ in pairs),
+                "candidate": sum(new for _, new in pairs),
+                "gained": gained,
+                "lost": lost,
+                "p": round(sign_test(gained, lost), 4),
+            }
+        )
+    return rows
+
+
+def format_paired(rows: list[dict[str, Any]]) -> str:
+    lines = [
+        f"{'mode':<13}{'kind':<9}{'source':<10}{'n':>5}{'base':>6}{'new':>6}{'gained':>8}"
+        + f"{'lost':>6}{'p':>8}"
+    ]
+    for r in rows:
+        lines.append(
+            f"{r['mode']:<13}{r['kind']:<9}{r['source']:<10}{r['n']:>5}{r['baseline']:>6}"
+            f"{r['candidate']:>6}{r['gained']:>8}{r['lost']:>6}{r['p']:>8.3f}"
+        )
+    return "\n".join(lines)
+
+
+def read_predictions(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8") as lines:
+        return [json.loads(line) for line in lines if line.strip()]
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def run_notes(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
+    """What differs between two ``run.json`` records besides the model.
+
+    Planned scores depend on the planner too, so a baseline scored by other code or with
+    other settings does not measure the model alone. Settings only one run knows are
+    left out: they were added later.
+    """
+    notes = []
+    code = [
+        f"{str(git.get('commit'))[:7]}{' with local changes' if git.get('dirty') else ''}"
+        if git.get("commit")
+        else "unknown code"
+        for git in (run.get("git") or {} for run in (baseline, candidate))
+    ]
+    if code[0] != code[1] or "unknown code" in code or "local changes" in code[0]:
+        notes.append(f"ragdoll code may differ: {code[0]} vs {code[1]}")
+    for section in ("planning", "retrieval", "grounding"):
+        old, new = (run.get("config", {}).get(section) or {} for run in (baseline, candidate))
+        for key in sorted(old.keys() & new.keys()):
+            if old[key] != new[key]:
+                notes.append(f"{section}.{key}: {old[key]} vs {new[key]}")
+    return notes
+
+
 def format_rows(rows: list[dict[str, Any]]) -> str:
     lines = [f"{'mode':<13}{'group':<14}{'metric':<22}{'n':>5}{'base':>9}{'new':>9}{'delta':>9}"]
     for row in rows:
@@ -229,6 +336,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.gate
             else []
         )
+        dirs = [p.parent if p.name == METRICS_FILE else p for p in (args.baseline, args.candidate)]
+        answers = [read_predictions(d / PREDICTIONS_FILE) for d in dirs]
+        pairs = paired(answers[0], answers[1])
+        notes = run_notes(*(read_json(d / RUN_FILE) for d in dirs))
     except (CompareError, OSError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -236,6 +347,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"dataset {dataset.get('dataset_version')} split {dataset.get('split')}")
     print(f"baseline: {base_model}\ncandidate: {new_model}\n")
     print(format_rows(rows))
+    if pairs:
+        print("\n" + format_paired(pairs))
+    for note in notes:
+        print(f"note: {note}")
     if args.json:
         args.json.write_text(json.dumps(rows, indent=2), encoding="utf-8")
     if args.gate:

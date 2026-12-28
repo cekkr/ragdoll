@@ -326,6 +326,11 @@ def test_mixed_recipe_preserves_test_and_exports_each_objective(monkeypatch, tmp
         assert ("refusal" in objectives) == (split == "train")
         assert all(row["objective"] == "plan" for row in rows if row["kind"] == "plan")
         assert all(row["split"] == split for row in rows)
+        assert report["sources"] == {split: dict(Counter(row["source"] for row in rows))}
+        assert {row["source"] for row in rows if row["record"] == trace.id} == {"worlds"}
+        assert sft.step_source(trace) == "worlds"
+        guided = replace(trace, trace=replace(trace.trace, planning_format=2))
+        assert sft.step_source(guided) == "worlds:guided"
 
 
 def test_validation_pairs_are_exact_and_code_is_separate():

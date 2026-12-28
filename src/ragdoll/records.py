@@ -466,6 +466,25 @@ class Record:
             raise RecordError(f"record {data.get('id')!r}: invalid context: {exc}") from exc
 
 
+#: Where records come from, by the start of their id (``record_source``).
+SOURCE_PREFIXES = {
+    "wd.": "worlds",
+    "mq.": "musique",
+    "kq.": "kqapro",
+    "sy.": "synth",
+    "wn-": "wordnet",
+    "oc.": "code",
+}
+
+
+def record_source(record_id: str) -> str:
+    """The source of a record, read from its id: ``musique``, ``worlds``, … or ``other``.
+
+    For reports on files that hold ids but no records (predictions, training steps).
+    """
+    return SOURCE_PREFIXES.get(record_id[:3], "other")
+
+
 def write_records(path: str | Path, records: Iterable[Record]) -> int:
     """Write records as JSON Lines (one compact object per line); returns the count."""
     count = 0

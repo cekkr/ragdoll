@@ -42,6 +42,7 @@ every example) and readable ``transcripts/`` (ragdoll.finetune.transcript).
 ``--check`` writes ``check.json`` instead:
 LoRA modules, parameter counts, parity, peak memory and seconds for two
 optimizer steps on the longest examples, and an estimate of the full run.
+Both reports hold ``mix``: how much of the data the planned steps see, by source.
 Exit status: 0 done, 1 tokenizer mismatch, 2 config, data or model error.
 """
 
@@ -81,6 +82,7 @@ from ragdoll.engine.store import GraphStoreError
 from ragdoll.finetune import selection
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
 from ragdoll.finetune.transcript import EXAMPLES_FILE, ExampleLog, Seen
+from ragdoll.records import record_source
 from ragdoll.runs import (
     RUN_RECORD_FILE,
     create_run_dir,
@@ -110,6 +112,8 @@ class Example:
     #: ``<record>:<step>`` of the SFT row (orders the validation subset).
     key: str = ""
     objective: str = ""
+    #: Where the example comes from (``sft.step_source``; older exports: from the record id).
+    source: str = ""
 
     @property
     def tokens(self) -> int:
@@ -141,7 +145,13 @@ def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
                 row = json.loads(line)
                 key = f"{row.get('record', '')}:{row.get('step', '')}"
                 examples.append(
-                    Example(row["prompt_ids"], row["completion_ids"], key, row.get("objective", ""))
+                    Example(
+                        row["prompt_ids"],
+                        row["completion_ids"],
+                        key,
+                        row.get("objective", ""),
+                        row.get("source") or record_source(key),
+                    )
                 )
         splits[split] = examples
     if not splits.get("train"):
@@ -206,6 +216,33 @@ def training_batches(
             remaining += interleave(shuffled) if mixed else shuffled
         batch, remaining = remaining[:accumulation], remaining[accumulation:]
         yield batch
+
+
+def planned_mix(
+    train: list[Example], settings: TrainConfig, seed: int, first: int, last: int
+) -> dict[str, Any]:
+    """What steps ``first`` + 1 to ``last`` will train on, by source.
+
+    A long data set and a short run see only part of it. ``share`` is a source's part of the
+    examples seen, ``available`` how many the data hold. ``coverage`` counts each example once.
+    """
+    stream = training_batches(train, settings.grad_accumulation, seed, mixed=settings.mixed_batches)
+    examples = [e for batch in islice(stream, first, last) for e in batch]
+    available = Counter(e.source for e in train)
+    seen = Counter(e.source for e in examples)
+    return {
+        "steps": [first + 1, last],
+        "examples": len(examples),
+        "coverage": round(len({id(e) for e in examples}) / len(train), 4),
+        "sources": {
+            source: {
+                "seen": seen[source],
+                "share": round(seen[source] / max(1, len(examples)), 4),
+                "available": count,
+            }
+            for source, count in available.most_common()
+        },
+    }
 
 
 def recovery_rows(
@@ -776,6 +813,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         },
         "examples": {split: len(examples) for split, examples in splits.items()},
     }
+    # New data start their own share of the order; anything else is replayed from the first step.
+    first = len(previous_rows) if settings.resume_new_data else 0
+    common["mix"] = planned_mix(train, settings, config.seed, first, total_steps)
+    print(json.dumps({"mix": common["mix"]}), flush=True)
     if mismatches:
         write_json(run_dir / (CHECK_REPORT if check else TRAIN_REPORT), {**common, "ok": False})
         return run_dir, False
