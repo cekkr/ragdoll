@@ -1,0 +1,27 @@
+# Choose a finished run's checkpoint by its answers (docs/FINETUNE.md, "Choose the checkpoint
+# by its answers"). Every kept adapter answers the same 250 validation questions, half of the
+# pool of agentic-checkpoint-eval.toml. The run needs [train] keep_adapters = true.
+# Run: .venv/bin/python -m ragdoll.finetune.checkpoint_choice configs/checkpoint-choice.toml \
+#        runs/finetune/<UTC>-full-train
+name = "checkpoint-choice"
+kind = "eval"
+seed = 11
+
+[inference]
+gpu_when_free = true
+n_threads = 8
+max_tokens = 256
+
+[eval]
+dataset_run = "agentic-long"
+split = "validation"
+modes = ["with_context", "planned"]
+limit = 250
+pool = 500
+draw = 0
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+max_rounds = 5

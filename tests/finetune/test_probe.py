@@ -193,6 +193,10 @@ def test_report_says_whether_the_model_comes_from_the_probed_training(trained, t
     assert (origin["trained_by"], origin["matches"]) == ("t", True)
     assert probe.model_origin(gguf, str(trained), 20)["matches"] is False  # exports step 30
     assert probe.model_origin(gguf, None, 30)["matches"] is False
+    # An export of another kept step says so itself.
+    record.write_text(json.dumps({"train_dir": f"/gpu/{trained.name}", "step": 20}))
+    assert probe.model_origin(gguf, str(trained), 20)["matches"] is True
+    assert probe.model_origin(gguf, str(trained), 30)["matches"] is False
     record.write_text(json.dumps({"train_dir": None}))
     origin = probe.model_origin(gguf, str(trained), 30)
     assert "control" in origin["trained_by"] and not origin["matches"]

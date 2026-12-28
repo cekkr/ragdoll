@@ -614,6 +614,37 @@ def test_warm_start_from_another_runs_adapter(setup, tmp_path, resets):
         train.run(config(tmp_path, sft_dir, base, name="bad", init_adapter=str(tmp_path)))
 
 
+def test_kept_adapters_survive_a_resume_and_match_their_step(setup, tmp_path):
+    base, tokenizer = setup
+    sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
+    settings = {"max_steps": 6, "eval_every": 2, "checkpoint_every": 1, "keep_adapters": True}
+    source, ok = train.run(config(tmp_path, sft_dir, base, **settings))
+    assert ok
+    kept = {train.kept_step(path) for path in (source / train.KEPT_ADAPTERS_DIR).iterdir()}
+    assert kept == {2, 4, 6} == set(train.saved_adapters(source))
+    weights = "adapter_model.safetensors"
+    best = json.loads((source / train.TRAIN_REPORT).read_text())["best_step"]
+    same = (source / train.ADAPTER_DIR / weights).read_bytes()
+    assert (train.kept_adapter(source, best) / weights).read_bytes() == same
+    first, last = (train.kept_adapter(source, step) / weights for step in (2, 6))
+    assert first.read_bytes() != last.read_bytes()
+
+    # An interrupted run leaves its earlier adapters behind: recovery takes them along,
+    # and turning the option on for the recovery is allowed.
+    state = torch.load(source / train.CHECKPOINT, weights_only=True)
+    assert state["step"] == 6
+    resumed, ok = train.run(
+        config(tmp_path, sft_dir, base, name="again", **settings, resume_from=str(source))
+    )
+    assert ok and set(train.saved_adapters(resumed)) == {2, 4, 6}
+
+    # Without the option only the best and the last adapter are there.
+    plain = {**settings, "keep_adapters": False}
+    other, ok = train.run(config(tmp_path, sft_dir, base, name="plain", **plain))
+    assert ok and not (other / train.KEPT_ADAPTERS_DIR).exists()
+    assert set(train.saved_adapters(other)) <= {best, 6}
+
+
 def test_validation_subset_is_fixed_by_key():
     examples = [train.Example([1], [2], f"r{n}:0") for n in range(10)]
     subset = train.validation_subset(examples, 4)

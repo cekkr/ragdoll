@@ -143,6 +143,14 @@ def test_warm_start_counts_as_older_steps(world, tmp_path, fake_train_run, expor
         "legacy", other, other_version, init_adapter=str(source / train.ADAPTER_DIR)
     )
     assert exposure.history(legacy, 5).spans == result.spans
+    # A kept adapter names its own step, two levels below its run.
+    early = fake_train_run(
+        "early", other, other_version, init_adapter=str(train.kept_adapter(source, 4))
+    )
+    assert [(s.sft_dir, s.last, s.shift) for s in exposure.history(early, 5).spans] == [
+        (other, 5, 0),
+        (sft_dir, 4, -4),
+    ]
     gone = fake_train_run("gone", other, other_version, init_adapter="/gpu/x-train/adapter")
     assert exposure.history(gone).missing == ["the warm start from x-train: no local run"]
 

@@ -99,6 +99,7 @@ CHECK_REPORT = "check.json"
 TRAIN_LOG = "train_log.jsonl"
 ADAPTER_DIR = "adapter"
 LAST_ADAPTER_DIR = "adapter-last"
+KEPT_ADAPTERS_DIR = "adapters"
 CHECKPOINT = "checkpoint.pt"
 TRAIN_DATABASE = "ragdoll_finetune"
 
@@ -304,6 +305,7 @@ def recovery_rows(
         "checkpoint_eval",
         "max_hours",
         "transcript_every",
+        "keep_adapters",
     }
     if train_settings["resume_new_data"]:
         recovery_settings |= {"sft_dir", "sft_run"}
@@ -502,6 +504,32 @@ def lora_targets(model: Any, pattern: str) -> list[str]:
         for name, module in model.named_modules()
         if isinstance(module, torch.nn.Linear) and regex.fullmatch(name)
     ]
+
+
+def kept_adapter(run_dir: Path, step: int) -> Path:
+    """Where ``[train] keep_adapters`` puts the adapter of the validation at ``step``."""
+    return run_dir / KEPT_ADAPTERS_DIR / f"step-{step:06d}"
+
+
+def kept_step(adapter: Path) -> int | None:
+    """The step of a directory made by :func:`kept_adapter`; ``None`` for any other."""
+    match = re.fullmatch(r"step-(\d+)", adapter.name)
+    return int(match[1]) if match and adapter.parent.name == KEPT_ADAPTERS_DIR else None
+
+
+def saved_adapters(train_run: Path) -> dict[int, Path]:
+    """Every adapter a finished run still has, by step: the kept ones, the best, the last."""
+    report = json.loads((train_run / TRAIN_REPORT).read_text(encoding="utf-8"))
+    found = {
+        report.get("steps"): train_run / LAST_ADAPTER_DIR,
+        report.get("best_step"): train_run / ADAPTER_DIR,
+    }
+    found |= {kept_step(path): path for path in (train_run / KEPT_ADAPTERS_DIR).glob("step-*")}
+    return {
+        step: path
+        for step, path in sorted((s, p) for s, p in found.items() if s)
+        if (path / "adapter_config.json").is_file()
+    }
 
 
 def initial_adapter(settings: TrainConfig) -> Path | None:
@@ -1035,6 +1063,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             best_weights = adapter_weights(model)
         common["resume"] = {"checkpoint_step": resume_step, "optimizer": "reinitialized"}
         print(f"Loaded saved adapter from step {resume_step}", flush=True)
+    if settings.keep_adapters and settings.resume_from is not None:
+        for path in sorted((settings.resume_from / KEPT_ADAPTERS_DIR).glob("step-*")):
+            if (kept := kept_step(path)) is not None and kept <= resume_step:
+                shutil.copytree(path, kept_adapter(run_dir, kept))
     if checkpoint is not None:
         best_weights = checkpoint["best_adapter"]
         if best_weights is not None:
@@ -1168,6 +1200,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 else:
                     key = validation_loss
                 history.append(measurement)
+                if settings.keep_adapters:
+                    model.save_pretrained(str(kept_adapter(run_dir, step)))
                 if key is None or best_key is None or key < best_key:
                     best_key = key
                     best, best_step = validation_loss, step

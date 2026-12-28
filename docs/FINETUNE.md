@@ -2445,6 +2445,8 @@ The training run:
   - `examples.jsonl` and `transcripts/`, what the model saw and got wrong ([below](#debug-logs));
   - `adapter/`, the adapter with the lowest validation loss;
   - `adapter-last/`;
+  - `adapters/step-<N>/`, the adapter of every validation, only with `keep_adapters`
+    ([choose one by its answers](#choose-the-checkpoint-by-its-answers));
   - `train.json`, holding settings, base-model commit, device (incl. HIP version), package versions, losses and durations.
 
 Watch the validation loss. If it rises while the train loss keeps falling, the model is memorizing the 700 training records. `adapter/` keeps the best checkpoint anyway; a second run with `epochs = 1` is the cheap comparison.
@@ -2615,6 +2617,55 @@ To also ask each checkpoint what it has learned and kept so far, use
 Its `[probe]` section adds questions that code can check, about old, new and unseen
 facts ([guide](VALIDATION.md)).
 
+### Choose the checkpoint by its answers
+
+The trainer keeps the adapter with the lowest validation loss, but a lower loss has
+not meant better answers. The [next version](#the-next-version) and the
+[complete mix](#the-complete-mix) both lowered it and both failed the v3 gate. The scores taken during training
+cannot settle it either, because each checkpoint answers a different random 50 questions.
+
+With `keep_adapters`, every validation also leaves its adapter in `adapters/step-<N>/`:
+
+```toml
+[train]
+keep_adapters = true    # about 160 MB per validation at rank 16
+```
+
+`configs/full-train.toml` and `configs/adapter-train.toml` set it. It changes nothing in
+the training itself, and it can be turned on when [resuming](#3-check-then-train) an
+interrupted run, which then also takes over the adapters kept so far. After training, let every
+adapter answer the same validation questions:
+
+```bash
+.venv/bin/python -m ragdoll.finetune.checkpoint_choice configs/checkpoint-choice.toml \
+  runs/finetune/<UTC>-full-train
+```
+
+It prints the right answers of each step in both modes and names two steps: the chosen one, with
+the most right answers (ties go to the lower loss), and the one with the lowest loss. If they
+differ, it lists the questions gained and lost between them. Then export the chosen step:
+
+```bash
+.venv/bin/python -m ragdoll.finetune.export configs/adapter-export.toml --set name=full-export \
+  --set export.train_run=full-train --set export.step=<N>
+```
+
+- **Time:** 50 questions took about seven minutes on the free GPU, so the 250 of
+  `checkpoint-choice.toml` should take about 35 minutes per step. Pass `--step` (repeatable) to score only some.
+  Don't start it while a training run uses the GPU.
+- **Reading it:** a lead of a few questions can be chance; look at `p`. The chosen step's own
+  score is a little too good, because it was picked for that score. The choice only decides
+  what to export. Whether the model is better is still decided on the test split.
+- **Overlap:** `scripts/test_model.sh` scores the whole pool of 500, which includes these 250
+  questions. For a chosen checkpoint, rely on its v3 result rather than on that test.
+- **Step-by-step questions** need the guided planner. Score them in a second run with
+  `configs/guided-eval.toml` and `--set eval.limit=50`.
+- An older run can still compare its best and its last adapter. A guarded run exports only the
+  step that passed its validation.
+
+No full-size run has been chosen this way yet. The command was tried on the best and the last
+adapter of `20261226T174011Z-adapter-train` with two questions, which shows only that it works.
+
 ### Random validation draws
 
 The 72-hour run was scored on the same 32 traces every time. Only 24 were
@@ -2730,7 +2781,7 @@ optimizer schedule and seed.
 
 The fine-tuned export runs on the CPU, needs at least 32 GB of RAM and takes tens of minutes. It works in five stages:
 
-1. merges `adapter/` into the BF16 base;
+1. merges `adapter/` (or the adapter of `export.step`) into the BF16 base;
 2. writes the SFT run's chat template into the merged model;
 3. converts it with `thirds/llama.cpp/convert_hf_to_gguf.py` (BF16, `--no-mtp`);
 4. quantizes it with `llama-quantize` to Q4_K_M, the reference quantization type;

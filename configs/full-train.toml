@@ -21,3 +21,4 @@ validation_examples = 800
 checkpoint_every = 0
 checkpoint_interval_seconds = 600
 transcript_every = 100
+keep_adapters = true

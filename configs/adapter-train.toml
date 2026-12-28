@@ -21,3 +21,4 @@ eval_every = 60
 checkpoint_every = 0
 checkpoint_interval_seconds = 900
 transcript_every = 60
+keep_adapters = true

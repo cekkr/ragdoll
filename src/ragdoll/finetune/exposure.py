@@ -32,7 +32,13 @@ from ragdoll import paths
 from ragdoll.config import RunConfig
 from ragdoll.dataset_files import load_dataset
 from ragdoll.finetune.sft import SFT_REPORT, sft_file
-from ragdoll.finetune.train import ADAPTER_DIR, TRAIN_REPORT, Example, training_batches
+from ragdoll.finetune.train import (
+    ADAPTER_DIR,
+    TRAIN_REPORT,
+    Example,
+    kept_step,
+    training_batches,
+)
 from ragdoll.knowledge import Fact
 from ragdoll.probes import composable, taught_ids
 from ragdoll.records import MANIFEST_FILE, Record, record_source
@@ -96,7 +102,9 @@ def write_training_data(
 
 
 def _adapter_step(adapter: Path) -> int | None:
-    """The step an adapter directory of a finished run was saved at."""
+    """The step an adapter directory was saved at."""
+    if (step := kept_step(adapter)) is not None:
+        return step
     report = _read_json(adapter.parent / TRAIN_REPORT)
     if report is None:
         return None
@@ -225,9 +233,10 @@ def history(train_run: Path, step: int | None = None, copies: Sequence[Path] = (
         if not warm:
             return result
         adapter = Path(warm["adapter"])
-        source = find_copy(str(adapter.parent), None, copies)
+        made_by = adapter.parent if kept_step(adapter) is None else adapter.parent.parent
+        source = find_copy(str(made_by), None, copies)
         if source is None or source.name in seen:
-            result.missing.append(f"the warm start from {adapter.parent.name}: no local run")
+            result.missing.append(f"the warm start from {made_by.name}: no local run")
             return result
         before = warm.get("step") or _adapter_step(source / adapter.name)
         if before is None:

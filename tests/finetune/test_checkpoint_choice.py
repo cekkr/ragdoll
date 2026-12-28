@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from ragdoll.config import ConfigError, run_config_from_dict
+from ragdoll.finetune import checkpoint_choice, checkpoint_eval
+from ragdoll.finetune.train import kept_adapter
+from ragdoll.records import read_records, split_path
+
+
+def candidate(step, loss, **right):
+    return {"step": step, "validation_loss": loss, "right": right}
+
+
+def test_most_right_answers_win_then_the_lower_loss():
+    rows = [candidate(10, 0.03, planned=5, with_context=9), candidate(20, 0.05, planned=8)]
+    assert checkpoint_choice.choose(rows) == 10
+    rows.append(candidate(30, 0.09, planned=7, with_context=8))
+    assert checkpoint_choice.choose(rows) == 30  # the highest loss, the most answers
+    rows.append(candidate(40, 0.04, planned=6, with_context=9))
+    assert checkpoint_choice.choose(rows) == 40  # a tie: the lower loss
+    rows.append(candidate(50, None, planned=15))
+    assert checkpoint_choice.choose(rows) == 40
+
+
+@pytest.fixture
+def scoring(tmp_path, monkeypatch, export_sft, fake_train_run):
+    """A finished run whose step 20 answers right and whose step 10 has the lower loss."""
+    sft_dir, version = export_sft("one", 1, 12)
+    dataset_dir = json.loads((sft_dir / "sft.json").read_text())["dataset_dir"]
+    train_run = fake_train_run(
+        "t",
+        sft_dir,
+        version,
+        validation_history=[
+            {"step": 10, "validation_loss": 0.03},
+            {"step": 20, "validation_loss": 0.04},
+        ],
+    )
+    (train_run / checkpoint_eval.RUN_RECORD_FILE).write_text(
+        json.dumps({"config": {"train": {"base_model_dir": str(tmp_path)}}})
+    )
+    for step in (10, 20):
+        kept_adapter(train_run, step).mkdir(parents=True)
+        (kept_adapter(train_run, step) / "adapter_config.json").write_text("{}")
+    answers = {r.question: r.answer for r in read_records(split_path(dataset_dir, "validation"))}
+    alive = []
+
+    class Model:
+        placement = SimpleNamespace(to_dict=lambda: {"device": "cpu"})
+        count_tokens = staticmethod(len)
+
+        def __init__(self, inference, *, seed, adapter_path):
+            self.good = "step-000020" in adapter_path.read_text()
+
+        def __enter__(self):
+            assert not alive  # one loaded model at a time
+            alive.append(self)
+            return self
+
+        def __exit__(self, *args):
+            alive.remove(self)
+
+        def chat(self, messages, **settings):
+            question = messages[-1]["content"].rsplit("Question: ", 1)[1]
+            return SimpleNamespace(
+                text=answers[question] if self.good else "Something else.",
+                reasoning=None,
+                prompt="",
+                prompt_tokens=1,
+                completion_tokens=1,
+                finish_reason="stop",
+                mean_logprob=None,
+                min_logprob=None,
+            )
+
+    monkeypatch.setattr(checkpoint_choice, "GGUFModel", Model)
+    monkeypatch.setattr(
+        checkpoint_choice, "convert_adapter", lambda peft, base, gguf: gguf.write_text(str(peft))
+    )
+
+    def config(**settings):
+        return run_config_from_dict(
+            {
+                "name": "choice",
+                "kind": "eval",
+                "eval": {
+                    "dataset_dir": dataset_dir,
+                    "split": "validation",
+                    "modes": ["with_context"],
+                    "limit": 4,
+                    **settings,
+                },
+            }
+        )
+
+    return config, train_run
+
+
+def test_every_step_answers_the_same_questions_and_the_best_is_chosen(scoring):
+    config, train_run = scoring
+    run_dir, report = checkpoint_choice.run(config(), train_run)
+    assert report["chosen_step"] == 20 and report["lowest_loss_step"] == 10
+    assert json.loads((run_dir / checkpoint_choice.CHOICE_FILE).read_text()) == report
+    asked = []
+    for row in report["steps"]:
+        lines = (run_dir / checkpoint_choice.predictions_file(row["step"])).read_text()
+        asked.append([json.loads(line)["record_id"] for line in lines.splitlines()])
+    assert asked[0] == asked[1] == report["dataset"]["record_ids"] and len(asked[0]) == 4
+    first, second = report["steps"]
+    assert first["right"] == {} and second["right"] == {"with_context": 4}
+    assert sum(r["gained"] for r in second["against_lowest_loss"] if r["source"] == "all") == 4
+    text = checkpoint_choice.format_report(report)
+    assert "(chosen)" in text and "step 20 against step 10 (lowest loss)" in text
+
+
+def test_choice_refuses_what_it_cannot_compare(scoring, tmp_path):
+    config, train_run = scoring
+    with pytest.raises(ConfigError, match="with_context and planned"):
+        checkpoint_choice.run(config(modes=["closed_book"]), train_run)
+    with pytest.raises(ConfigError, match="validation"):
+        checkpoint_choice.run(config(split="test"), train_run)
+    with pytest.raises(checkpoint_choice.ChoiceError, match="not a finished"):
+        checkpoint_choice.run(config(), tmp_path)
+    with pytest.raises(checkpoint_choice.ChoiceError, match=r"step \[15\], only \[10, 20\]"):
+        checkpoint_choice.run(config(), train_run, steps=[10, 15])
+    with pytest.raises(checkpoint_choice.ChoiceError, match="keep_adapters"):
+        checkpoint_choice.run(config(), train_run, steps=[10])

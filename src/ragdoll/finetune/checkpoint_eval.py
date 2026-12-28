@@ -108,6 +108,32 @@ def checkpoint_adapter(
     return state["step"], saved, peft_dir
 
 
+def training_base(train_run: Path) -> Path:
+    """The base model directory a training run used."""
+    training = json.loads((train_run / RUN_RECORD_FILE).read_text())["config"]["train"]
+    recorded = training["base_model_dir"]
+    return Path(recorded) if recorded else paths.reference_model_dir()
+
+
+def convert_adapter(peft_dir: Path, base: Path, gguf: Path) -> None:
+    """Write a PEFT adapter as the llama.cpp adapter file ``GGUFModel(adapter_path=)`` takes."""
+    subprocess.run(
+        [
+            sys.executable,
+            str(paths.LLAMA_CPP_DIR / "convert_lora_to_gguf.py"),
+            "--base",
+            str(base),
+            "--outtype",
+            "f16",
+            "--outfile",
+            str(gguf),
+            str(peft_dir),
+        ],
+        check=True,
+        env={**os.environ, **HIDDEN_GPU},  # conversion runs on the CPU
+    )
+
+
 def score(
     config: RunConfig,
     train_run: Path,
@@ -133,13 +159,7 @@ def score(
         sample = validation_sample(records, settings.limit, config.seed)
     if not sample:
         raise ConfigError("checkpoint scoring needs validation query traces")
-    training = json.loads((train_run / RUN_RECORD_FILE).read_text())["config"]["train"]
-    base = (
-        Path(training["base_model_dir"])
-        if training["base_model_dir"]
-        else paths.reference_model_dir()
-    )
-    convert = paths.LLAMA_CPP_DIR / "convert_lora_to_gguf.py"
+    base = training_base(train_run)
     with tempfile.TemporaryDirectory(prefix="ragdoll-score-", dir=scratch) as root:
         work = Path(root)
         adapter = checkpoint_adapter(train_run, saved_after, work)
@@ -148,21 +168,7 @@ def score(
         step, saved, peft_dir = adapter
         print(f"scoring checkpoint step {step}", flush=True)
         gguf = work / "adapter.gguf"
-        subprocess.run(
-            [
-                sys.executable,
-                str(convert),
-                "--base",
-                str(base),
-                "--outtype",
-                "f16",
-                "--outfile",
-                str(gguf),
-                str(peft_dir),
-            ],
-            check=True,
-            env={**os.environ, **HIDDEN_GPU},  # conversion runs on the CPU
-        )
+        convert_adapter(peft_dir, base, gguf)
         started = time.monotonic()
         predictions: list[dict[str, Any]] = []
 

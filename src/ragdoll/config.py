@@ -841,6 +841,9 @@ class TrainConfig:
     #: worst examples of each validation, and one ``examples.jsonl`` line per example.
     #: Zero turns all of them off. Never changes training.
     transcript_every: int = 50
+    #: Keep the adapter of every validation in ``adapters/step-<N>/`` (about 160 MB each at
+    #: rank 16), so ``ragdoll.finetune.checkpoint_choice`` can choose one by its answers.
+    keep_adapters: bool = False
     #: Compare generated graph answers and refusals against the initial model.
     guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
@@ -964,6 +967,8 @@ class ExportConfig:
     #: Adapter: exactly one of a train run directory or the latest train run of that name.
     train_dir: Path | None = None
     train_run: str | None = None
+    #: Export the adapter kept at this step (``[train] keep_adapters``) instead of the best one.
+    step: int | None = None
     #: Export the unmodified base through the same pipeline (no adapter): the quantization-
     #: matched control a fine-tuned export is compared with. Needs ``sft_dir`` / ``sft_run``
     #: (template and parity samples) instead of a train run.
@@ -996,6 +1001,7 @@ class ExportConfig:
                 self.train_dir is None and self.train_run is None,
                 "export: control = true takes no train_dir / train_run",
             )
+            _check(self.step is None, "export.step requires a training run")
             _check(
                 (self.sft_dir is None) != (self.sft_run is None),
                 "export: control = true needs exactly one of sft_dir and sft_run",
@@ -1009,6 +1015,7 @@ class ExportConfig:
                 self.sft_dir is None and self.sft_run is None,
                 "export: sft_dir / sft_run only with control = true (the train run names its SFT run)",
             )
+        _check(self.step is None or self.step >= 1, "export.step must be >= 1")
         _check(
             re.fullmatch(r"[A-Za-z0-9_]+", self.quant) is not None,
             "export.quant must be a llama-quantize type such as Q4_K_M",

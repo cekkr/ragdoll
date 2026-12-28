@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
@@ -288,3 +289,50 @@ def test_failed_guard_requires_explicit_experimental_export(tmp_path):
     path.write_text(json.dumps(result | {"guard_passed": True}))
     with pytest.raises(export.ExportError, match="has no adapter"):
         run()
+    # Only the guarded choice was validated, so another step cannot be exported.
+    (tmp_path / export.ADAPTER_DIR).mkdir()
+    path.write_text(json.dumps(result | {"guard_passed": True, "best_step": 10}))
+    with pytest.raises(export.ExportError, match="only the selected step"):
+        run(step=20)
+
+
+def test_export_takes_the_adapter_of_the_requested_step(tmp_path, monkeypatch):
+    from ragdoll.config import ConfigError, run_config_from_dict
+    from ragdoll.finetune.train import kept_adapter
+
+    def settings(**export_settings):
+        return run_config_from_dict(
+            {"name": "candidate", "kind": "finetune", "export": export_settings}
+        )
+
+    train_dir, sft_dir, base = (tmp_path / name for name in ("train", "sft", "base"))
+    for directory in (train_dir / export.ADAPTER_DIR, kept_adapter(train_dir, 4), sft_dir, base):
+        directory.mkdir(parents=True)
+        (directory / "adapter_config.json").write_text("{}")
+    (base / "config.json").write_text("{}")
+    (sft_dir / export.SFT_REPORT).write_text("{}")
+    (sft_dir / export.TEMPLATE_FILE).write_text("")
+    report = {"sft_dir": str(sft_dir), "base_model_dir": str(base), "best_step": 2}
+    (train_dir / export.TRAIN_REPORT).write_text(json.dumps(report))
+    merged = []
+
+    class Stop(Exception):
+        pass
+
+    def merge(base_dir, adapter, *rest):
+        merged.append(adapter)
+        raise Stop
+
+    monkeypatch.setenv("RAGDOLL_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(export, "llama_tools", lambda directory: (tmp_path, tmp_path))
+    monkeypatch.setattr(export, "merge", merge)
+    for name, chosen in (("best", {}), ("best-again", {"step": 2}), ("kept", {"step": 4})):
+        config = settings(train_dir=str(train_dir), **chosen)
+        with pytest.raises(Stop):
+            export.run(dataclasses.replace(config, name=name))
+    best = train_dir / export.ADAPTER_DIR
+    assert merged == [best, best, kept_adapter(train_dir, 4)]
+    with pytest.raises(export.ExportError, match=r"no adapter of step 3, only \[2, 4\]"):
+        export.run(settings(train_dir=str(train_dir), step=3))
+    with pytest.raises(ConfigError, match="step requires a training run"):
+        settings(control=True, sft_dir=str(sft_dir), step=4)

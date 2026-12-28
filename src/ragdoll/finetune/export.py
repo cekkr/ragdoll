@@ -67,7 +67,7 @@ from ragdoll.config import (
 )
 from ragdoll.engine.wordpack import WordPack, ship
 from ragdoll.finetune.sft import SFT_REPORT, TEMPLATE_FILE, sft_file
-from ragdoll.finetune.train import ADAPTER_DIR, TRAIN_REPORT
+from ragdoll.finetune.train import ADAPTER_DIR, TRAIN_REPORT, saved_adapters
 from ragdoll.runs import create_run_dir, git_state, latest_run, write_json
 
 EXPORT_REPORT = "export.json"
@@ -322,6 +322,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
     settings = config.export
     train_dir: Path | None = None
     guard_passed = None
+    step = settings.step
     if settings.control:
         sft_dir = locate_sft_run(settings)
         base_dir = settings.base_model_dir or paths.reference_model_dir()
@@ -339,6 +340,15 @@ def run(config: RunConfig) -> tuple[Path, bool]:
                 )
             print("Warning: candidate failed guarded validation. Evaluation only.", file=sys.stderr)
         adapter = train_dir / ADAPTER_DIR
+        if step is None:
+            step = train.get("best_step")
+        elif step != train.get("best_step"):
+            if train.get("settings", {}).get("guarded_selection"):
+                raise ExportError("export.step: only the selected step passed guarded validation")
+            saved = saved_adapters(train_dir)
+            if step not in saved:
+                raise ExportError(f"{train_dir} has no adapter of step {step}, only {list(saved)}")
+            adapter = saved[step]
         if not adapter.is_dir():
             raise ExportError(f"{train_dir} has no {ADAPTER_DIR}/")
         sft_dir = Path(train["sft_dir"])
@@ -409,6 +419,7 @@ def run(config: RunConfig) -> tuple[Path, bool]:
         "control": settings.control,
         "guard_passed": guard_passed,
         "train_dir": None if train_dir is None else str(train_dir),
+        "step": step,
         "sft_dir": str(sft_dir),
         "dataset_version": sft.get("dataset_version"),
         "base_model_dir": str(base_dir),

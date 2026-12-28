@@ -677,12 +677,14 @@ def model_origin(gguf: Path, train_run: str | None, step: int | None) -> dict[st
     origin: dict[str, Any] = {"gguf": str(gguf), "trained_by": None, "matches": None}
     record = gguf.parent / EXPORT_REPORT
     if record.is_file():
-        trained_by = _json(record).get("train_dir")
+        exported = _json(record)
+        trained_by = exported.get("train_dir")
         origin["trained_by"] = Path(trained_by).name if trained_by else "no training (control)"
         origin["matches"] = train_run is not None and origin["trained_by"] == Path(train_run).name
         report = Path(train_run or "") / TRAIN_REPORT
         if origin["matches"] and report.is_file():
-            origin["matches"] = _json(report).get("best_step") == step
+            made_at = exported.get("step") or _json(report).get("best_step")
+            origin["matches"] = made_at == step
     return origin
 
 
