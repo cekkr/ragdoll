@@ -383,3 +383,49 @@ def test_validation_pairs_are_exact_and_code_is_separate():
             build_messages(trace.question, sft.EMPTY_CONTEXT), enable_thinking=False
         )
         assert decode(negative["completion_ids"]) == NOT_IN_CONTEXT + tokenizer.eos_token
+
+
+def test_fit_retrieved_answers_keeps_citations_and_replay(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    train = read_records(split_path(dataset_dir, "train"))
+    record = next(r for r in train if r.trace is not None and r.trace.pattern == "known")
+    cfg = sft_config(dataset_dir, retrieved_answers=True, fit_retrieved_answers=True)
+    tokenizer = CharTokenizer()
+    retrieval = RetrievalConfig(top_k=16, token_budget=4096)
+    original = sft.retrieved_answer(record, retrieval, tokenizer)
+    ids = sft.tokenize_step(original, tokenizer)
+    limit = len(ids.prompt_ids) + len(ids.completion_ids) - 1
+    fitted = sft.retrieved_answer(record, retrieval, tokenizer, max_tokens=limit)
+    assert fitted["target"] == record.answer
+    assert all(cite(item) in fitted["messages"][-1]["content"] for item in record.citations)
+    assert len(sft.tokenize_step(fitted, tokenizer).prompt_ids) < len(ids.prompt_ids)
+    assert (
+        sft.retrieved_answer(
+            replace(record, split="validation"), retrieval, tokenizer, max_tokens=limit
+        )
+        is None
+    )
+
+    def export(fit, budget):
+        rows = []
+        report = sft.export_steps(
+            [record],
+            tokenizer,
+            retrieval,
+            cfg.planning,
+            replace(cfg.sft, max_tokens=budget, fit_retrieved_answers=fit),
+            rows.append,
+        )
+        return report, rows
+
+    before, base_rows = export(False, limit)
+    after, fitted_rows = export(True, limit)
+    # The original plan and answer are too long here too. Only the augmentation changes.
+    assert before["left_out"][:-1] == after["left_out"]
+    assert before["left_out"][-1]["step"] == after["fitted"][0]["step"] == 2
+    assert fitted_rows[: len(base_rows)] == base_rows
+    assert after["fitted"][0]["tokens"] <= limit
+    assert fitted_rows[-1]["completion_ids"] == ids.completion_ids
+    impossible, _ = export(True, 256)
+    assert impossible["left_out"] and not impossible["fitted"]

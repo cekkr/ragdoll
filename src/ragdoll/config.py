@@ -133,6 +133,8 @@ class InferenceConfig:
     temperature: float = 0.0
     #: Let the model emit a reasoning block before its answer.
     enable_thinking: bool = False
+    #: Try greedy guided plans first, retrying noncanonical replies with the grammar.
+    fast_guided: bool = False
 
     def __post_init__(self) -> None:
         _check(self.n_ctx > 0, "inference.n_ctx must be > 0")
@@ -700,6 +702,8 @@ class SftConfig:
     parity_samples: int = 24
     #: Add answer examples with complete lexical/graph retrieval from train trace graphs.
     retrieved_answers: bool = False
+    #: Fit augmented train answers by removing low-ranked, uncited retrieval items.
+    fit_retrieved_answers: bool = False
     #: Add distinct answers with the complete expected evidence of train traces.
     gold_answers: bool = False
     #: English graph questions with full evidence and with evidence removed.
@@ -718,6 +722,10 @@ class SftConfig:
             "sft: set exactly one of dataset_dir and dataset_run",
         )
         _check(bool(self.splits), "sft.splits must not be empty")
+        _check(
+            not self.fit_retrieved_answers or self.retrieved_answers,
+            "sft.fit_retrieved_answers requires retrieved_answers",
+        )
         _check("test" not in self.splits, "sft.splits: the test split is never training data")
         unknown = sorted(set(self.splits) - set(SPLITS))
         _check(not unknown, f"sft.splits: unknown {unknown}; known: {SPLITS}")
@@ -820,6 +828,9 @@ class TrainConfig:
     first_token_weight: float = 1.0
     #: Spread examples for each SFT objective across the epoch.
     mixed_batches: bool = False
+    #: Reserve this many rows of each optimizer step for one SFT source.
+    batch_source: str | None = None
+    source_examples: int = 0
     #: Bound long completions' influence by averaging per example.
     average_examples: bool = False
     #: Run examples together, right-padded, up to this many padded tokens a pass
@@ -874,6 +885,16 @@ class TrainConfig:
             or not (self.guarded_selection or self.early_stopping_patience),
             "train.resume_new_data does not work with guarded_selection or early stopping",
         )
+        if self.batch_source is not None or self.source_examples:
+            _check(
+                bool(self.batch_source and self.batch_source.strip())
+                and 0 < self.source_examples < self.grad_accumulation,
+                "train.batch_source needs source_examples between 1 and grad_accumulation - 1",
+            )
+            _check(
+                not self.mixed_batches and self.max_steps is not None,
+                "train.batch_source requires max_steps and cannot use mixed_batches",
+            )
         if self.guarded_selection:
             _check(
                 self.mixed_batches

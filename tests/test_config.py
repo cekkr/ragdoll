@@ -705,3 +705,21 @@ def test_transcript_interval_is_not_negative():
     assert TrainConfig(sft_run="s", transcript_every=0).transcript_every == 0
     with pytest.raises(ConfigError, match="transcript_every"):
         TrainConfig(sft_run="s", transcript_every=-1)
+
+
+def test_source_quota_and_retrieval_fit_constraints():
+    from ragdoll.config import SftConfig, TrainConfig
+
+    with pytest.raises(ConfigError, match="requires retrieved_answers"):
+        SftConfig(dataset_run="data", fit_retrieved_answers=True)
+    valid = {"sft_run": "s", "batch_source": "synth:guided", "source_examples": 4, "max_steps": 900}
+    assert TrainConfig(**valid).source_examples == 4
+    for changes in (
+        {"batch_source": None},
+        {"source_examples": 0},
+        {"source_examples": 16},
+        {"mixed_batches": True},
+        {"max_steps": None},
+    ):
+        with pytest.raises(ConfigError, match="batch_source"):
+            TrainConfig(**(valid | changes))

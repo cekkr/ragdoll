@@ -35,7 +35,7 @@ from ragdoll.finetune.sft import SFT_REPORT, sft_file
 from ragdoll.finetune.train import ADAPTER_DIR, TRAIN_REPORT, Example, training_batches
 from ragdoll.knowledge import Fact
 from ragdoll.probes import composable, taught_ids
-from ragdoll.records import MANIFEST_FILE, Record
+from ragdoll.records import MANIFEST_FILE, Record, record_source
 from ragdoll.runs import write_json
 
 TRAIN_DATA = "train_data.json"
@@ -87,6 +87,8 @@ def write_training_data(
             "seed": config.seed,
             "grad_accumulation": settings.grad_accumulation,
             "mixed_batches": settings.mixed_batches,
+            "batch_source": settings.batch_source,
+            "source_examples": settings.source_examples,
             "segments": segments,
             "warm_start": warm_start,
         },
@@ -137,6 +139,8 @@ def read_training_data(run_dir: Path) -> dict[str, Any]:
         "seed": report["seed"],
         "grad_accumulation": settings["grad_accumulation"],
         "mixed_batches": bool(settings.get("mixed_batches")),
+        "batch_source": settings.get("batch_source"),
+        "source_examples": settings.get("source_examples", 0),
         "segments": segments,
         "warm_start": {"adapter": adapter, "step": _adapter_step(Path(adapter))}
         if adapter
@@ -163,6 +167,8 @@ class Span:
     last: int
     #: ``position = step + shift``: 1..N in the probed run, zero and below before it.
     shift: int
+    batch_source: str | None = None
+    source_examples: int = 0
 
 
 @dataclass
@@ -211,6 +217,8 @@ def history(train_run: Path, step: int | None = None, copies: Sequence[Path] = (
                     first,
                     end,
                     shift,
+                    data.get("batch_source"),
+                    data.get("source_examples", 0),
                 )
             )
         warm = data.get("warm_start")
@@ -306,15 +314,17 @@ def exposure(source: History, copies: Sequence[Path] = ()) -> Exposure:
     for span in source.spans:
         rows = _rows(span.sft_dir)
         stream = training_batches(
-            [Example([], [], str(i), row[2]) for i, row in enumerate(rows)],
+            [Example([], [], str(i), row[2], row[3]) for i, row in enumerate(rows)],
             span.accumulation,
             span.seed,
             mixed=span.mixed,
+            batch_source=span.batch_source,
+            source_examples=span.source_examples,
         )
         batches = islice(stream, span.first - 1, span.last)
         for position, batch in enumerate(batches, start=span.first + span.shift):
             for example in batch:
-                record, kind, _ = rows[int(example.key)]
+                record, kind, _, _ = rows[int(example.key)]
                 touched.add(record)
                 if kind == "answer":
                     first, last = answered.get(record, (position, position))
@@ -351,13 +361,20 @@ def exposure(source: History, copies: Sequence[Path] = ()) -> Exposure:
     )
 
 
-def _rows(sft_dir: Path) -> list[tuple[str, str, str]]:
-    """``(record, kind, objective)`` of every training row, in file order."""
+def _rows(sft_dir: Path) -> list[tuple[str, str, str, str]]:
+    """``(record, kind, objective, source)`` of every training row, in file order."""
     rows = []
     with (sft_dir / sft_file("train")).open(encoding="utf-8") as lines:
         for line in lines:
             row = json.loads(line)
-            rows.append((row["record"], row["kind"], row.get("objective", "")))
+            rows.append(
+                (
+                    row["record"],
+                    row["kind"],
+                    row.get("objective", ""),
+                    row.get("source") or record_source(row["record"]),
+                )
+            )
     return rows
 
 

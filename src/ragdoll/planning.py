@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ragdoll.context import ContextBundle, serialize_context
+from ragdoll.graph_query import QueryError, parse_query
 from ragdoll.knowledge import ID_RE, Entity
 
 #: Version of the planning prompt and of the reply format.
@@ -144,6 +145,34 @@ def format_plan(plan: Plan | Mapping[str, Any]) -> str:
     if "queries" in data:
         ordered["queries"] = [_ordered_query(q) for q in data["queries"]]
     return json.dumps(ordered, ensure_ascii=False)
+
+
+def canonical_guided_reply(text: str) -> bool:
+    """Accept only a complete canonical subset of GUIDED_PLAN_GRAMMAR for greedy decoding."""
+    try:
+        plan = parse_plan(text, guided=True)
+        if not plan.note:
+            return False
+        for raw in plan.queries:
+            op = raw["op"]
+            if op == "about":
+                keys = (
+                    ("op", "entity", "relation")
+                    if raw.get("relation") == "object"
+                    else ("op", "entity")
+                )
+            elif op == "search":
+                keys = ("op", "text")
+                if not isinstance(raw.get("text"), str) or not raw["text"].isprintable():
+                    return False
+            else:
+                keys = ("op", "ids")
+            if tuple(raw) != keys:
+                return False
+            parse_query(raw)
+        return text == format_plan(plan)
+    except (PlanError, QueryError):
+        return False
 
 
 def build_planning_messages(

@@ -288,7 +288,10 @@ def test_continue_from_saved_adapter_after_interruption(setup, tmp_path, monkeyp
     ).read_bytes()
 
 
-def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path, monkeypatch):
+@pytest.mark.parametrize("quota", [False, True])
+def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(
+    setup, tmp_path, monkeypatch, quota
+):
     base, tokenizer = setup
     sft_dir = tiny_sft(tmp_path / "sft", tokenizer)
     settings = {
@@ -298,6 +301,14 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
         "lora_dropout": 0.15,
         "max_hours": 72.0,
     }
+    if quota:
+        settings.update(batch_source="synth:guided", source_examples=1)
+        for split in ("train", "validation"):
+            path = sft_dir / sft_file(split)
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            for i, row in enumerate(rows):
+                row.update(source="worlds" if i % 2 else "synth:guided", objective="plan")
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     uninterrupted, ok = train.run(config(tmp_path, sft_dir, base, name="full", **settings))
     assert ok
     optimizer_step = train.optimizer_step
@@ -327,6 +338,10 @@ def test_rolling_checkpoint_restores_optimizer_schedule_and_rng(setup, tmp_path,
     report = json.loads((resumed / train.TRAIN_REPORT).read_text())
     assert report["resume"] == {"checkpoint_step": 3, "optimizer": "restored"}
     assert report["settings"]["max_hours"] == 60.0
+    if quota:
+        assert report["mix"]["sources"]["synth:guided"]["seen"] == 4
+        last = json.loads((resumed / train.TRAIN_LOG).read_text().splitlines()[-1])
+        assert set(last["objective_losses"]) == {"synth:guided/plan"}
     weights = "adapter_model.safetensors"
     assert (resumed / train.LAST_ADAPTER_DIR / weights).read_bytes() == (
         uninterrupted / train.LAST_ADAPTER_DIR / weights
@@ -783,6 +798,9 @@ def test_mixed_loss_keeps_token_denominator(monkeypatch):
     )
     loss, details = train.validation_losses(None, examples, "cpu", mixed=True)
     assert details == {"plan": 1.0, "evidence": 3.0} and loss == 2.5
+    examples = [replace(e, source=e.key, objective="plan") for e in examples]
+    loss, details = train.validation_losses(None, examples, "cpu", mixed=False, by_source=True)
+    assert details == {"a/plan": 1.0, "b/plan": 3.0} and loss == 2.5
 
 
 def test_mixed_warm_checkpoint_recovery_preserves_order_and_skips_reset(
@@ -987,3 +1005,27 @@ def test_transcript_setting_may_change_on_recovery(tmp_path):
     (tmp_path / train.TRAIN_LOG).write_text('{"step": 1}\n')
     changed = config(tmp_path, tmp_path / "sft", tmp_path / "base", transcript_every=5)
     assert train.recovery_rows(tmp_path, changed, 1) == [{"step": 1}]
+
+
+def test_source_quota_cycles_separately_and_matches_planned_mix(tmp_path):
+    examples = [
+        train.Example([1], [2], str(i), "plan", "synth:guided" if i < 6 else "musique")
+        for i in range(19)
+    ]
+    options = {"batch_source": "synth:guided", "source_examples": 2}
+    settings = config(
+        tmp_path, tmp_path, tmp_path, grad_accumulation=5, max_steps=10, **options
+    ).train
+    batches = list(itertools.islice(train.training_batches(examples, 5, 3, **options), 10))
+    assert all(
+        len(batch) == 5 and sum(e.source == "synth:guided" for e in batch) == 2 for batch in batches
+    )
+    assert len({e.key for batch in batches[:3] for e in batch}) == 15
+    assert batches[4:] == list(
+        itertools.islice(train.training_batches(examples, 5, 3, **options), 4, 10)
+    )
+    mix = train.planned_mix(examples, settings, 3, 0, 10)
+    assert mix["tokens"] == 100
+    assert mix["sources"]["synth:guided"] == {"seen": 20, "share": 0.4, "available": 6}
+    with pytest.raises(train.TrainError, match="cannot fill"):
+        train.planned_mix(examples[5:], settings, 3, 0, 10)

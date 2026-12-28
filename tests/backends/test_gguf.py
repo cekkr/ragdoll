@@ -134,3 +134,46 @@ def test_guided_plan_uses_json_grammar(reference_model):
     reply = reference_model.chat(messages, max_tokens=192)
     assert reply.text.startswith('{"action": ')
     assert parse_plan(reply.text).note
+
+
+def test_fast_guided_retries_only_noncanonical_greedy_plans(monkeypatch):
+    from types import SimpleNamespace
+
+    pytest.importorskip("numpy")
+    calls = []
+    valid = '{"action": "answer", "note": "Enough."}'
+    replies = iter([(valid, "stop"), ("bad", "stop"), (valid, "length")])
+
+    def complete(**kwargs):
+        grammar = kwargs["grammar"]
+        calls.append(grammar)
+        text, reason = next(replies) if grammar is None else (valid, "stop")
+        return {
+            "choices": [{"text": text, "finish_reason": reason}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+        }
+
+    monkeypatch.setattr(
+        gguf,
+        "import_llama_cpp",
+        lambda: SimpleNamespace(
+            LlamaGrammar=SimpleNamespace(from_string=lambda text, verbose: text)
+        ),
+    )
+    model = object.__new__(GGUFModel)
+    model.config = InferenceConfig(fast_guided=True, enable_thinking=True)
+    model.seed, model.eos_id, model.eos_token = 1, 0, "end"
+    model._llm = SimpleNamespace(create_completion=complete, n_ctx=lambda: 512)
+    monkeypatch.setattr(model, "_tokenize", lambda _: [1])
+    monkeypatch.setattr(
+        model, "render_prompt", lambda messages, enable_thinking: str(enable_thinking)
+    )
+    prompt = [{"role": "system", "content": gguf.GUIDED_SYSTEM_PROMPT}]
+    for _ in range(3):
+        result = model.chat(prompt)
+        assert result.text == valid and result.prompt == "False"
+    model.chat(prompt, temperature=0.1)
+    model.config = InferenceConfig()
+    model.chat(prompt)
+    grammar = gguf.GUIDED_PLAN_GRAMMAR
+    assert calls == [None, None, grammar, None, grammar, grammar, grammar]

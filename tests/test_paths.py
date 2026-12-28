@@ -174,5 +174,13 @@ def test_model_test_script(tmp_path, options, env, code, scored, compared):
         assert "Could not run: guided" in result.stderr
     if code == 0:
         assert sum("--gate" in x for x in comparisons) == 1
+        assert all("--require-pairs --baseline-model" in x for x in comparisons)
+        assert "no release verdict" in result.stdout
         _, evaluations, comparisons = test("--reuse-baseline")
         assert (len(evaluations), len(comparisons)) == (4, 4)
+        result, evaluations, comparisons = test("--validation-only")
+        assert result.returncode == 0 and "No v3 gate" in result.stdout
+        assert (len(evaluations), len(comparisons)) == (6, 3)
+        assert all("--gate" not in x for x in comparisons)
+        assert all("eval.split=test" not in x and "agentic-long-eval" not in x for x in evaluations)
+        assert test("--validation-only", "--set", "eval.split=test")[0].returncode == 2

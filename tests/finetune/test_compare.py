@@ -169,3 +169,30 @@ def test_cli_prints_the_paired_table(tmp_path, capsys):
     assert compare.main([str(tmp_path / "a"), str(tmp_path / "b")]) == 0
     out = capsys.readouterr().out
     assert "gained" in out and "musique" in out and "note: ragdoll code may differ" in out
+
+
+def test_require_pairs_checks_identity_counts_and_baseline_file(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    model = tmp_path / "base.gguf"
+    model.write_bytes(b"gguf")
+    data = metrics()
+    data["metrics"] = {"planned": {"all": {"n": 2, "answer_correct": 0.5}}}
+    for path in (a, b):
+        path.mkdir()
+        (path / "metrics.json").write_text(json.dumps(data))
+    (a / "run.json").write_text(json.dumps({"model": {"gguf_path": str(model), "size_bytes": 4}}))
+
+    def save(path, *ids):
+        (path / "predictions.jsonl").write_text(
+            "".join(json.dumps(prediction(i, True)) + "\n" for i in ids)
+        )
+
+    args = [str(a), str(b), "--require-pairs", "--baseline-model", str(model)]
+    save(a, "a", "b")
+    for ids in ((), ("a",), ("a", "a"), ("a", "c")):
+        save(b, *ids)
+        assert compare.main(args) == 2
+    save(b, "b", "a")
+    assert compare.main(args) == 0
+    model.write_bytes(b"changed")
+    assert compare.main(args) == 2

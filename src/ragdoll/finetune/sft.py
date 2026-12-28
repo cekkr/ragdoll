@@ -126,7 +126,11 @@ def tokenize_step(step: dict[str, Any], tokenizer: Tokenizer) -> StepIds:
 
 
 def retrieved_answer(
-    record: Record, settings: RetrievalConfig, tokenizer: Tokenizer
+    record: Record,
+    settings: RetrievalConfig,
+    tokenizer: Tokenizer,
+    *,
+    max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     """An answer training step when the real retriever finds all its evidence."""
     if record.trace is None or record.split != "train" or not record.answerable:
@@ -140,11 +144,23 @@ def retrieved_answer(
     required = set(record.citations) | set(extract_citations(record.answer))
     if not required or not required <= bundle.citable_ids():
         return None
-    return {
+    step = {
         "kind": "answer",
         "messages": build_messages(record.question, bundle),
         "target": record.answer,
     }
+    if max_tokens is None:
+        return step
+    # Keep whole items in retrieval order, including parents of cited procedure steps.
+    for item in reversed(bundle.items):
+        ids = tokenize_step(step, tokenizer)
+        if len(ids.prompt_ids) + len(ids.completion_ids) <= max_tokens:
+            break
+        smaller = ContextBundle.from_graph(bundle.graph, (i for i in bundle.items if i != item))
+        if required <= smaller.citable_ids():
+            bundle = smaller
+            step["messages"] = build_messages(record.question, bundle)
+    return step
 
 
 def gold_answer(record: Record) -> dict[str, Any] | None:
@@ -273,6 +289,7 @@ def export_steps(
     lengths: list[int] = []
     completion_lengths: list[int] = []
     left_out: list[dict[str, Any]] = []
+    fitted: list[dict[str, Any]] = []
     samples: list[dict[str, Any]] = []
     refused: set[str] = set()
     for record in records:
@@ -319,6 +336,31 @@ def export_steps(
         for number, (step, source) in enumerate(steps):
             ids = tokenize_step(step, tokenizer)
             total = len(ids.prompt_ids) + len(ids.completion_ids)
+            if (
+                total > settings.max_tokens
+                and source == "retrieved_answers"
+                and settings.fit_retrieved_answers
+            ):
+                smaller = retrieved_answer(
+                    record, retrieval, tokenizer, max_tokens=settings.max_tokens
+                )
+                if smaller is not None:
+                    reduced = tokenize_step(smaller, tokenizer)
+                    size = len(reduced.prompt_ids) + len(reduced.completion_ids)
+                    if size <= settings.max_tokens:
+                        duplicate = any(smaller == other for other, _ in steps)
+                        fitted.append(
+                            {
+                                "record": record.id,
+                                "step": number,
+                                "original_tokens": total,
+                                "tokens": size,
+                                "duplicate": duplicate,
+                            }
+                        )
+                        if duplicate:
+                            continue
+                        step, ids, total = smaller, reduced, size
             if total > settings.max_tokens:
                 left_out.append(
                     {"record": record.id, "step": number, "reason": "length", "tokens": total}
@@ -380,6 +422,7 @@ def export_steps(
         "lengths": stats(lengths),
         "completion_lengths": stats(completion_lengths),
         "left_out": left_out,
+        "fitted": fitted,
         "parity_samples": samples,
     }
 
@@ -432,6 +475,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "splits": list(settings.splits),
             "max_tokens": settings.max_tokens,
             "retrieved_answers": settings.retrieved_answers,
+            "fit_retrieved_answers": settings.fit_retrieved_answers,
             "gold_answers": settings.gold_answers,
             "validation_pairs": settings.validation_pairs,
             "empty_context_share": settings.empty_context_share,

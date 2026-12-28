@@ -145,3 +145,24 @@ def test_warm_start_counts_as_older_steps(world, tmp_path, fake_train_run, expor
     assert exposure.history(legacy, 5).spans == result.spans
     gone = fake_train_run("gone", other, other_version, init_adapter="/gpu/x-train/adapter")
     assert exposure.history(gone).missing == ["the warm start from x-train: no local run"]
+
+
+def test_source_quota_replay(world, fake_train_run):
+    sft_dir, version = world
+    run = fake_train_run("quota", sft_dir, version)
+    path = sft_dir / "sft-train.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for i, row in enumerate(rows):
+        row["source"] = "guided" if i % 3 == 0 else "worlds"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    quota = {"batch_source": "guided", "source_examples": 2}
+    exposure.write_training_data(run, settings(max_steps=10, **quota), sft_dir, version)
+    result = exposure.exposure(exposure.history(run))
+    examples = train.load_sft(sft_dir)[1]["train"]
+    batches = list(islice(train.training_batches(examples, 4, 3, **quota), 10))
+    trained = {e.key.rsplit(":", 1)[0] for b in batches for e in b if e.key.endswith(":1")}
+    records = [r for rs in result.train.values() for r in rs if r.id in trained]
+    assert result.learned == len(trained)
+    assert set(result.taught) == {
+        f for r in records for f in r.trace.graph.facts if f.id in taught_ids(r)
+    }

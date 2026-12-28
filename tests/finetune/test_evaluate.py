@@ -354,3 +354,19 @@ def test_planned_prediction_flags_discarded_reference_evidence():
     )
     assert predictions[0]["discarded_items"] == predictions[0]["discarded_citations"] == [evidence]
     assert predictions[0]["score"]["context_recall"] < 1
+
+
+def test_repeated_queries_are_a_subset_of_query_errors():
+    from ragdoll.finetune.metrics import score_plan
+
+    record = _world_records()[0]
+    rounds = [
+        {
+            "plan": {"action": "query"},
+            "queries": [],
+            "errors": ["plan: ignored discard", "unlisted entity: e1", "lookup: already run"],
+        }
+    ]
+    result = score_plan(record, rounds)
+    assert result["repeated_queries"] == 1
+    assert result["query_errors"] == 2 and not result["plan_valid"]

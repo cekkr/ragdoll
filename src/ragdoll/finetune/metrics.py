@@ -15,6 +15,7 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
                        question asks for without its unit words. Reported next
                        to ``answer_correct``, which stays the gated metric
     refused            the answer declines (phrases in REFUSAL_PATTERNS)
+    refused_with_evidence  refusal rate among answerable prompts showing every required citation
     refusal_correct    with context only: refused exactly when the record is
                        unanswerable
     citation_recall    share of required citations present (a procedure counts
@@ -44,6 +45,7 @@ Planned mode only (``score_plan``; the model ran the planner on a trace graph):
                        (``answer`` at once on ``known``, ``query`` otherwise)
     plan_valid         every reply parsed as a plan and no discard was ignored
     query_errors       queries skipped as invalid or repeated, per record
+    repeated_queries   queries skipped because they were already run, per record
     extra_rounds       planning rounds run minus the trace's rounds (negative:
                        stopped early)
     found_expected     share of the ids the trace's rounds expect that the
@@ -129,6 +131,8 @@ class Score:
     code_entry_point: bool | None = None
     pitfall_free: bool | None = None
     answer_equivalent: bool | None = None
+    refused_with_evidence: bool | None = None
+    repeated_queries: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -302,6 +306,9 @@ def score_answer(
         step_recall=step_recall,
         step_order=step_order,
         context_recall=context_recall,
+        refused_with_evidence=refused
+        if record.answerable and record.citations and set(record.citations) <= citable
+        else None,
         parametric_leak=leak,
     )
 
@@ -328,6 +335,7 @@ def score_plan(record: Record, rounds: Sequence[Mapping[str, Any]]) -> dict[str,
         "first_action_correct": first is not None and first["action"] == trace[0].action,
         "plan_valid": not plan_errors,
         "query_errors": sum(len(r["errors"]) for r in rounds) - len(plan_errors),
+        "repeated_queries": sum(e.endswith(": already run") for r in rounds for e in r["errors"]),
         "extra_rounds": len(rounds) - len(trace),
         "found_expected": (
             sum(1 for i in expected if i in returned) / len(expected) if expected else None
@@ -339,6 +347,7 @@ METRIC_FIELDS = (
     "answer_correct",
     "answer_equivalent",
     "refused",
+    "refused_with_evidence",
     "refusal_correct",
     "citation_recall",
     "citation_precision",
@@ -349,6 +358,7 @@ METRIC_FIELDS = (
     "first_action_correct",
     "plan_valid",
     "query_errors",
+    "repeated_queries",
     "extra_rounds",
     "found_expected",
     "parametric_leak",
@@ -458,6 +468,7 @@ def contrast_metrics(rows: Iterable[tuple[Record, str, Score]]) -> dict[str, dic
 
 #: Metrics that are yes or no for one answer, so their mean is a proportion.
 RATE_FIELDS = (
+    "refused_with_evidence",
     "answer_correct",
     "answer_equivalent",
     "refusal_correct",

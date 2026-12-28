@@ -34,7 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from math import comb
 from pathlib import Path
 from typing import Any
@@ -46,7 +46,14 @@ PREDICTIONS_FILE = "predictions.jsonl"
 RUN_FILE = "run.json"
 #: Metrics where a smaller value is the improvement.
 LOWER_IS_BETTER = frozenset(
-    {"invalid_citations", "query_errors", "refused_wrongly", "parametric_leak"}
+    {
+        "invalid_citations",
+        "query_errors",
+        "repeated_queries",
+        "refused_with_evidence",
+        "refused_wrongly",
+        "parametric_leak",
+    }
 )
 #: Metrics shown when present (in this order); the rest are counts and details.
 SHOWN = (
@@ -54,12 +61,14 @@ SHOWN = (
     "answer_equivalent",
     "paired_exact",
     "refusal_correct",
+    "refused_with_evidence",
     "citation_recall",
     "citation_precision",
     "invalid_citations",
     "first_action_correct",
     "plan_valid",
     "query_errors",
+    "repeated_queries",
     "found_expected",
     "context_recall",
     "extra_rounds",
@@ -268,6 +277,17 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def check_pairs(metrics: dict[str, Any], answers: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """Require one prediction per scored question and mode, even for a limited run."""
+    keys = {(row["mode"], row["record_id"]) for row in answers}
+    if not keys or len(keys) != len(answers):
+        raise CompareError("missing or duplicate predictions")
+    counts = {mode: groups["all"]["n"] for mode, groups in metrics["metrics"].items()}
+    if counts != dict(Counter(mode for mode, _ in keys)):
+        raise CompareError("prediction counts differ from metrics")
+    return keys
+
+
 def run_notes(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
     """What differs between two ``run.json`` records besides the model.
 
@@ -311,6 +331,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--json", type=Path, help="also write the rows as JSON here")
     parser.add_argument(
+        "--require-pairs",
+        action="store_true",
+        help="require complete predictions on identical questions and modes",
+    )
+    parser.add_argument(
+        "--baseline-model", type=Path, help="verify the recorded baseline path and size"
+    )
+    parser.add_argument(
         "--gate", action="store_true", help="exit 1 if a gated metric got worse (regression gate)"
     )
     parser.add_argument(
@@ -338,6 +366,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         dirs = [p.parent if p.name == METRICS_FILE else p for p in (args.baseline, args.candidate)]
         answers = [read_predictions(d / PREDICTIONS_FILE) for d in dirs]
+        if args.require_pairs and check_pairs(baseline, answers[0]) != check_pairs(
+            candidate, answers[1]
+        ):
+            raise CompareError("runs scored different questions or modes")
+        if args.baseline_model:
+            model = read_json(dirs[0] / RUN_FILE).get("model") or {}
+            if (
+                not model.get("gguf_path")
+                or Path(model["gguf_path"]).resolve() != args.baseline_model.resolve()
+                or model.get("size_bytes") != args.baseline_model.stat().st_size
+            ):
+                raise CompareError("baseline model path or size differs from the requested GGUF")
         pairs = paired(answers[0], answers[1])
         notes = run_notes(*(read_json(d / RUN_FILE) for d in dirs))
     except (CompareError, OSError, ValueError, KeyError) as exc:

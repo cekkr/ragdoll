@@ -2285,6 +2285,88 @@ code and settings between two runs. [`scripts/test_model.sh`](../scripts/test_mo
 the tests on both models with one checkout. The script it replaces mixed two versions of the
 planner, crashed after the v3 test and left the other two tests unrun.
 
+#### Follow-up checks on ROCm (2026-12-28)
+
+The five v3 query errors in the full export were three repeats and two invalid entity IDs.
+On the 500-question validation draw, 15 of the 20 missed planned MuSiQue answers had found
+every expected item. Finding an item during planning does not guarantee that the final prompt
+keeps it. The evaluation now reports `repeated_queries` per question and
+`refused_with_evidence`, the refusal rate among answerable questions whose **final prompt**
+contains all required citations. Questions with no required citations are excluded. Both
+metrics are diagnostic. The release gate and the published model are unchanged.
+
+**Prepare one export for both runs.** Start with the same `full-dataset` as above. The
+original ROCm SFT export predates source labels. Re-export it so the sampler can distinguish
+`synth:guided` from `synth` and `wordnet:guided`.
+
+```bash
+python -m ragdoll.finetune.sft configs/full-sft.toml --set name=fit-sft \
+  --set sft.fit_retrieved_answers=true
+```
+
+Only overlong, extra retrieval answers on train can change. Whole items are removed from
+the bottom of the ranking, preserving the record's citations and those in the answer, including
+parent procedures for cited steps. The exporter renders and counts again with the same GGUF.
+`sft.json` lists the original and new sizes in `fitted` and marks duplicates, which are skipped.
+If the required evidence and full completion still do not fit, the original stays in `left_out`.
+Replaying the two affected training records from `aaaa1a6b9c9a4d1b` with the reference tokenizer
+(`3885219b`) recovered both augmentations, from 3,800 to 3,478 tokens and 4,001 to 3,629.
+
+**Test the guided share at a fixed peak rate of 5e-5.** These checks do not save adapters.
+Use the same SFT directory and starting adapter for both runs. Remove `--check` to train.
+
+```bash
+python -m ragdoll.finetune.train configs/full-train.toml --check \
+  --set name=natural-train --set train.sft_run=fit-sft
+python -m ragdoll.finetune.train configs/full-train.toml --check \
+  --set name=quota-train --set train.sft_run=fit-sft \
+  --set train.batch_source=synth:guided --set train.source_examples=4
+```
+
+The second run reserves four of 16 examples per optimizer step for guided synthetic traces,
+close to the short adapter's 23.7%. The other 12 come from all remaining sources together.
+Each pool reshuffles independently when exhausted. The sampler requires explicit `max_steps`,
+enough examples for each part of a step and `mixed_batches = false`. It never changes the
+validation draw. Check `mix` for the resulting trade-off. Replaying the original 66,781 rows
+with their source labels recovered from the train records gave 3,600 guided examples instead
+of 1,291 and 3,180 MuSiQue examples instead of 3,790 at 900 steps. These are exposure counts.
+The effect on accuracy is unknown. The quota run reports `objective_losses` by source and
+objective while retaining the token-weighted mean for checkpoint selection.
+
+On the RX 7600 XT, `20261228T160823Z-verify-sft` used the full SFT settings with fitting
+enabled on the smaller adapter dataset `533d9626bb39576f` (5,805 train and 681 validation
+steps). `20261228T160939Z-verify-train` checked a 1-of-2 quota and a 10-step plan. The
+24 parity samples matched. Two check steps on the four longest examples took 107.8 s
+and peaked at 12.25 GiB of PyTorch memory. The GPU junction sensor reached 110°C during
+the check. Review cooling and the machine's thermal guard before a long run.
+
+**Compare validation answers before running the release gate.** With the venv active,
+use the exported candidate and the published model. Repeat with the matched control
+for claims about training.
+
+```bash
+scripts/test_model.sh "$candidate" "$published" --validation-only --name quota \
+  --set inference.fast_guided=true
+```
+
+This runs guided and WordNet validation and the 500-question validation draw. A ROCm
+smoke check with `--limit 1` completed all three comparisons on the full export and the
+published model. The script requires unique, identical (mode, record ID) pairs,
+checks their counts against both reports
+and checks the baseline path and size. Re-score if a file was replaced in place or the code
+changed. A path and size check cannot detect a same-size replacement. Use the normal script
+without `--validation-only` for the final gate. A limited run is a smoke check.
+
+With `fast_guided`, greedy guided planning first tries unconstrained generation with thinking
+off. Only a complete canonical reply within the grammar can pass. Anything else gets one
+grammar-constrained retry, which can increase latency. The planner still checks visibility,
+repetition and budgets. The option defaults off. On four validation questions from
+`guided-synth`, the full export produced identical text for all 24 plans and four answers.
+Summed request time fell from 196.292 s to 77.986 s, including retrieval and answering,
+excluding model load (`20261228T160236Z-guided-false`, `20261228T160554Z-guided-true`).
+These were single timing runs from a working copy based on `03481b6` without Git metadata
+on the server. They do not establish a general speedup or a change in answer quality.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, Go ≥ 1.24.4 for cheetah, cmake and a C++ compiler:

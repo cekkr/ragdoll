@@ -188,3 +188,24 @@ def test_bad_guided_fields(extra):
 
     with pytest.raises(PlanError):
         parse_plan(json.dumps({"action": "answer", **extra}))
+
+
+def test_canonical_guided_reply_accepts_only_a_complete_grammar_subset():
+    from ragdoll.planning import canonical_guided_reply
+
+    answer = format_plan(Plan("answer", note="Enough.", discard=("f1",)))
+    assert canonical_guided_reply(answer)
+    assert not canonical_guided_reply(answer + " more")
+    assert not canonical_guided_reply(format_plan(Plan("answer")))
+    for query, valid in (
+        ({"op": "search", "text": 'a "phrase"'}, True),
+        ({"op": "about", "entity": "e1", "relation": "object"}, True),
+        ({"op": "get", "ids": ["f1", "f2"]}, True),
+        ({"op": "get", "ids": ["bad id"]}, False),
+        ({"op": "about", "entity": "e1", "relation": "subject"}, False),
+        ({"op": "search", "text": "a\nb"}, False),
+        ({"op": "search", "text": "a", "limit": 1}, False),
+        ({"op": "get", "ids": []}, False),
+    ):
+        reply = format_plan(Plan("query", (query,), note="Look it up."))
+        assert canonical_guided_reply(reply) is valid

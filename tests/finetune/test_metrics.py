@@ -294,3 +294,15 @@ def test_equivalent_answers_are_reported_next_to_answer_correct(records):
     assert scored("125 state representatives", "The answer is 125 or 130.", many)[1] is False
     assert scored("125 state representatives", "The answer is 1250.", many)[1] is False
     assert scored("125 state representatives", "The answer is 125.")[1] is False
+
+
+def test_refusals_with_all_citations_are_separate_from_missing_context(records):
+    r = records["fact_qa.f-zorvex7-open"]
+    empty = ContextBundle.from_graph(r.context.graph, [])
+    assert (
+        score_answer(r, NOT_IN_CONTEXT, mode=RETRIEVED, context=empty).refused_with_evidence is None
+    )
+    assert score_answer(r, NOT_IN_CONTEXT, mode=WITH_CONTEXT).refused_with_evidence is True
+    assert score_answer(r, r.answer, mode=WITH_CONTEXT).refused_with_evidence is False
+    missing = records["unanswerable.f-zorvex7-open"]
+    assert score_answer(missing, NOT_IN_CONTEXT, mode=WITH_CONTEXT).refused_with_evidence is None

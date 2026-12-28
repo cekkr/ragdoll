@@ -20,7 +20,7 @@ from typing import Any, Self
 
 from ragdoll.backends.gpu import Placement, place
 from ragdoll.config import InferenceConfig
-from ragdoll.planning import GUIDED_PLAN_GRAMMAR, GUIDED_SYSTEM_PROMPT
+from ragdoll.planning import GUIDED_PLAN_GRAMMAR, GUIDED_SYSTEM_PROMPT, canonical_guided_reply
 
 #: GGUF ``general.architecture`` values this module has been verified with.
 #: Loading another architecture works but logs no guarantee; extend after testing.
@@ -281,9 +281,12 @@ class GGUFModel:
         """
         if enable_thinking is None:
             enable_thinking = self.config.enable_thinking
+        temperature = self.config.temperature if temperature is None else temperature
+        fast = False
         if messages and messages[0] == {"role": "system", "content": GUIDED_SYSTEM_PROMPT}:
             # Guided planning targets are JSON with thinking off. Answer generation
             # and the original planning protocol retain their configured behavior.
+            fast = self.config.fast_guided and temperature == 0 and grammar is None
             grammar = GUIDED_PLAN_GRAMMAR
         if grammar is not None:
             enable_thinking = False
@@ -293,20 +296,29 @@ class GGUFModel:
             raise ValueError(
                 f"prompt has {len(tokens)} tokens, context window is {self.context_length}"
             )
-        recorder = TokenLogprobs(len(tokens))
-        result = self._llm.create_completion(
-            prompt=tokens,
-            logits_processor=[recorder],
-            grammar=None
-            if grammar is None
-            else import_llama_cpp().LlamaGrammar.from_string(grammar, verbose=False),
-            max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
-            temperature=temperature if temperature is not None else self.config.temperature,
-            repeat_penalty=1.0,
-            stop=[self.eos_token] if self.eos_token else [],
-            seed=self.seed,
-        )
-        choice = result["choices"][0]
+        # A greedy model often chooses a legal token at every position. In that case
+        # there is no need to filter the entire vocabulary at every decoding step.
+        for constraint in (None, grammar) if fast else (grammar,):
+            recorder = TokenLogprobs(len(tokens))
+            result = self._llm.create_completion(
+                prompt=tokens,
+                logits_processor=[recorder],
+                grammar=None
+                if constraint is None
+                else import_llama_cpp().LlamaGrammar.from_string(constraint, verbose=False),
+                max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
+                temperature=temperature,
+                repeat_penalty=1.0,
+                stop=[self.eos_token] if self.eos_token else [],
+                seed=self.seed,
+            )
+            choice = result["choices"][0]
+            if (
+                not fast
+                or constraint is not None
+                or (choice["finish_reason"] == "stop" and canonical_guided_reply(choice["text"]))
+            ):
+                break
         raw = choice["text"]
         reasoning, answer = split_reasoning(raw, thinking=enable_thinking)
         # Stopped at the end of turn: that token was sampled after the last call.

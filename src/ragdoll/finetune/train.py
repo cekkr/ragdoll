@@ -30,6 +30,8 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
   checks, including warm starts. Recovery and ``--check`` never reset it.
 - ``mixed_batches`` interleaves each objective in proportion to its epoch
   count. By default the lowest token-average validation loss wins.
+  Alternatively, ``batch_source`` reserves ``source_examples`` per step for
+  one source and reports validation losses by source and objective.
   ``guarded_selection`` prioritizes generated graph accuracy and refusals,
   then preservation of graph losses, then relative loss across objectives.
 
@@ -204,10 +206,33 @@ def interleave(shuffled: list[Example]) -> list[Example]:
 
 
 def training_batches(
-    train: list[Example], accumulation: int, seed: int, *, mixed: bool = False
+    train: list[Example],
+    accumulation: int,
+    seed: int,
+    *,
+    mixed: bool = False,
+    batch_source: str | None = None,
+    source_examples: int = 0,
 ) -> Iterator[list[Example]]:
     """Seeded data order, carrying a partial batch into the next shuffle."""
     rng = random.Random(seed)
+    if batch_source is not None:
+        selected = [e for e in train if e.source == batch_source]
+        rest = [e for e in train if e.source != batch_source]
+        other = accumulation - source_examples
+        if not (0 < source_examples <= len(selected) and 0 < other <= len(rest)):
+            raise TrainError(
+                f"cannot fill a batch with {source_examples} from {batch_source!r} "
+                f"and {other} others: found {len(selected)} and {len(rest)}"
+            )
+        # Cycle the pools independently. A smaller source cannot force an early
+        # reshuffle of the rest, even when resuming midway through a permutation.
+        chosen = training_batches(selected, source_examples, seed)
+        others = training_batches(rest, other, seed + 1)
+        while True:
+            batch = next(chosen) + next(others)
+            rng.shuffle(batch)
+            yield batch
     remaining: list[Example] = []
     while True:
         if len(remaining) < accumulation:
@@ -226,13 +251,21 @@ def planned_mix(
     A long data set and a short run see only part of it. ``share`` is a source's part of the
     examples seen, ``available`` how many the data hold. ``coverage`` counts each example once.
     """
-    stream = training_batches(train, settings.grad_accumulation, seed, mixed=settings.mixed_batches)
+    stream = training_batches(
+        train,
+        settings.grad_accumulation,
+        seed,
+        mixed=settings.mixed_batches,
+        batch_source=settings.batch_source,
+        source_examples=settings.source_examples,
+    )
     examples = [e for batch in islice(stream, first, last) for e in batch]
     available = Counter(e.source for e in train)
     seen = Counter(e.source for e in examples)
     return {
         "steps": [first + 1, last],
         "examples": len(examples),
+        "tokens": sum(e.tokens for e in examples),
         "coverage": round(len({id(e) for e in examples}) / len(train), 4),
         "sources": {
             source: {
@@ -253,6 +286,8 @@ def recovery_rows(
     # Older training runs used uniform completion weights.
     prior["train"].setdefault("first_token_weight", 1.0)
     prior["train"].setdefault("mixed_batches", False)
+    prior["train"].setdefault("batch_source", None)
+    prior["train"].setdefault("source_examples", 0)
     prior["train"].setdefault("guarded_selection", False)
     prior["train"].setdefault("average_examples", False)
     prior["train"].setdefault("pass_tokens", 0)
@@ -708,15 +743,17 @@ def validation_losses(
     device: str,
     *,
     mixed: bool,
+    by_source: bool = False,
     pass_tokens: int = 0,
     seen: list[Seen] | None = None,
 ) -> tuple[float | None, dict[str, float]]:
     """Keep the original token average while reporting each objective in one pass."""
-    if not mixed:
+    if not mixed and not by_source:
         return evaluate_loss(model, examples, device, pass_tokens, seen), {}
     groups: dict[str, list[Example]] = defaultdict(list)
     for example in examples:
-        groups[example.objective].append(example)
+        key = f"{example.source}/{example.objective}" if by_source else example.objective
+        groups[key].append(example)
     losses = {}
     total = tokens = 0
     for name, group in groups.items():
@@ -921,7 +958,6 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         ok = all(math.isfinite(loss) for loss in losses)
         tokens = sum(e.tokens for e in longest)
         per_token = seconds / tokens
-        epoch_tokens = sum(e.tokens for e in train)
         write_json(
             run_dir / CHECK_REPORT,
             {
@@ -932,9 +968,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 "check_seconds": round(seconds, 1),
                 "peak_memory_bytes": peak_memory(device),
                 "steps_planned": total_steps,
-                "estimated_hours": round(
-                    per_token * epoch_tokens * total_steps / steps_per_epoch / 3600, 2
-                ),
+                "estimated_hours": round(per_token * common["mix"]["tokens"] / 3600, 2),
             },
         )
         return run_dir, ok
@@ -951,6 +985,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             validation,
             device,
             mixed=settings.mixed_batches,
+            by_source=settings.batch_source is not None,
             pass_tokens=settings.pass_tokens,
             seen=(seen := examples_log.watch()),
         )
@@ -1013,6 +1048,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     validation,
                     device,
                     mixed=settings.mixed_batches,
+                    by_source=settings.batch_source is not None,
                     pass_tokens=settings.pass_tokens,
                 )
                 if best is None or not math.isfinite(best):
@@ -1055,7 +1091,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if previous_rows and previous_rows[-1].get("stop_reason") == "validation_plateau":
         # A plateau ends the run for good; a time limit only ends that process.
         stop_reason = "validation_plateau"
-    stream = training_batches(train, accumulation, config.seed, mixed=settings.mixed_batches)
+    stream = training_batches(
+        train,
+        accumulation,
+        config.seed,
+        mixed=settings.mixed_batches,
+        batch_source=settings.batch_source,
+        source_examples=settings.source_examples,
+    )
     batches = islice(stream, resume_step, total_steps)
     if stop_reason == "validation_plateau":
         batches = iter(())
@@ -1098,6 +1141,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     validation,
                     device,
                     mixed=settings.mixed_batches,
+                    by_source=settings.batch_source is not None,
                     pass_tokens=settings.pass_tokens,
                     seen=(seen := examples_log.watch()),
                 )
