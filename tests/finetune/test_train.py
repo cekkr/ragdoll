@@ -493,9 +493,9 @@ def test_time_based_checkpoint_without_step_interval(setup, tmp_path, monkeypatc
     saved = []
     save = train.save_checkpoint
 
-    def record(path, state, device):
+    def record(path, state):
         saved.append(state["step"])
-        save(path, state, device)
+        save(path, state)
 
     monkeypatch.setattr(train, "save_checkpoint", record)
     _, ok = train.run(

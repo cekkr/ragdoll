@@ -728,6 +728,37 @@ in the ROCm run directory.
   pass also gave slightly different gradients (cosine 0.975, loss 0.3% lower)
   while repeating them one by one gave identical ones. The cause was not
   isolated.
+- **Free GPU memory saves recomputing (2026-12-29).** Gradient checkpointing runs
+  each layer's forward pass twice. The longest examples need that to fit, the
+  others much less. `[train] keep_activations` (on by default, CUDA and ROCm
+  only) measures at the start how many bytes a token takes in each layer. Before
+  each pass it then lets as many layers as fit in the free memory keep their
+  activations, cheapest first. It never changes training: the tests get
+  byte-identical adapters with and without it, dropout included.
+
+  - *Why:* on the RX 7600 XT a forward pass alone (validation) takes about 1.7 ms
+    per token and training 5.2–6.6 ms. On an M1 Pro, layers of the real size
+    trained in 27–31% less time without the second forward pass.
+  - *Memory:* about 650 KB per token in a linear-attention layer and 440 KB in a
+    full-attention one, 19 MB per token for all 32.
+  - *Expected gain, not measured yet:* on the 5,469-example adapter mix, about
+    12–14% less time per step on 16 GB, 20–23% on 24 GB and 26–29% on 48 GB.
+    Run `--check` first: `kept_activations` in `check.json` times one ordinary
+    step both ways (`seconds_recomputing`, `seconds_keeping`).
+  - `gpu_reserve_gib` (1.0) stays free for the display and other programs. Raise
+    it on a large card if checkpoint scoring should also find room on the GPU.
+  - If memory runs out anyway, the step starts again from the same random state
+    with half the memory, down to recomputing everything. `train.json` reports
+    `kept_share` and `out_of_memory_retries`. Both settings may change on
+    recovery. Turn it off with `--set train.keep_activations=false`.
+- **Checkpoints no longer stop the GPU (2026-12-29).** A rolling checkpoint held
+  up the RX 7600 XT for about 4 s, with the default of one every five steps about
+  2% of the time at 38 s a step. It is now copied to main memory (about 0.6 GB)
+  and written by a second thread while the next step trains. A crash during the
+  write leaves the previous checkpoint in place.
+- **Validation takes a large share.** It used 16% of the time in the adapter run
+  (681 examples every 60 steps, 800 s each) and 33% in the 1,000-example run (700
+  every 21 steps). `eval_every` and `validation_examples` set that cost.
 - **Linear-attention kernels.** Qwen3.5 interleaves 24 gated-delta-net (linear-attention) layers with 8 full-attention layers. Without the `flash-linear-attention` and `causal-conv1d` packages, transformers runs those layers with reference PyTorch code. That code is correct but much slower, and it prints a warning on load.
   - `flash-linear-attention` is Triton-based and may work on ROCm's Triton.
   - `causal-conv1d` is CUDA-only.
@@ -2537,7 +2568,7 @@ The longest step is 3,161 tokens; the median is 614 and p95 2,002. (`agentic-1k-
 .venv/bin/python -m ragdoll.finetune.train configs/agentic-1k-train.toml
 ```
 
-`--check` writes `check.json` without training. It loads the base, verifies tokenizer parity, lists the LoRA modules, and runs two optimizer steps on the longest examples. It reports their losses, peak GPU memory, seconds and an estimate of the full run's hours. If it fails on memory, use a GPU with more memory or try `load_in_4bit`. Do not shorten the data.
+`--check` writes `check.json` without training. It loads the base, verifies tokenizer parity, lists the LoRA modules, and runs two optimizer steps on the longest examples. On a GPU it also times one ordinary step with and without [kept activations](#hardware). It reports the losses, peak GPU memory, seconds and an estimate of the full run's hours. If it fails on memory, use a GPU with more memory or try `load_in_4bit`. Do not shorten the data.
 
 On a 16 GB ROCm GPU, use the same release and enable QLoRA for both commands. The first command checks the two longest examples with one example per optimizer step to get a memory and throughput measurement sooner. The second keeps the config's accumulation of 16 for training.
 

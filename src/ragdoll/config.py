@@ -840,6 +840,11 @@ class TrainConfig:
     weight_decay: float = 0.0
     max_grad_norm: float = 1.0
     gradient_checkpointing: bool = True
+    #: With ``gradient_checkpointing`` on a CUDA or ROCm GPU: keep the activations of as many
+    #: layers as fit in the free memory instead of recomputing them. Never changes training.
+    keep_activations: bool = True
+    #: GPU memory in GiB that kept activations leave free, for the display and other programs.
+    gpu_reserve_gib: float = 1.0
     #: ``auto`` (CUDA/ROCm, then MPS, then CPU), ``cuda``, ``mps`` or ``cpu``.
     device: str = "auto"
     #: Validation loss every N optimizer steps (0 = only at the end).
@@ -965,6 +970,10 @@ class TrainConfig:
             "train.cheetah_port must be in [1, 65535]",
         )
         _check(1 <= self.lora_r <= 512, "train.lora_r must be in 1..512")
+        _check(
+            0 <= self.gpu_reserve_gib < float("inf"),
+            "train.gpu_reserve_gib must be finite and >= 0",
+        )
         _check(self.lora_alpha > 0, "train.lora_alpha must be > 0")
         _check(0 <= self.lora_dropout < 1, "train.lora_dropout must be in [0, 1)")
         _check(0 < self.learning_rate < 1, "train.learning_rate must be in (0, 1)")

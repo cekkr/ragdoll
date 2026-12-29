@@ -22,7 +22,11 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
   Adapter weights are float32. The base uses BF16, or NF4 with BF16 compute
   when ``load_in_4bit`` is enabled.
 - AdamW, linear warmup then cosine decay, gradient clipping, gradient
-  checkpointing; examples are shuffled per epoch with the run seed.
+  checkpointing; examples are shuffled per epoch with the run seed. On a CUDA
+  or ROCm GPU, free memory keeps the activations of as many layers as fit
+  instead of recomputing them (``keep_activations``, ragdoll.finetune.activations).
+- Rolling checkpoints are copied to main memory and written by a second thread
+  while the next step trains.
 - Before training the base model's Hugging Face tokenizer is checked against
   the llama.cpp ids of ``sft.json``'s parity samples: a mismatch means the
   exported GGUF would tokenize differently than training did, so training stops.
@@ -45,7 +49,8 @@ also ``examples.jsonl`` (loss, reference reply and wrongly predicted tokens of
 every example) and readable ``transcripts/`` (ragdoll.finetune.transcript).
 ``--check`` writes ``check.json`` instead:
 LoRA modules, parameter counts, parity, peak memory and seconds for two
-optimizer steps on the longest examples, and an estimate of the full run.
+optimizer steps on the longest examples, the first planned step timed with and
+without kept activations, and an estimate of the full run.
 Both reports hold ``mix``: how much of the data the planned steps see, by source.
 Exit status: 0 done, 1 tokenizer mismatch, 2 config, data or model error.
 """
@@ -65,12 +70,13 @@ import sys
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import Any, Self
 
 from ragdoll import paths
 from ragdoll.config import (
@@ -84,6 +90,7 @@ from ragdoll.config import (
 from ragdoll.engine.cheetah import CheetahGraphStore, LocalCheetahServer
 from ragdoll.engine.store import GraphStoreError
 from ragdoll.finetune import selection
+from ragdoll.finetune.activations import Keeper, random_state, restore_random_state
 from ragdoll.finetune.feedback import Feedback
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
 from ragdoll.finetune.transcript import EXAMPLES_FILE, ExampleLog, Seen
@@ -253,6 +260,20 @@ def training_batches(
         yield batch
 
 
+def planned_batches(
+    train: list[Example], settings: TrainConfig, seed: int
+) -> Iterator[list[Example]]:
+    """:func:`training_batches` as ``[train]`` sets them."""
+    return training_batches(
+        train,
+        settings.grad_accumulation,
+        seed,
+        mixed=settings.mixed_batches,
+        batch_source=settings.batch_source,
+        source_examples=settings.source_examples,
+    )
+
+
 def planned_mix(
     train: list[Example], settings: TrainConfig, seed: int, first: int, last: int
 ) -> dict[str, Any]:
@@ -261,14 +282,7 @@ def planned_mix(
     A long data set and a short run see only part of it. ``share`` is a source's part of the
     examples seen, ``available`` how many the data hold. ``coverage`` counts each example once.
     """
-    stream = training_batches(
-        train,
-        settings.grad_accumulation,
-        seed,
-        mixed=settings.mixed_batches,
-        batch_source=settings.batch_source,
-        source_examples=settings.source_examples,
-    )
+    stream = planned_batches(train, settings, seed)
     examples = [e for batch in islice(stream, first, last) for e in batch]
     available = Counter(e.source for e in train)
     seen = Counter(e.source for e in examples)
@@ -317,6 +331,8 @@ def recovery_rows(
         "max_hours",
         "transcript_every",
         "keep_adapters",
+        "keep_activations",
+        "gpu_reserve_gib",
     }
     if train_settings["resume_new_data"]:
         recovery_settings |= {"sft_dir", "sft_run"}
@@ -390,17 +406,26 @@ def adapter_weights(model: Any) -> dict[str, Any]:
     }
 
 
-def save_checkpoint(path: Path, state: dict[str, Any], device: str) -> None:
+def cpu_copy(value: Any) -> Any:
+    """``value`` with every tensor in it copied to main memory."""
+    import torch
+
+    if isinstance(value, torch.Tensor):
+        return value.detach().to(device="cpu", copy=True)
+    if isinstance(value, dict):
+        return {key: cpu_copy(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return type(value)(cpu_copy(item) for item in value)
+    return value
+
+
+def save_checkpoint(path: Path, state: dict[str, Any]) -> None:
     """Publish a complete checkpoint while keeping the previous one readable."""
     import torch
 
-    backend = getattr(torch, device)
-    random_state = {"cpu": torch.get_rng_state()}
-    if device != "cpu":
-        random_state[device] = backend.get_rng_state()
     temporary = path.with_suffix(".tmp")
     with temporary.open("wb") as stream:
-        torch.save({**state, "rng": random_state}, stream)
+        torch.save(state, stream)
         stream.flush()
         os.fsync(stream.fileno())
     temporary.replace(path)
@@ -409,6 +434,38 @@ def save_checkpoint(path: Path, state: dict[str, Any], device: str) -> None:
         os.fsync(parent)
     finally:
         os.close(parent)
+
+
+class CheckpointWriter:
+    """Writes one checkpoint at a time on its own thread, so the GPU does not wait for the disk.
+
+    Leaving the context waits for the last one. A failed write stops the training at
+    the next save or at the end.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="checkpoint")
+        self._pending: Future[None] | None = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: object, *_: object) -> None:
+        self._pool.shutdown(wait=True)
+        if kind is None:
+            self.wait()
+
+    def wait(self) -> None:
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            pending.result()
+
+    def save(self, state: dict[str, Any], device: str, *, ready: dict[str, Any]) -> None:
+        """``state`` is copied before this returns; ``ready`` must never change afterwards."""
+        self.wait()
+        snapshot = {**ready, **cpu_copy(state), "rng": random_state(device)}
+        self._pending = self._pool.submit(save_checkpoint, self.path, snapshot)
 
 
 def parity_problems(tokenizer: Any, samples: Sequence[dict[str, Any]]) -> list[str]:
@@ -725,8 +782,13 @@ def optimizer_step(
     settings: TrainConfig,
     device: str,
     seen: list[Seen] | None = None,
+    keeper: Keeper | None = None,
 ) -> float:
-    """One optimizer step over ``batch``; returns its weighted token-average loss."""
+    """One optimizer step over ``batch``; returns its weighted token-average loss.
+
+    ``keeper`` chooses the layers each pass recomputes. If that runs out of memory,
+    the step starts again with less of it.
+    """
     import torch
 
     weight = settings.first_token_weight
@@ -735,15 +797,44 @@ def optimizer_step(
         return len(example.completion_ids) + weight - 1
 
     normalizer = sum(e.loss_scale * (1 if settings.average_examples else mass(e)) for e in batch)
-    total = 0.0
-    for group in passes(batch, settings.pass_tokens):
-        denominators = [
-            normalizer * (mass(e) if settings.average_examples else 1) / e.loss_scale for e in group
-        ]
-        losses = group_losses(model, group, device, first_token_weight=weight, seen=seen)
-        loss = (losses / torch.tensor(denominators, device=device)).sum()
-        loss.backward()
-        total += float(loss.detach())
+
+    def accumulate() -> float:
+        total = 0.0
+        for group in passes(batch, settings.pass_tokens):
+            if keeper is not None:
+                width = max(e.tokens for e in group)
+                keeper.prepare(len(group) * width, sum(len(e.completion_ids) + 1 for e in group))
+            denominators = [
+                normalizer * (mass(e) if settings.average_examples else 1) / e.loss_scale
+                for e in group
+            ]
+            losses = group_losses(model, group, device, first_token_weight=weight, seen=seen)
+            loss = (losses / torch.tensor(denominators, device=device)).sum()
+            loss.backward()
+            total += float(loss.detach())
+        return total
+
+    if keeper is None:
+        total = accumulate()
+    else:
+        before = random_state(device)
+        first = len(seen) if seen is not None else 0
+        while True:
+            keeper.start_step(optimizer)
+            try:
+                total = accumulate()
+                break
+            except torch.OutOfMemoryError:
+                if not keeper.back_off():
+                    raise
+            # Outside the handler: its traceback would keep the activations alive.
+            optimizer.zero_grad(set_to_none=True)
+            if seen is not None:
+                del seen[first:]
+            if device == "cuda":
+                torch.cuda.empty_cache()
+            restore_random_state(before)
+            print(f"out of GPU memory: repeating the step, keeping {keeper.share:.0%}", flush=True)
     torch.nn.utils.clip_grad_norm_(
         [p for p in model.parameters() if p.requires_grad], settings.max_grad_norm
     )
@@ -987,6 +1078,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         last_epoch=resume_step - 1,
     )
     model.train()
+    keeper = None
+    if settings.gradient_checkpointing and settings.keep_activations:
+        keeper = Keeper.create(model, device, settings.gpu_reserve_gib)
 
     if check:
         longest = sorted(train, key=lambda e: e.tokens, reverse=True)[: 2 * accumulation]
@@ -995,7 +1089,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         timed = time.time()
         losses = [
             optimizer_step(
-                model, longest[i : i + accumulation], optimizer, scheduler, settings, device
+                model,
+                longest[i : i + accumulation],
+                optimizer,
+                scheduler,
+                settings,
+                device,
+                None,
+                keeper,
             )
             for i in range(0, len(longest), accumulation)
         ]
@@ -1003,6 +1104,21 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         ok = all(math.isfinite(loss) for loss in losses)
         tokens = sum(e.tokens for e in longest)
         per_token = seconds / tokens
+        kept = None
+        if keeper is not None:
+            # The longest examples keep the least. Time an ordinary step both ways.
+            batch = next(planned_batches(train, settings, config.seed))
+            kept = {"longest": keeper.summary(), "batch_tokens": sum(e.tokens for e in batch)}
+            keeper.kept = keeper.seen = 0
+            for name, limit in (("seconds_recomputing", 0.0), ("seconds_keeping", keeper.share)):
+                keeper.share = limit
+                timed = time.time()
+                optimizer_step(model, batch, optimizer, scheduler, settings, device, None, keeper)
+                kept[name] = round(time.time() - timed, 2)
+                if not limit:
+                    keeper.kept = keeper.seen = 0
+            kept["batch"] = keeper.summary()
+            per_token = kept["seconds_keeping"] / kept["batch_tokens"]
         write_json(
             run_dir / CHECK_REPORT,
             {
@@ -1012,6 +1128,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 "check_tokens": tokens,
                 "check_seconds": round(seconds, 1),
                 "peak_memory_bytes": peak_memory(device),
+                "kept_activations": kept,
                 "steps_planned": total_steps,
                 "estimated_hours": round(per_token * common["mix"]["tokens"] / 3600, 2),
             },
@@ -1172,14 +1289,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     if previous_rows and previous_rows[-1].get("stop_reason") == "validation_plateau":
         # A plateau ends the run for good; a time limit only ends that process.
         stop_reason = "validation_plateau"
-    stream = training_batches(
-        train,
-        accumulation,
-        config.seed,
-        mixed=settings.mixed_batches,
-        batch_source=settings.batch_source,
-        source_examples=settings.source_examples,
-    )
+    stream = planned_batches(train, settings, config.seed)
     batches = islice(stream, resume_step, total_steps)
     if stop_reason == "validation_plateau":
         batches = iter(())
@@ -1193,11 +1303,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 )
             )
         log = stack.enter_context((run_dir / TRAIN_LOG).open("w", encoding="utf-8"))
+        writer = stack.enter_context(CheckpointWriter(run_dir / CHECKPOINT))
         for row in previous_rows:
             log.write(json.dumps(row) + "\n")
         for step, batch in enumerate(batches, start=resume_step + 1):
             seen = examples_log.watch()
-            loss = optimizer_step(model, batch, optimizer, scheduler, settings, device, seen)
+            loss = optimizer_step(
+                model, batch, optimizer, scheduler, settings, device, seen, keeper
+            )
             examples_log.training(step, seen)
             if not math.isfinite(loss):
                 raise TrainError(f"non-finite training loss at step {step}")
@@ -1296,20 +1409,21 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 or next_is_validation
             ):
                 os.fsync(log.fileno())
-                save_checkpoint(
-                    run_dir / CHECKPOINT,
+                writer.save(
                     {
                         "step": step,
                         "identity": identity,
                         "initial": initial,
                         "feedback_weights": feedback.weights if feedback else None,
-                        "adapter": best_weights if step == best_step else adapter_weights(model),
-                        "best_adapter": best_weights,
                         "optimizer": optimizer.state_dict(),
                         "scheduler": scheduler.state_dict(),
                         "lr_decay": decay,
                     },
                     device,
+                    ready={
+                        "adapter": best_weights if step == best_step else adapter_weights(model),
+                        "best_adapter": best_weights,
+                    },
                 )
                 if interval_due:
                     next_checkpoint += (int((now - next_checkpoint) // checkpoint_interval) + 1) * (
@@ -1336,6 +1450,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             "best_step": best_step,
             "validation_history": history,
             "peak_memory_bytes": peak_memory(device),
+            "kept_activations": keeper.summary() if keeper is not None else None,
             "seconds": round(time.time() - started, 1),
             "adapter": ADAPTER_DIR,
             "chat_template_file": str(sft_dir / "chat_template.jinja"),
