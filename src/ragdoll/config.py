@@ -651,6 +651,8 @@ class CurateConfig:
     expand: ExpandConfig | None = None
     #: Several pools added one after the other (``[[curate.parts]]``, each like ``expand``).
     parts: tuple[ExpandConfig, ...] = ()
+    #: Add matched guided stop, lookup and missing-evidence cases from training chains.
+    guided_readiness: bool = False
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -667,9 +669,13 @@ class CurateConfig:
             or self.worlds is not None
         )
         _check(
-            has_edits or self.expand is not None or bool(self.parts),
+            has_edits or self.expand is not None or bool(self.parts) or self.guided_readiness,
             "curate: set patches, render_run, teacher_run, synth_run, select, worlds, expand "
-            "or parts",
+            "parts or guided_readiness",
+        )
+        _check(
+            not self.guided_readiness or not (has_edits or self.expand or self.parts),
+            "curate.guided_readiness runs on its own to preserve the base splits",
         )
         _check(
             not (has_edits and (self.expand is not None or self.parts)),
@@ -865,6 +871,8 @@ class TrainConfig:
     evaluate_before: bool = False
     #: Multiply the first completion token's contribution during training only.
     first_token_weight: float = 1.0
+    #: Weight the first token distinguishing query from answer on planning steps.
+    plan_action_weight: float = 1.0
     #: Spread examples for each SFT objective across the epoch.
     mixed_batches: bool = False
     #: Reserve this many rows of each optimizer step for one SFT source.
@@ -963,6 +971,7 @@ class TrainConfig:
                 "and full validation without loss-based early stopping",
             )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
+        _check(1 <= self.plan_action_weight <= 32, "train.plan_action_weight must be in [1, 32]")
         _check(self.transcript_every >= 0, "train.transcript_every must be >= 0")
         _check(0 <= self.pass_tokens <= 65536, "train.pass_tokens must be in [0, 65536]")
         _check(
@@ -1379,8 +1388,11 @@ class PlanningConfig:
     direction_fallback: bool = True
     #: Version 2 planning with retrieval notes and request-local context pruning.
     guided: bool = False
+    #: End guided inference when one explicit factual path is already visible.
+    stop_on_path: bool = False
 
     def __post_init__(self) -> None:
+        _check(not self.stop_on_path or self.guided, "planning.stop_on_path requires guided")
         _check(
             0 <= self.max_rounds <= MAX_PLANNING_ROUNDS,
             f"planning.max_rounds must be in [0, {MAX_PLANNING_ROUNDS}]",

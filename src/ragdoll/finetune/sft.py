@@ -124,6 +124,18 @@ def tokenize_step(step: dict[str, Any], tokenizer: Tokenizer) -> StepIds:
     return StepIds(prompt, completion, prompt_ids, completion_ids)
 
 
+def plan_action_index(ids: StepIds, tokenizer: Tokenizer) -> int:
+    """First differing completion token when only the canonical action is swapped."""
+    alternate = ids.completion.replace('"action": "query"', '"action": "answer"', 1)
+    if alternate == ids.completion:
+        alternate = ids.completion.replace('"action": "answer"', '"action": "query"', 1)
+    other = tokenizer.tokenize(alternate)
+    for index, (left, right) in enumerate(zip(ids.completion_ids, other, strict=False)):
+        if left != right:
+            return index
+    raise ValueError("tokenizer cannot distinguish the two plan actions")
+
+
 def retrieved_answer(
     record: Record,
     settings: RetrievalConfig,
@@ -379,6 +391,11 @@ def export_steps(
                     "source": step_source(record),
                     "prompt_ids": ids.prompt_ids,
                     "completion_ids": ids.completion_ids,
+                    **(
+                        {"action_index": plan_action_index(ids, tokenizer)}
+                        if step["kind"] == "plan"
+                        else {}
+                    ),
                 }
             )
             sources.setdefault(record.split, Counter())[step_source(record)] += 1

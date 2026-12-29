@@ -95,6 +95,8 @@ class Retrieval:
 
     #: Sibling items excluded when the complete question resolved to one path.
     pruned: tuple[str, ...] = ()
+    #: Packed facts that completed an explicit path without another model call.
+    ready_path: tuple[str, ...] = ()
 
     @property
     def items(self) -> tuple[str, ...]:
@@ -106,6 +108,7 @@ class Retrieval:
             "items": list(self.items),
             "skipped": list(self.skipped),
             "pruned": list(self.pruned),
+            **({"ready_path": list(self.ready_path)} if self.ready_path else {}),
             "context_tokens": self.context_tokens,
             "ranked": [r.to_dict() for r in self.ranked],
             "trace": list(self.trace),

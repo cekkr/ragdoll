@@ -101,3 +101,37 @@ def test_refused_requests(run, tmp_path, capsys):
     config.write_text(EVAL.format(split="test"))
     assert samples.main([str(config), str(predictions), *out]) == 2
     assert "test split are refused" in capsys.readouterr().err
+
+
+def test_completed_path_has_answer_prompt_without_a_model_plan(run):
+    from dataclasses import replace
+
+    from ragdoll.dataset_files import load_dataset, resolve_dataset
+
+    config = load_run_config(run[0], ["planning.guided=true", "planning.stop_on_path=true"])
+    records = load_dataset(resolve_dataset(config.eval), "validation")[1]
+    record = next(
+        r for r in records if r.trace and r.trace.pattern == "known" and len(r.citations) == 1
+    )
+    graph = record.trace.graph
+    fact = graph.node(record.citations[0])
+    record = replace(
+        record, question=f"What is the {fact.predicate} of {graph.entity(fact.subject).name}?"
+    )
+
+    def answer(messages):
+        assert "Queries already run" not in messages[-1]["content"]
+        return Completion(record.answer, None, record.answer, "", 1, 1, "stop")
+
+    rows = []
+    planner = evaluate.trace_planner(answer, config.retrieval, config.planning)
+    evaluate.evaluate_records(
+        [record], ["planned"], answer, plan=planner, on_prediction=rows.append
+    )
+    row = rows[0]
+    assert row["ready_path"] == list(record.citations)
+    assert row["score"]["first_action_correct"] and row["planning_rounds"] == 0
+    sample = samples.replay(record, row, config)
+    rendered = samples.render([sample], max_rounds=5, facts=[])
+    assert "visible facts completed the path" in rendered
+    assert "Planning prompt, round 1" not in rendered

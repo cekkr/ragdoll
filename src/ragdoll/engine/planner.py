@@ -48,6 +48,7 @@ from typing import Any
 from ragdoll.backends.gguf import Completion
 from ragdoll.config import PlanningConfig
 from ragdoll.context import ContextBundle, extract_citations
+from ragdoll.engine.focus import visible_path
 from ragdoll.engine.query import (
     MAX_TERMS,
     About,
@@ -109,8 +110,19 @@ class Planner:
         discarded: dict[str, None] = {}
         stalled = False
         guided = self.settings.guided
+        ready_path: tuple[str, ...] = ()
 
         for number in range(1, self.settings.max_rounds + 1):
+            support: tuple[str, ...] = ()
+            if self.settings.stop_on_path and not skipped:
+                support, complete = visible_path(question, bundle, self.retriever.settings)
+                if complete:
+                    focused, omitted, size = self.retriever.pack(list(support))
+                    if not omitted:
+                        ready_path = support
+                        pruned = (*pruned, *(i for i in bundle.items if i not in support))
+                        bundle, tokens = focused, size
+                        break
             listed = self._entities(bundle, found_entities)
             listed_ids = {e.id for e in listed}
             messages = build_planning_messages(
@@ -149,7 +161,11 @@ class Planner:
             record["plan"] = plan.to_dict()
             before = set(bundle.items)
             relied_on = _relied_on(plan, bundle)
-            discard = [i for i in plan.discard if i in before and i not in relied_on]
+            if protected := [i for i in plan.discard if i in support]:
+                record["protected"] = protected
+            discard = [
+                i for i in plan.discard if i in before and i not in relied_on and i not in support
+            ]
             for reason, ignored in (
                 ("outside the context", set(plan.discard) - before),
                 ("the reply relies on it", relied_on.intersection(plan.discard)),
@@ -232,6 +248,7 @@ class Planner:
             bundle=bundle,
             ranked=tuple(ranked),
             pruned=pruned,
+            ready_path=ready_path,
             skipped=skipped,
             context_tokens=tokens,
             trace=tuple(r.to_dict() for r in runner.trace),

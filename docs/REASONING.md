@@ -152,6 +152,56 @@ request budget covers both attempts and subsequent model planning.
 Keep `top_k` and `token_budget` large enough for the full path. The default
 engine keeps broad retrieval with one hop and no learned words.
 
+### Deciding when to stop
+
+With `[planning] guided = true` and `stop_on_path = true`, the planner checks
+the packed facts before each planning call. It uses the same question parser
+as focused retrieval. It follows at most five explicit links, including
+the final attribute, and checks direction and any requested entity types.
+For a question asking for a device's maker's founding year, the maker
+link stays visible even if a plan tries to discard it while asking about
+the maker. The round records this under `protected`. Once the founding year
+is visible, the engine passes the ordered facts to the normal answer prompt
+and records their IDs in `ready_path`. It can do this with zero model planning
+rounds. The answer model still has to write and cite its answer.
+
+This check sees only the current context. It cannot rule out a competing
+fact elsewhere in the graph. A missing value leaves the next lookup to the
+model. An ambiguous path, a mixed document and fact context, translation,
+or items that did not fit the token budget disable the shortcut. No extra
+query is issued. This option defaults off. Keep it off to measure the
+model's own stop decisions. Training replay always keeps those decisions.
+
+Try the complete path with the reference GGUF and a private cheetah server.
+
+```bash
+python -m ragdoll.engine.answer configs/toy-engine.toml \
+  'What is the founding year of the manufacturer of Zorvex-7 relief valve?' \
+  --set engine.store=cheetah --set retrieval.focus=true --set retrieval.hops=2 \
+  --set planning.guided=true --set planning.stop_on_path=true --json
+```
+
+The initial retrieval asks cheetah for the links. In the local smoke run,
+`retrieval.ready_path` listed `f-zorvex7-maker` and `f-kaltra-founded`.
+The answer cited both facts and gave 1987 with zero model planning rounds.
+
+The [readiness recipe](FINETUNE.md#guided-readiness) reuses the train
+split's guided synthetic chains. Each group keeps its original trace and
+adds three views with the same question and interleaved distractors.
+
+| View | First context | Expected behavior |
+| --- | --- | --- |
+| `evidence_ready` | All links and the requested value | Retire distractors and answer immediately. |
+| `evidence_query` | All links except the value | Query the final subject, keep the links and cite the complete path. |
+| `evidence_missing` | Identical to the query view | Make the same lookup, then report the gap and cite the supported prefix. |
+
+Only the last view removes the value fact from the graph. The unresolved
+pair has identical planning input and target until the lookup returns.
+The new records use the original leakage group and licence. The parent
+record, seed and view are recorded in provenance. No additional teacher
+call is needed. Curation writes a new dataset and leaves both held-out
+splits unchanged.
+
 ### WordNet and learned words
 
 "Qual è il peso di …" and "What is the weight of …" should find the same fact. That is the

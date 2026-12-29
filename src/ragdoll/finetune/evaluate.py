@@ -225,7 +225,9 @@ def evaluate_records(
                 score = dataclasses.replace(score, **code_fields)
             if mode == PLANNED:
                 assert retrieval is not None
-                score = dataclasses.replace(score, **score_plan(record, retrieval.rounds))
+                score = dataclasses.replace(
+                    score, **score_plan(record, retrieval.rounds, ready=bool(retrieval.ready_path))
+                )
             rows.append((mode, group, score))
             if mode == WITH_CONTEXT and record.provenance.generator == "ragdoll.dataset.histories":
                 histories.append((record, answer, score))
@@ -256,6 +258,9 @@ def evaluate_records(
                 if retrieval is not None:
                     prediction["context_tokens"] = retrieval.context_tokens
                     prediction["planning_rounds"] = len(retrieval.rounds)
+                    if retrieval.ready_path:
+                        prediction["ready_path"] = list(retrieval.ready_path)
+                        prediction["pruned"] = list(retrieval.pruned)
                     if retrieval.rounds:
                         prediction["rounds"] = list(retrieval.rounds)
                     discarded = [i for r in retrieval.rounds for i in r["discarded"]]

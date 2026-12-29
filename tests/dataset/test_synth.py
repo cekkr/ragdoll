@@ -365,3 +365,64 @@ def test_train_depth_cycle_preserves_held_out_schedule():
         == "train"
     ]
     assert len(train) > 10 and train == list(itertools.islice(itertools.cycle(cycle), len(train)))
+
+
+def test_readiness_curates_only_train_and_replays_every_decision(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from ragdoll.dataset.curate import curate
+    from ragdoll.records import split_path
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    planning = PlanningConfig(guided=True, max_rounds=7, stop_on_path=True)
+    base, ok = synth.run(
+        replace(config(worlds_count=25, min_hops=1, max_hops=5), planning=planning),
+        chat=standin,
+    )
+    assert ok
+    child, ok = curate(
+        run_config_from_dict(
+            {
+                "kind": "dataset",
+                "name": "readiness",
+                "curate": {
+                    "base_dir": str(base),
+                    "guided_readiness": True,
+                    "allowed_licences": ["Apache-2.0"],
+                },
+            }
+        )
+    )
+    assert ok
+    for split in ("validation", "test"):
+        assert split_path(child, split).read_bytes() == split_path(base, split).read_bytes()
+    originals = {r.id: r for r in load_dataset(base, "train")[1]}
+    rows = {r.id: r for r in load_dataset(child, "train")[1]}
+    depths = set()
+    for r in rows.values():
+        if r.id in originals:
+            assert r == originals[r.id]
+            continue
+        parent = originals[r.provenance.params["parent"]]
+        assert r.group == parent.group and r.provenance.lineage[-1]["op"] == "add"
+        replay = replay_record(r, RetrievalConfig(token_budget=4096), planning)
+        assert replay.ok, replay.problems
+        assert set(replay.final_items) == set(r.citations)
+        if r.trace.pattern != "evidence_ready":
+            continue
+        depths.add(len(r.citations))
+        query = rows[parent.id + ".evidence_query"]
+        missing = rows[parent.id + ".evidence_missing"]
+        assert query.context == missing.context
+        assert set(r.context.items) - set(query.context.items) == {r.citations[-1]}
+        assert r.citations[-1] not in missing.trace.graph
+        assert not missing.answerable and missing.answer.startswith(NOT_IN_CONTEXT)
+        assert len(replay.rounds) == 1 and replay.rounds[0]["plan"]["action"] == "answer"
+        a, b = [
+            replay_record(x, RetrievalConfig(token_budget=4096), planning) for x in (query, missing)
+        ]
+        assert len(a.rounds) == len(b.rounds) == 2
+        assert a.steps[0] == b.steps[0]
+        assert a.rounds[0]["queries"][0]["query"]["op"] == "about"
+        assert a.steps[1]["target"] != b.steps[1]["target"]
+    assert depths == {1, 2, 3, 4, 5}

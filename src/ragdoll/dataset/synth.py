@@ -75,6 +75,7 @@ from typing import Any
 from ragdoll.backends.gguf import BackendUnavailableError, Completion, GGUFModel, ModelLoadError
 from ragdoll.config import (
     ConfigError,
+    PlanningConfig,
     RunConfig,
     SynthConfig,
     WorldsConfig,
@@ -501,6 +502,7 @@ def guided_rounds(
     found: list[str] = []
     rounds: list[TraceRound] = []
     support = {f.id for f in chain.facts}
+    supplied = support.intersection(first)
 
     def lookup(query: About) -> tuple[str, ...]:
         ids, cut = reference_ids(kg, dataclasses.replace(query, limit=max_facts))
@@ -513,8 +515,10 @@ def guided_rounds(
         if len(note) > MAX_NOTE_CHARS or not note.isprintable():
             raise _Skip("note")
         reply: dict[str, Any] = {"action": "answer" if query is None else "query", "note": note}
-        # Keep the initial anchor through exploration. Only prune after observing results.
-        discard = [i for i in visible if i not in support][:MAX_DISCARD] if rounds else []
+        # Keep the anchor until at least one path fact or a lookup is available.
+        discard = (
+            [i for i in visible if i not in support][:MAX_DISCARD] if rounds or supplied else []
+        )
         if discard:
             reply["discard"] = discard
             visible[:] = [i for i in visible if i not in discard]
@@ -541,6 +545,8 @@ def guided_rounds(
 
     for index, entity in enumerate(chain.entities):
         name = kg.entity(entity).name
+        if chain.facts[index].id in supplied:
+            continue
         final = index == len(chain.entities) - 1
         direction = "subject" if final else chain.directions[index]
         if index == 0:
@@ -591,6 +597,95 @@ def guided_rounds(
             f"[{chain.answer.id}] supplies the requested attribute for {name}. The chain is complete."
         )
     return rounds, found
+
+
+def readiness_variants(record: Record, seed: int, planning: PlanningConfig) -> Iterator[Record]:
+    """Three views of a plain guided train chain, using only its original trace graph.
+
+    The unresolved twins have identical prompts and targets through the last lookup.
+    Remove the value from the graph itself for the negative, so a retry cannot find it.
+    """
+    trace = record.trace
+    params = record.provenance.params
+    if (
+        record.split != "train"
+        or record.provenance.generator != GENERATOR
+        or trace is None
+        or trace.planning_format != PLANNING_FORMAT_VERSION
+        or trace.pattern not in ("chain", "inverse")
+        or params.get("variant") != "plain"
+        or not record.answerable
+    ):
+        return
+    assert record.context is not None
+    graph = trace.graph
+    chain = chain_of(graph, record.citations, params["directions"])
+    value = chain.answer
+    if value.value is None or any(
+        f.id != value.id and f.subject == value.subject and f.predicate == value.predicate
+        for f in graph.facts
+    ):
+        return
+    # Interleave the evidence with same-attribute distractors. Removing one item
+    # preserves the order of every other item across the three views.
+    items = list(dict.fromkeys((*record.context.items, *record.citations)))
+    random.Random(f"{seed}:readiness:{record.id}").shuffle(items)
+    partial = [i for i in items if i != value.id]
+    if tuple(partial) == record.context.items:
+        # A direct question already starts one fact short. Do not copy its prompt.
+        if len(partial) < 2:
+            return
+        left, right = items.index(partial[0]), items.index(partial[1])
+        items[left], items[right] = items[right], items[left]
+        partial[0], partial[1] = partial[1], partial[0]
+    missing = dataclasses.replace(graph, facts=tuple(f for f in graph.facts if f.id != value.id))
+    for pattern, kg, first in (
+        ("evidence_ready", graph, items),
+        ("evidence_query", graph, partial),
+        ("evidence_missing", missing, partial),
+    ):
+        absent = pattern == "evidence_missing"
+        try:
+            rounds, _ = guided_rounds(
+                kg,
+                chain,
+                first,
+                planning.query_limit,
+                absent,
+                record.question,
+                planning.direction_fallback,
+                params["steps"],
+            )
+        except _Skip as exc:
+            raise ConfigError(f"{record.id}: cannot build {pattern}: {exc}") from exc
+        details = dict(params, readiness=pattern, parent=record.id, readiness_seed=seed)
+        answer = record.answer
+        if absent:
+            answer = missing_answer(kg, chain)
+            details.update(variant="absent", answer_writer="template")
+            if params["source"] == "kqapro":
+                details["real_answer"] = [value.value]
+        yield dataclasses.replace(
+            record,
+            id=f"{record.id}.{pattern}",
+            context=ContextBundle.from_graph(kg, first),
+            trace=dataclasses.replace(trace, graph=kg, pattern=pattern, rounds=tuple(rounds)),
+            answer=answer,
+            answerable=not absent,
+            citations=record.citations[:-1] if absent else record.citations,
+            answer_keys=() if absent else record.answer_keys,
+            provenance=dataclasses.replace(record.provenance, params=details),
+        )
+
+
+def missing_answer(kg: KnowledgeGraph, chain: Chain) -> str:
+    """Report the supported prefix and name the missing attribute without giving its value."""
+    parts = [NOT_IN_CONTEXT]
+    if len(chain.facts) > 1:
+        parts.append(template_answer(kg, chain.facts[:-1]))
+    subject = kg.entity(chain.answer.subject).name
+    parts.append(f"No fact gives the {chain.answer.predicate} of {subject}.")
+    return " ".join(parts)
 
 
 def first_context(
@@ -1366,13 +1461,7 @@ class Synthesizer:
         """Answer text, answer keys, answerable and citations of one variant."""
         ids = [f.id for f in chain.facts]
         if variant.value is None:
-            names = {e.id: e.name for e in variant.kg.entities}
-            parts = [NOT_IN_CONTEXT]
-            if len(chain.facts) > 1:
-                parts.append(template_answer(variant.kg, chain.facts[:-1]))
-            subject = names[chain.answer.subject]
-            parts.append(f"No fact gives the {chain.answer.predicate} of {subject}.")
-            return " ".join(parts), (), False, ids[:-1]
+            return missing_answer(variant.kg, chain), (), False, ids[:-1]
         if variant.name == "plain":
             return answer, (str(variant.value),), True, ids
         real = str(chain.answer.value)

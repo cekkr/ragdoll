@@ -2398,6 +2398,96 @@ excluding model load (`20261228T160236Z-guided-false`, `20261228T160554Z-guided-
 These were single timing runs from a working copy based on `03481b6` without Git metadata
 on the server. They do not establish a general speedup or a change in answer quality.
 
+## Guided readiness
+
+### Checkpoint diagnostic on 2026-12-29
+
+The active ROCm run `20261229T101358Z-quota-2000-train` at `3f83851` had
+selected step 1,050 (validation loss 0.029654). Its saved step and best
+adapter matched byte for byte. The optimizer continued on ROCm during
+this check. Local inference used the F16 LoRA on the reference GGUF
+(`3885219b`, llama.cpp converter `62e9a6c5`) on Metal with a private cheetah
+server. Both runs used greedy guided plans with `fast_guided`, seven rounds,
+a 4,096-token window and a 256-token generation cap.
+
+These were ten diagnostic cases from six fictional validation questions
+in dataset `aaaa1a6b9c9a4d1b`. In file order, take the first answerable
+guided synth chain at each of depths 1, 2, 3 and 5. Append its supporting
+facts to the original distractors for one trial, then omit the final fact
+from that context for another. Leave the graph intact. Also run the
+first absent guided synth trace at depths 2 and 3 from its original context.
+The planner gets the question and the resulting context, with the trace
+graph loaded into cheetah. Only the diagnostic setup uses the expected IDs.
+The same weights answered both sets of cases.
+
+| Observation | Guided | Guided with `stop_on_path` |
+| --- | ---: | ---: |
+| Answer key present with all and only required citations | 5/8 | 8/8 |
+| Correct refusals when the graph lacked the answer | 2/2 | 2/2 |
+| Required items discarded across all cases | 9 | 0 |
+| Model planning rounds | 28 | 14 |
+| Planner queries, including direction fallback | 18 | 10 |
+
+Runs `20261229T160741Z-step1050-readiness` and `20261229T161250Z-step1050-path`
+exercised the same cases. On the partial three-hop question the model
+found the requested year, then discarded both links and refused. The
+[visible path check](REASONING.md#deciding-when-to-stop) kept both links
+and let the answer model cite the whole chain. Six cases ended with a
+verified visible path. These small, deliberately varied contexts measure
+neither initial retrieval quality nor a trained model improvement. No
+release comparison was made.
+
+### Training experiment
+
+Start from an existing `full-dataset` and a saved quota adapter. Use
+`--set curate.base_run= --set curate.base_dir=/absolute/path` to pin the
+dataset. Only training chains generate new records. On the above snapshot
+715 chains yielded 2,145 additions in `6a1be6a1446c0378`, with zero validation
+issues and byte-identical validation and test files.
+
+The local export `20261229T161100Z-readiness-sft` wrote 74,349 training
+examples and 7,035 validation examples with no omissions. Across all
+715 triples the two unresolved first steps had identical prompt and
+completion IDs. The ready view had a different prompt and decision token.
+The reference tokenizer marked 26,394 training decisions as `query` and
+13,068 as `answer`. Simulating the 120 batches below gave exactly four
+guided synth examples per batch, including 287 examples from the new
+records across the run. This checks data and sampling only. The full-size
+pilot has not run.
+
+```bash
+python -m ragdoll.dataset.curate configs/readiness-dataset.toml
+python -m ragdoll.finetune.sft configs/full-sft.toml --set name=readiness-sft \
+  --set sft.dataset_run=readiness-dataset --set sft.fit_retrieved_answers=true
+python -m ragdoll.finetune.train configs/readiness-train.toml --check
+```
+
+The [pilot config](../configs/readiness-train.toml) defaults to the latest
+`quota-2000-train` run's best adapter. To pin both arms to a particular
+saved step, add `--set train.init_run= --set train.init_adapter=/absolute/path/to/adapters/step-001050`
+to each training command. Use a separate run after the GPU is free. The
+pilot starts a fresh optimizer and resets the private training database.
+The check above performs neither operation on a running job.
+
+The suggested 120 steps, learning rate of 1e-5 and action weight of 4 are
+experimental. Compare two runs of the pilot config without `--check`, one
+with `--set name=readiness-unweighted --set train.plan_action_weight=1.0`
+and one with its defaults. The quota remains four guided synthetic
+examples per batch of 16. Use the same SFT directory and fixed validation
+questions for both. Also compare against the starting adapter with
+`stop_on_path` off to measure learned decisions. Check answer correctness,
+lost citations, premature refusals and unnecessary queries before comparing
+the exported candidate to the matched control and published model.
+
+Every canonical plan begins with the same JSON key. The SFT exporter
+locates the first token that differs when swapping only `query` and `answer`
+with the actual GGUF tokenizer. It stores that zero-based `action_index` on
+plan rows. Targets stay unchanged. Optimization adds `plan_action_weight - 1`
+to that token's weight and includes it in normalization, also with padded
+passes or per-example averaging. The default weight is 1. Old exports
+still work at that setting. Higher weights require a fresh export. The
+validation loss always uses uniform token weights.
+
 ## Feedback during training
 
 ### What the ROCm run tells us

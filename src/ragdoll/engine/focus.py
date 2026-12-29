@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from ragdoll.config import RetrievalConfig
+from ragdoll.context import ContextBundle
 from ragdoll.engine.query import MAX_LIMIT, About, Get, QueryRunner, Search
 from ragdoll.lexicon import Lexicon, attribute_question, canonical, translated_label
 
@@ -57,20 +58,64 @@ def _steps(question: str) -> tuple[str, list[Link]] | None:
     return None
 
 
+def _question_path(question: str, source: str) -> tuple[str, list[Link]] | None:
+    path = _steps(question) if source == "eng" else None
+    if path:
+        return path
+    parsed = attribute_question(question, source)
+    if not parsed:
+        return None
+    start, predicates = parsed
+    return start, [Link(p) for p in predicates]
+
+
+def visible_path(
+    question: str, bundle: ContextBundle, settings: RetrievalConfig
+) -> tuple[tuple[str, ...], bool]:
+    """Return the unambiguous prefix of an explicit path and whether it ends in a value."""
+    graph = bundle.graph
+    if settings.query_language != settings.graph_language or len(graph.facts) != len(bundle.items):
+        return (), False
+    path = _question_path(question, settings.query_language)
+    if not path or len(path[1]) > 5:
+        return (), False
+    start, links = path
+    starts = [e.id for e in graph.entities if canonical(e.name) == canonical(start)]
+    if len(starts) != 1:
+        return (), False
+    current = starts[0]
+    support = []
+    for index, link in enumerate(links):
+        matches = [
+            f
+            for f in graph.facts
+            if f.id in bundle.items
+            and f.predicate == link.predicate
+            and getattr(f, link.direction) == current
+        ]
+        if not matches:
+            return tuple(support), False
+        if len(matches) != 1 or matches[0].id in support:
+            return (), False
+        fact = matches[0]
+        support.append(fact.id)
+        if index + 1 == len(links):
+            return (tuple(support), True) if fact.value is not None else ((), False)
+        current = fact.object if link.direction == "subject" else fact.subject
+        if not current or (link.target_type and graph.entity(current).type != link.target_type):
+            return (), False
+    return (), False
+
+
 def resolve_path(
     question: str, settings: RetrievalConfig, runner: QueryRunner, lexicon: Lexicon | None
 ) -> tuple[list[str], list[str]] | None:
     """Return support and rejected siblings. Any ambiguity or truncation aborts pruning."""
     source, target = settings.query_language, settings.graph_language
-    path = _steps(question) if source == "eng" else None
-    if path:
-        start, links = path
-    else:
-        parsed = attribute_question(question, source)
-        if not parsed:
-            return None
-        start, predicates = parsed
-        links = [Link(p) for p in predicates]
+    path = _question_path(question, source)
+    if not path:
+        return None
+    start, links = path
     if not 1 <= len(links) <= min(settings.hops, settings.top_k):
         return None
     hits = runner.run(Search(start, kinds=("entity",), limit=settings.search_limit))

@@ -656,7 +656,8 @@ def test_validation_subset_is_fixed_by_key():
 @pytest.mark.parametrize("weight", [1.0, 6.0])
 @pytest.mark.parametrize("average", [False, True])
 @pytest.mark.parametrize("scale", [1.0, 1.5])
-def test_first_token_weight_matches_explicit_completion_gradient(weight, average, scale):
+@pytest.mark.parametrize("decision", [1.0, 4.0])
+def test_first_token_weight_matches_explicit_completion_gradient(weight, average, scale, decision):
     from types import SimpleNamespace
 
     from ragdoll.config import TrainConfig
@@ -672,7 +673,8 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight, average
     per_token = torch.nn.functional.cross_entropy(
         before[[1, 2, 3, 4, 5]], torch.tensor([2, 3, 6, 5, 6]), reduction="none"
     )
-    weights = torch.tensor([weight, 1, 1, weight, 1])
+    batch[0].action_index = 1
+    weights = torch.tensor([weight, decision, 1, weight, 1])
     if average:
         weights[:3] /= weights[:3].sum()
         weights[3:] /= weights[3:].sum()
@@ -686,7 +688,11 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight, average
     optimizer = torch.optim.SGD(model.parameters(), lr=1.0)
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
     settings = TrainConfig(
-        sft_run="tiny", first_token_weight=weight, max_grad_norm=10, average_examples=average
+        sft_run="tiny",
+        first_token_weight=weight,
+        plan_action_weight=decision,
+        max_grad_norm=10,
+        average_examples=average,
     )
     result = train.optimizer_step(model, batch, optimizer, scheduler, settings, "cpu")
     assert result == pytest.approx(expected.item())
@@ -737,6 +743,8 @@ def test_padded_passes_give_the_same_loss_and_gradients(tmp_path, average):
     # Lengths on both sides of the 64-token chunks of the linear attention.
     batch = [train.Example(ids(p), ids(c)) for p, c in ((5, 3), (70, 9), (130, 1), (12, 20))]
 
+    batch[1].action_index = 3
+
     def measure(pass_tokens):
         model = transformers.Qwen3_5ForConditionalGeneration.from_pretrained(
             str(base), dtype=torch.float32
@@ -747,6 +755,7 @@ def test_padded_passes_give_the_same_loss_and_gradients(tmp_path, average):
             sft_run="t",
             pass_tokens=pass_tokens,
             first_token_weight=3,
+            plan_action_weight=6,
             average_examples=average,
             max_grad_norm=1e9,
         )
@@ -768,6 +777,7 @@ def test_old_checkpoint_requires_uniform_weight(tmp_path):
     original = config(tmp_path, tmp_path / "sft", tmp_path / "base")
     saved = train.config_to_dict(original)
     assert saved["train"].pop("first_token_weight") == 1
+    assert saved["train"].pop("plan_action_weight") == 1
     assert saved["train"].pop("mixed_batches") is False
     assert saved["train"].pop("cheetah_port") is None
     assert saved["train"].pop("pass_tokens") == 0
@@ -1152,3 +1162,19 @@ def test_feedback_updates_restores_and_stops_on_generated_validation(setup, tmp_
     assert other["steps"] == 3 and other["best_step"] == 1
     weights = Path(train.LAST_ADAPTER_DIR) / "adapter_model.safetensors"
     assert (resumed / weights).read_bytes() == (full / weights).read_bytes()
+
+
+def test_action_weight_needs_valid_plan_positions(tmp_path):
+    directory = tiny_sft(tmp_path / "sft", tiny_tokenizer())
+    data = directory / sft_file("train")
+    row = {"kind": "plan", "prompt_ids": [1], "completion_ids": [3, 4, 5]}
+    data.write_text(json.dumps(row))
+    assert train.load_sft(directory)[1]["train"][0].action_index is None
+    with pytest.raises(train.TrainError, match="re-export"):
+        train.load_sft(directory, require_actions=True)
+    for position in (-1, 2, True, 0.5):
+        data.write_text(json.dumps(dict(row, action_index=position)))
+        with pytest.raises(train.TrainError, match="action_index"):
+            train.load_sft(directory)
+    data.write_text(json.dumps(dict(row, action_index=1)))
+    assert train.load_sft(directory, require_actions=True)[1]["train"][0].action_index == 1

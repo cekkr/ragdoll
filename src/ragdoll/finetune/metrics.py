@@ -325,7 +325,9 @@ def parametric_leak(record: Record, norm: str, bundle: ContextBundle | None) -> 
     return any(key_found(str(k), norm) and normalize(str(k)) not in shown for k in real)
 
 
-def score_plan(record: Record, rounds: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def score_plan(
+    record: Record, rounds: Sequence[Mapping[str, Any]], *, ready: bool = False
+) -> dict[str, Any]:
     """Planning metrics of a model's ``rounds`` (``Retrieval.rounds``) on ``record``'s trace."""
     if record.trace is None:
         raise ValueError(f"{record.id}: planned mode needs a query trace")
@@ -335,7 +337,11 @@ def score_plan(record: Record, rounds: Sequence[Mapping[str, Any]]) -> dict[str,
     returned = {i for r in rounds for q in r["queries"] for i in q["ids"]}
     expected = [i for step in trace for i in step.expect]
     return {
-        "first_action_correct": first is not None and first["action"] == trace[0].action,
+        "first_action_correct": (
+            trace[0].action == "answer"
+            if ready and not rounds
+            else first is not None and first["action"] == trace[0].action
+        ),
         "plan_valid": not plan_errors,
         "query_errors": sum(len(r["errors"]) for r in rounds) - len(plan_errors),
         "repeated_queries": sum(e.endswith(": already run") for r in rounds for e in r["errors"]),

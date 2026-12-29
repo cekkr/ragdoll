@@ -71,6 +71,7 @@ from ragdoll.config import (
 from ragdoll.dataset import worlds
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
 from ragdoll.dataset.select import diversity_key, select_records, stratum
+from ragdoll.dataset.synth import readiness_variants
 from ragdoll.dataset.synthetic import assign_split
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
@@ -87,7 +88,7 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 #: Dataset names that may apply one synth batch (see the module docstring).
 SYNTH_MAX_USES = 2
 VALIDATION_FILE = "validation.json"
@@ -480,6 +481,24 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             raise PatchError(f"patch file {path} not found")
         patches += read_patches(path)
     generated = []
+    if settings.guided_readiness:
+        for parent in records:
+            for child in readiness_variants(parent, config.seed, config.planning):
+                patches.append(
+                    Patch(
+                        "[curate.guided_readiness]",
+                        len(patches) + 1,
+                        {
+                            "patch": f"readiness-add.{child.id}",
+                            "op": "add",
+                            "author": GENERATOR,
+                            "reason": f"Vary the evidence available for {parent.id}.",
+                            "record": child.to_dict(),
+                        },
+                    )
+                )
+        if not patches:
+            raise PatchError("guided_readiness needs plain guided synth training chains")
     if settings.worlds is not None:
         generated = world_patches(
             settings.worlds,
@@ -524,6 +543,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             "patch_files": files,
             "applied": applied,
             "rejected": len(statuses) - applied,
+            **({"guided_readiness": applied} if settings.guided_readiness else {}),
             **({"select": selection} if selection is not None else {}),
             **({"expand": expansion} if expansion is not None else {}),
             **({"parts": parts} if parts else {}),

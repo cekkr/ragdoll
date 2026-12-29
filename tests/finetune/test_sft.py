@@ -83,9 +83,11 @@ def test_steps_are_prompt_plus_completion_ending_with_eos(monkeypatch, tmp_path)
         prompt = decode(line["prompt_ids"])
         assert prompt.endswith("<assistant>") and "<system>" in prompt
         if line["kind"] == "answer":
+            assert "action_index" not in line
             assert completion == records[line["record"]].answer + "<|im_end|>"
         else:
             assert completion.startswith('{"action": ')
+            assert completion[line["action_index"] :].startswith(("answer", "query"))
     # the last step of each record is its answer; plan steps come first
     by_record = {}
     for line in train:

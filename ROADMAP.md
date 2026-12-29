@@ -74,6 +74,9 @@ Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`]
 
 ## Phase 2 — Fine-tuning and evaluation (`ragdoll.finetune`)
 
+- [x] [Guided readiness](docs/FINETUNE.md#guided-readiness) (2026-12-29). Curate matched complete, incomplete and absent training contexts. Weight the first differing plan action token independently from the first completion token. Check visible evidence before another guided call and preserve path links. Verified on a small checkpoint diagnostic and in offline tests.
+- [ ] Compare the quota adapter, unweighted readiness training and weighted training with the visible path check disabled, then measure the check separately. Include missing intermediate links, visible terminal values on disconnected branches, ambiguities and free-form questions. Require the current release gates before promotion.
+
 Exit criteria: a fine-tuned model that beats the recorded baselines on the held-out test split, with a reproducible run record and an exported GGUF.
 
 - [x] **Planning-trace metric:** score a model's planning replies against `query_trace` records (valid plan, same queries/entities, rounds used, early answer when `known`), replaying the model's own queries; per pattern. Done: `planned` evaluation mode (`ragdoll.finetune.evaluate`, `metrics.score_plan`), baseline in `AGENTS.md`. MuSiQue dev baseline recorded 2026-12-11 on `agentic-1k-v2` (answer 0.24 and 73% refusals on its 120 `decomposed` traces; see AGENTS.md).
@@ -179,6 +182,8 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 ## Decisions
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
+
+- 2026-12-29 — Keep the visible path shortcut opt-in and out of training replay. It can save a planning call or preserve a chain that the model would discard. A unique visible path cannot establish graph-wide uniqueness. Keep query and stop targets in SFT so learned decisions remain measurable.
 
 - 2026-12-29 — Keep activations by default where free GPU memory can be read, before a full-size measurement. Reason: it cannot change the trained weights, a step that runs out of memory repeats with less, and one setting turns it off.
 - 2026-12-29 — Start with bounded, reward-weighted supervised training. The complete mix lowered loss while losing planned answers. Step checks can direct training effort cheaply enough to test in a short pilot. Only training replies influence weights and synthesis. Validation controls selection and stopping. New synthetic data still go through curation and SFT in separate runs.

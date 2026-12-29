@@ -127,6 +127,11 @@ def _canonical(reply: str) -> str:
 
 def stop_reason(sample: Sample, max_rounds: int) -> str:
     """Why planning ended, in words."""
+    if sample.retrieval.ready_path:
+        path = " → ".join(f"`{item}`" for item in sample.retrieval.ready_path)
+        return f"the visible facts completed the path {path}"
+    if not sample.retrieval.rounds:
+        return "planning was disabled"
     last = sample.retrieval.rounds[-1]
     if last["plan"] is None:
         return "the reply was not a valid plan"
@@ -198,6 +203,9 @@ def render_sample(number: int, sample: Sample, max_rounds: int) -> list[str]:
         if step["discarded"]:
             removed = ", ".join(f"`{i}`" for i in step["discarded"])
             lines.append(f"- Discarded from context: {removed}")
+        if step.get("protected"):
+            kept = ", ".join(f"`{i}`" for i in step["protected"])
+            lines.append(f"- Kept on the path despite a requested discard of {kept}")
         if step["new_entities"]:
             found = ", ".join(f"`{e}`" for e in step["new_entities"])
             lines.append(f"- New entities: {found}")
@@ -325,16 +333,15 @@ def render(samples: Sequence[Sample], *, max_rounds: int, facts: Sequence[str]) 
         "## The exact prompts",
         "",
         (
-            "The samples below show only what changes from round to round. These are the complete "
-            "messages of sample 1: the prompt of its first planning round, then its answer prompt. "
-            "The model's chat template is added around them."
+            "For sample 1, the first planning prompt appears if the model was asked to plan. "
+            "The answer prompt follows. The model's chat template wraps these messages."
         ),
         "",
     ]
-    for title, messages in (
-        ("Planning prompt, round 1", first.prompts[0]),
-        ("Answer prompt", first.prompts[-1]),
-    ):
+    prompts = [("Answer prompt", first.prompts[-1])]
+    if first.retrieval.rounds:
+        prompts.insert(0, ("Planning prompt, round 1", first.prompts[0]))
+    for title, messages in prompts:
         for message in messages:
             lines += [f"**{title}, {message['role']} message:**", "", *block(message["content"])]
     for number, sample in enumerate(samples, 1):
@@ -368,7 +375,9 @@ def build(config: RunConfig, predictions: Path, count: int, label: str) -> str:
         (
             f"**Settings:** up to {planning.max_rounds} planning rounds, {planning.query_limit} "
             f"results a query, `direction_fallback` {'on' if planning.direction_fallback else 'off'}, "
-            f"`guided` {'on' if planning.guided else 'off'}, {config.retrieval.token_budget} context tokens"
+            f"`guided` {'on' if planning.guided else 'off'}, "
+            f"`stop_on_path` {'on' if planning.stop_on_path else 'off'}, "
+            f"{config.retrieval.token_budget} context tokens"
         ),
         (
             f"**Selection:** {len(samples)} of {len(rows)} scored traces, spread over sources and "

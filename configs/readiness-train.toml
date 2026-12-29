@@ -1,0 +1,27 @@
+# Short warm start from the best quota adapter. Use a completed run or pin a
+# saved adapter with --set train.init_run= --set train.init_adapter=/path/to/step.
+# Run with --check first. See docs/FINETUNE.md for the unweighted comparison.
+name = "readiness-train"
+kind = "finetune"
+seed = 47
+
+[train]
+sft_run = "readiness-sft"
+init_run = "quota-2000-train"
+device = "cuda"
+load_in_4bit = true
+gpu_reserve_gib = 2.0
+learning_rate = 1e-5
+max_steps = 120
+warmup_ratio = 0.05
+grad_accumulation = 16
+batch_source = "synth:guided"
+source_examples = 4
+plan_action_weight = 4.0
+eval_every = 40
+evaluate_before = true
+validation_examples = 800
+checkpoint_every = 0
+checkpoint_interval_seconds = 600
+transcript_every = 40
+keep_adapters = true

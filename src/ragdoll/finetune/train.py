@@ -13,7 +13,8 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
   token-average cross-entropy over completion tokens only (prompt tokens carry
   no loss), averaged over the ``grad_accumulation`` examples of an optimizer
   step. Optional first_token_weight weights the first completion token of each
-  example during optimization. Validation always uses uniform token weights.
+  example during optimization. plan_action_weight adds weight at the query/answer
+  decision in a plan. Validation always uses uniform token weights.
   Only the completion logits are computed (``logits_to_keep``), which
   keeps memory independent of the 248k-token vocabulary for long prompts.
 - LoRA adapters go on every ``nn.Linear`` whose module name fully matches
@@ -129,6 +130,7 @@ class Example:
     source: str = ""
     #: Training-only multiplier, normalized within each optimizer step.
     loss_scale: float = 1.0
+    action_index: int | None = None
 
     @property
     def tokens(self) -> int:
@@ -144,7 +146,9 @@ def locate_sft(settings: TrainConfig) -> Path:
     return run
 
 
-def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
+def load_sft(
+    sft_dir: Path, *, require_actions: bool = False
+) -> tuple[dict[str, Any], dict[str, list[Example]]]:
     """``sft.json`` and the examples of each exported split."""
     report_path = sft_dir / SFT_REPORT
     if not report_path.is_file():
@@ -163,6 +167,20 @@ def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
                 if row.get("split", split) != split:
                     raise TrainError(f"SFT row in wrong split: {split}")
                 key = f"{row.get('record', '')}:{row.get('step', '')}"
+                action = row.get("action_index")
+                if action is not None and (
+                    row.get("kind") != "plan"
+                    or type(action) is not int
+                    or not 0 <= action < len(row["completion_ids"]) - 1
+                ):
+                    raise TrainError(f"{key}: invalid plan action_index")
+                if (
+                    require_actions
+                    and split == "train"
+                    and row.get("kind") == "plan"
+                    and action is None
+                ):
+                    raise TrainError(f"{key}: plan_action_weight needs action_index, re-export SFT")
                 examples.append(
                     Example(
                         row["prompt_ids"],
@@ -170,11 +188,14 @@ def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
                         key,
                         row.get("objective", ""),
                         row.get("source") or record_source(key),
+                        action_index=action,
                     )
                 )
         splits[split] = examples
     if not splits.get("train"):
         raise TrainError(f"{sft_dir}: no train examples")
+    if require_actions and not any(e.action_index is not None for e in splits["train"]):
+        raise TrainError("plan_action_weight requires training plans with action_index")
     return report, splits
 
 
@@ -309,6 +330,7 @@ def recovery_rows(
     prior = json.loads((source / RUN_RECORD_FILE).read_text(encoding="utf-8"))["config"]
     # Older training runs used uniform completion weights.
     prior["train"].setdefault("first_token_weight", 1.0)
+    prior["train"].setdefault("plan_action_weight", 1.0)
     prior["train"].setdefault("mixed_batches", False)
     prior["train"].setdefault("batch_source", None)
     prior["train"].setdefault("source_examples", 0)
@@ -657,6 +679,7 @@ def example_loss(
     device: str,
     *,
     first_token_weight: float = 1.0,
+    plan_action_weight: float = 1.0,
     seen: list[Seen] | None = None,
 ) -> Any:
     """Weighted sum of cross-entropies of the completion tokens of ``example`` (a 0-dim tensor).
@@ -674,12 +697,15 @@ def example_loss(
         logits = model(input_ids=ids).logits[:, -keep:]
     predicted = logits[0, :-1].float()
     target = torch.tensor(example.completion_ids, device=device)
-    if first_token_weight == 1.0:
+    action = example.action_index
+    if first_token_weight == 1.0 and (action is None or plan_action_weight == 1.0):
         total = weighted = F.cross_entropy(predicted, target, reduction="sum")
     else:
         losses = F.cross_entropy(predicted, target, reduction="none")
         total = losses.sum()
         weighted = total + (first_token_weight - 1) * losses[0]
+        if action is not None and plan_action_weight != 1.0:
+            weighted = weighted + (plan_action_weight - 1) * losses[action]
     if seen is not None:
         mean = float(total.detach()) / len(example.completion_ids)
         seen.append(Seen(example, mean, predicted.argmax(-1).tolist()))
@@ -709,6 +735,7 @@ def group_losses(
     device: str,
     *,
     first_token_weight: float = 1.0,
+    plan_action_weight: float = 1.0,
     seen: list[Seen] | None = None,
 ) -> Any:
     """:func:`example_loss` of every example of ``group``, from one forward pass (a 1-dim tensor).
@@ -722,7 +749,12 @@ def group_losses(
 
     if len(group) == 1:
         loss = example_loss(
-            model, group[0], device, first_token_weight=first_token_weight, seen=seen
+            model,
+            group[0],
+            device,
+            first_token_weight=first_token_weight,
+            plan_action_weight=plan_action_weight,
+            seen=seen,
         )
         return loss.unsqueeze(0)
     width = max(e.tokens for e in group)
@@ -734,6 +766,8 @@ def group_losses(
         first = len(example.prompt_ids) - 1
         targets[row, first : example.tokens - 1] = torch.tensor(example.completion_ids)
         weights[row, first] = first_token_weight
+        if example.action_index is not None and plan_action_weight != 1.0:
+            weights[row, first + example.action_index] += plan_action_weight - 1
     # Vocabulary scores only for completion tokens: ``logits_to_keep`` would score
     # each kept position in every row, gigabytes for many short examples.
     scored = targets != -100
@@ -794,7 +828,8 @@ def optimizer_step(
     weight = settings.first_token_weight
 
     def mass(example: Example) -> float:
-        return len(example.completion_ids) + weight - 1
+        extra = settings.plan_action_weight - 1 if example.action_index is not None else 0
+        return len(example.completion_ids) + weight - 1 + extra
 
     normalizer = sum(e.loss_scale * (1 if settings.average_examples else mass(e)) for e in batch)
 
@@ -808,7 +843,14 @@ def optimizer_step(
                 normalizer * (mass(e) if settings.average_examples else 1) / e.loss_scale
                 for e in group
             ]
-            losses = group_losses(model, group, device, first_token_weight=weight, seen=seen)
+            losses = group_losses(
+                model,
+                group,
+                device,
+                first_token_weight=weight,
+                plan_action_weight=settings.plan_action_weight,
+                seen=seen,
+            )
             loss = (losses / torch.tensor(denominators, device=device)).sum()
             loss.backward()
             total += float(loss.detach())
@@ -908,7 +950,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
 
     settings = config.train
     sft_dir = locate_sft(settings)
-    report, splits = load_sft(sft_dir)
+    report, splits = load_sft(sft_dir, require_actions=settings.plan_action_weight != 1.0)
     train = splits["train"]
     validation = validation_subset(splits.get("validation", []), settings.validation_examples)
     if settings.mixed_batches:

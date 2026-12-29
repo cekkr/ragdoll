@@ -75,3 +75,81 @@ def test_five_facts_on_cheetah(cheetah_server):
         result = Retriever(store, RetrievalConfig(hops=5, focus=True)).retrieve(question)
         assert result.items == ("f0", "f1", "f2", "f3", "v4")
         assert set(result.pruned) == {"v0", "v1", "v2", "v3"}
+
+
+def test_stop_on_path_protects_prefix_and_skips_redundant_plan():
+    from ragdoll.backends.gguf import Completion
+    from ragdoll.config import PlanningConfig
+    from ragdoll.engine.planner import Planner
+    from ragdoll.engine.query import QueryRunner
+
+    question = "What is the population of the place whose region is Town1?"
+    store = MemoryGraphStore(chain_graph())
+    settings = PlanningConfig(max_rounds=3, guided=True, stop_on_path=True)
+    calls = []
+
+    def chat(messages):
+        calls.append(messages)
+        text = '{"action":"query","discard":["f0","v1"],"queries":[{"op":"about","entity":"e0"}]}'
+        return Completion(text, None, text, "", 10, 5, "stop")
+
+    def plan(items):
+        return Planner(Retriever(store), chat, settings).plan(
+            question, items, QueryRunner(store, QueryBudget())
+        )
+
+    ready = plan(["v1", "v0", "f0"])
+    assert not calls and not ready.rounds and not ready.trace
+    assert ready.ready_path == ready.items == ("f0", "v0")
+    assert ready.pruned == ("v1",)
+    partial = plan(["v1", "f0"])
+    assert len(calls) == len(partial.rounds) == 1
+    assert partial.rounds[0]["protected"] == ["f0"]
+    assert partial.rounds[0]["discarded"] == ["v1"]
+    assert partial.items == ready.items and partial.to_dict()["ready_path"] == ["f0", "v0"]
+
+
+def test_visible_path_requires_unique_visible_facts_and_correct_type():
+    from ragdoll.context import ContextBundle
+    from ragdoll.engine.focus import visible_path
+
+    graph = chain_graph()
+    graph = replace(
+        graph, facts=(*graph.facts, replace(graph.node("v0"), id="conflict", value="22"))
+    )
+    q = "What is the population of the place whose region is Town1?"
+    for question, items in (
+        (q, ["f0", "v0", "conflict"]),
+        (q.replace("place", "device"), ["f0", "v0"]),
+        (q, ["f0"]),
+        ("Who lives in Town1?", ["f0", "v0"]),
+    ):
+        assert not visible_path(
+            question, ContextBundle.from_graph(graph, items), RetrievalConfig()
+        )[1]
+
+
+def test_path_stop_does_not_ignore_evidence_that_did_not_fit():
+    from ragdoll.backends.gguf import Completion
+    from ragdoll.config import PlanningConfig
+    from ragdoll.engine.planner import Planner
+    from ragdoll.engine.query import QueryRunner
+
+    graph = chain_graph()
+    conflict = replace(graph.node("v0"), id="conflict", value="22")
+    store = MemoryGraphStore(replace(graph, facts=(*graph.facts, conflict)))
+    retriever = Retriever(
+        store,
+        RetrievalConfig(token_budget=16),
+        count_tokens=lambda s: 17 if "conflict" in s else 12,
+    )
+    settings = PlanningConfig(max_rounds=2, guided=True, stop_on_path=True)
+
+    def chat(messages):
+        return Completion('{"action": "answer"}', None, "", "", 1, 1, "stop")
+
+    result = Planner(retriever, chat, settings).plan(
+        "What is the population of Town0?", ["v0", "conflict"], QueryRunner(store, QueryBudget())
+    )
+    assert result.skipped == ("conflict",)
+    assert len(result.rounds) == 1 and not result.ready_path
