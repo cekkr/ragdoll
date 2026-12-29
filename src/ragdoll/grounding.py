@@ -94,7 +94,9 @@ def item_texts(bundle: ContextBundle, item_ids: Iterable[str]) -> list[str]:
             texts.append(" ".join(parts))
         elif isinstance(node, Chunk):
             source = kg.node(node.source)
-            texts.append(f"{getattr(source, 'title', '')} {node.text}")
+            place = node.place.label() if node.place else ""
+            parts = [getattr(source, "title", ""), place, node.state or "", node.text]
+            texts.append(" ".join(part for part in parts if part))
     return texts
 
 

@@ -187,7 +187,7 @@ def evaluate_records(
         for record in records:
             context = retrieval = None
             request_started = time.perf_counter()
-            group = record.task_type
+            group = record.report_group()
             if mode == PLANNED:
                 if record.trace is None:
                     continue

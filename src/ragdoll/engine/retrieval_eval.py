@@ -239,7 +239,7 @@ def _score_all(
         budget = QueryBudget()
         retrieval = current.retrieve(record.question, budget=budget)
         scores = score_retrieval(record, retrieval, settings.top_k, budget.nodes)
-        group = record.trace.pattern if store is None and record.trace else record.task_type
+        group = record.trace.pattern if store is None and record.trace else record.report_group()
         rows.append((group, scores))
         details.append((record, retrieval, scores))
     return rows, details

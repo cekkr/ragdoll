@@ -5,8 +5,9 @@
 Reads a ``kind = "dataset"`` run config and collects records from every
 configured source — templates over a KG (``kg_path``, ragdoll.dataset.synthetic),
 generated worlds (``[dataset.worlds]``, ragdoll.dataset.worlds), fictional histories
-(``dataset.histories`` and ``dataset.history_contrasts``, ragdoll.dataset.histories) and imported
-datasets (``[[dataset.imports]]``, ragdoll.dataset.importers) — assigns splits
+(``dataset.histories`` and ``dataset.history_contrasts``, ragdoll.dataset.histories) imported
+datasets (``[[dataset.imports]]``, ragdoll.dataset.importers) and written questions about a
+document (``[dataset.questions]``, ragdoll.dataset.questions, which names its splits) — assigns splits
 by leakage group, validates them (ragdoll.dataset.validate), and writes into a
 new run directory ``runs/dataset/<UTC>-<name>/``::
 
@@ -38,6 +39,7 @@ from ragdoll.config import (
 from ragdoll.dataset import histories, synthetic, worlds
 from ragdoll.dataset.importers import ImportFailed, import_records
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest
+from ragdoll.dataset.questions import QuestionError, question_records
 from ragdoll.dataset.synthetic import assign_split, generate_records, kg_source_id
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset.worlds import generate_worlds_records
@@ -111,6 +113,12 @@ def collect(
         made, stats = import_records(spec)
         records += [_split(r, settings, seed, spec.splits) for r in made]
         sources.append({"kind": "import", "splits": list(spec.splits), **stats})
+    if settings.questions is not None:
+        made, summary, kg = question_records(
+            settings.questions, distractors=settings.distractors, seed=seed
+        )
+        records += made
+        sources.append(summary)
     return records, sources, kg
 
 
@@ -144,7 +152,7 @@ def build(config: RunConfig) -> tuple[Path, bool]:
         name=config.name,
         records=records,
         kg=kg,
-        kg_path=settings.kg_path,
+        kg_path=settings.questions.document if settings.questions else settings.kg_path,
         generator=GENERATOR,
         generator_version=GENERATOR_VERSION,
         seed=config.seed,
@@ -164,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         run_dir, ok = build(load_run_config(args.config, args.overrides))
-    except (ConfigError, KnowledgeGraphError, ImportFailed) as exc:
+    except (ConfigError, KnowledgeGraphError, ImportFailed, QuestionError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     manifest = (run_dir / MANIFEST_FILE).read_text()

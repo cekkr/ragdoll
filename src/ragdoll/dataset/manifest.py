@@ -11,7 +11,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from ragdoll.context import CONTEXT_FORMAT_VERSION, PROMPT_FORMAT_VERSION
+from ragdoll.context import PROMPT_FORMAT_VERSION, context_format
 from ragdoll.knowledge import KG_FORMAT_VERSION, KnowledgeGraph
 from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import MANIFEST_FILE, RECORD_SCHEMA_VERSION, SPLITS, Record, split_path
@@ -75,7 +75,12 @@ def build_manifest(
         "dataset_version": version,
         "formats": {
             "record_schema": RECORD_SCHEMA_VERSION,
-            "context": CONTEXT_FORMAT_VERSION,
+            "context": context_format(
+                graph
+                for r in records
+                for graph in (r.context and r.context.graph, r.trace and r.trace.graph)
+                if graph
+            ),
             "prompt": PROMPT_FORMAT_VERSION,
             "kg": KG_FORMAT_VERSION,
             "planning": max(

@@ -640,7 +640,7 @@ def test_pitfall_and_code_settings_are_checked(tmp_path):
     assert run_config_from_dict({"name": "p", "kind": "smoke"}).pitfalls.check is False
     with pytest.raises(ConfigError, match="max_revisions"):
         run_config_from_dict({"name": "p", "kind": "smoke", "pitfalls": {"max_revisions": 4}})
-    with pytest.raises(ConfigError, match="kg_path, documents and/or pitfalls"):
+    with pytest.raises(ConfigError, match="kg_run, documents and/or pitfalls"):
         run_config_from_dict({"name": "p", "kind": "engine", "engine": {}})
     evaluation = {"dataset_dir": str(tmp_path), "execute_code": True, "code_timeout": 0}
     with pytest.raises(ConfigError, match="code_timeout"):

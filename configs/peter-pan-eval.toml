@@ -1,0 +1,29 @@
+# The fine-tuned model answers 500 questions about a whole book from what it retrieves,
+# with the chapter, the lines and the notes of its own reading (docs/READING.md).
+# First run peter-pan-dataset.toml and peter-pan-reading.toml; then
+# grade with peter-pan-judge.toml. Settings were chosen on the validation questions only.
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/peter-pan-eval.toml
+name = "peter-pan-eval"
+kind = "eval"
+seed = 0
+
+[inference]
+gguf_path = "../thirds/ragdoll/best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-Q4_K_M.gguf"
+n_ctx = 8192
+max_tokens = 256
+
+[eval]
+dataset_run = "peter-pan-questions"
+split = "test"
+modes = ["retrieved"]
+
+# Without the reading notes: the same passages with chapter and lines only.
+#   --set engine.kg_run= --set engine.positions=true --set engine.chunk_words=120
+#   --set engine.documents='["examples/books/peter-pan/peter-pan.txt"]'
+#   --set engine.document_licence="Public domain in the USA"
+[engine]
+kg_run = "peter-pan-reading"
+
+[retrieval]
+top_k = 10
+token_budget = 4096

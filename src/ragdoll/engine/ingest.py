@@ -27,6 +27,9 @@ The last step ends the procedure. A malformed section is an error naming the
 file and the heading. Entity and fact extraction needs a teacher LLM and is
 Planned (see ROADMAP.md, phase 1).
 
+With ``[engine] positions`` documents are cut by :mod:`ragdoll.passages` instead:
+every chunk records its section and lines, and ``Procedure:`` sections stay text.
+
 The CLI builds the engine's graph (``[engine] kg_path`` plus ``documents``),
 writes it with a report into ``runs/engine/<UTC>-<name>/`` (``kg.json``,
 ``ingest.json``) and loads it into the configured store. Exit status: 0 done,
@@ -52,7 +55,9 @@ from ragdoll.knowledge import (
     Transition,
     load_kg,
 )
+from ragdoll.passages import PassageError, positioned_graph, slug
 from ragdoll.pitfalls import catalogue_problems
+from ragdoll.runs import latest_run
 
 #: File suffixes ingested from a directory.
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".txt")
@@ -62,7 +67,6 @@ REPORT_FILE = "ingest.json"
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
-_SLUG_RE = re.compile(r"[^a-z0-9]+")
 _PROCEDURE_RE = re.compile(r"^procedure:\s*(?P<name>\S.*)$", re.IGNORECASE)
 _ITEM_RE = re.compile(r"^\s{0,3}(?P<n>\d+)[.)]\s+(?P<text>.*)$")
 _PRECONDITIONS_RE = re.compile(r"^before you start:\s*(?P<list>.+)$", re.IGNORECASE)
@@ -93,12 +97,6 @@ def document_files(paths: Sequence[Path]) -> list[Path]:
     if len(set(files)) != len(files):
         raise IngestError("a document is listed twice")
     return files
-
-
-def slug(text: str, max_length: int = 40) -> str:
-    """Lower-case id fragment: letters and digits joined by ``-``."""
-    value = _SLUG_RE.sub("-", text.lower()).strip("-")[:max_length].strip("-")
-    return value or "doc"
 
 
 def document_title(path: Path, text: str) -> str:
@@ -389,7 +387,7 @@ def merge_graphs(base: KnowledgeGraph, extra: KnowledgeGraph) -> KnowledgeGraph:
 
 
 def build_engine_kg(settings: EngineConfig, *, root: Path | None = None) -> KnowledgeGraph:
-    """The engine's graph: ``kg_path`` (if any), the ingested ``documents`` and the
+    """The engine's graph: ``kg_path`` or ``kg_run`` (if any), the ingested ``documents`` and the
     ``pitfalls`` catalogues (each checked with :func:`ragdoll.pitfalls.catalogue_problems`)."""
     graphs: list[KnowledgeGraph] = []
     if settings.kg_path is not None:
@@ -397,7 +395,26 @@ def build_engine_kg(settings: EngineConfig, *, root: Path | None = None) -> Know
             graphs.append(load_kg(settings.kg_path))
         except (OSError, KnowledgeGraphError) as exc:
             raise IngestError(f"{settings.kg_path}: {exc}") from exc
-    if settings.documents:
+    if settings.kg_run is not None:
+        run = latest_run("engine", settings.kg_run)
+        if run is None or not (run / KG_FILE).is_file():
+            raise IngestError(f"no engine run named {settings.kg_run!r} with a {KG_FILE}")
+        try:
+            graphs.append(load_kg(run / KG_FILE))
+        except (OSError, KnowledgeGraphError) as exc:
+            raise IngestError(f"{run / KG_FILE}: {exc}") from exc
+    if settings.documents and settings.positions:
+        try:
+            placed = positioned_graph(
+                document_files(settings.documents),
+                licence=settings.document_licence or "",
+                chunk_words=settings.chunk_words,
+                root=root,
+            )
+        except PassageError as exc:
+            raise IngestError(str(exc)) from exc
+        graphs.append(placed)
+    elif settings.documents:
         graphs.append(
             documents_to_kg(
                 document_files(settings.documents),
@@ -415,7 +432,7 @@ def build_engine_kg(settings: EngineConfig, *, root: Path | None = None) -> Know
         if problems:
             raise IngestError(f"{path}: not a sound pitfall catalogue: {'; '.join(problems)}")
         graphs.append(catalogue)
-    assert graphs  # EngineConfig requires kg_path, documents or pitfalls
+    assert graphs  # EngineConfig requires one of them
     kg = graphs[0]
     for extra in graphs[1:]:
         kg = merge_graphs(kg, extra)

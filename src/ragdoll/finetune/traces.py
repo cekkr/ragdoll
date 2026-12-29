@@ -72,7 +72,6 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.context import (
-    CONTEXT_FORMAT_VERSION,
     PROMPT_FORMAT_VERSION,
     build_messages,
     extract_citations,
@@ -452,7 +451,7 @@ def render(config: RunConfig) -> tuple[Path, bool]:
         "dataset_version": manifest.get("dataset_version"),
         "formats": {
             "conversation": CONVERSATION_VERSION,
-            "context": CONTEXT_FORMAT_VERSION,
+            "context": manifest["formats"]["context"],
             "prompt": PROMPT_FORMAT_VERSION,
             "planning": manifest["formats"].get("planning", LEGACY_PLANNING_FORMAT),
         },

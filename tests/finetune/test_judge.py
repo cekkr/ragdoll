@@ -4,9 +4,10 @@ import json
 
 import pytest
 
-from ragdoll import paths
+from ragdoll import knowledge, paths
 from ragdoll.backends.gguf import Completion
 from ragdoll.config import run_config_from_dict
+from ragdoll.context import ContextBundle
 from ragdoll.dataset import build
 from ragdoll.finetune import evaluate, judge
 from ragdoll.records import read_records, split_path
@@ -117,8 +118,19 @@ def test_parse_verdict_and_prompt():
     messages = judge.judge_messages("Q?", "Ref [f1].", "  ", None)
     assert messages[0]["content"] == judge.JUDGE_SYSTEM_PROMPT
     assert messages[1]["content"] == (
-        "Question: Q?\n\nReference answer: Ref [f1].\n\nAnswer to grade: (empty)"
+        "Question: Q?\n\nReference answer: Ref.\n\nAnswer to grade: (empty)"
     )
+
+
+def test_citations_are_shown_only_next_to_a_context():
+    answer = "Use `a[0]` as said [f2][f3]; then stop [f2]."
+    assert judge.without_citations(answer) == "Use `a[0]` as said; then stop."
+    hidden = judge.judge_messages("Q?", "Ref [f1].", answer, None)[1]["content"]
+    assert "[f" not in hidden
+    kg = knowledge.load_kg(paths.REPO_ROOT / "examples" / "toy-kg.json")
+    context = ContextBundle.from_graph(kg, [kg.facts[0].id])
+    shown = judge.judge_messages("Q?", "Ref [f1].", answer, context)[1]["content"]
+    assert "Reference answer: Ref [f1]." in shown and answer in shown
 
 
 def test_planned_context_is_rebuilt_from_the_trace_graph(monkeypatch, tmp_path):

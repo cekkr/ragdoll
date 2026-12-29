@@ -1,0 +1,19 @@
+# The fine-tuned model reads the whole book in order and notes the situation at each
+# point (docs/READING.md). Needs scripts/setup_env.sh --with-pretrained.
+# Run: .venv/bin/python -m ragdoll.engine.reading configs/peter-pan-reading.toml
+name = "peter-pan-reading"
+kind = "engine"
+seed = 0
+
+[inference]
+gguf_path = "../thirds/ragdoll/best-qwen-3.5-fine-tuned/RAGdoll-Qwen3.5-9B-Q4_K_M.gguf"
+n_ctx = 4096
+
+[engine]
+documents = ["../examples/books/peter-pan/peter-pan.txt"]
+document_licence = "Public domain in the USA"
+positions = true
+chunk_words = 120
+
+[reading]
+passage_words = 360

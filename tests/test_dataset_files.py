@@ -42,7 +42,11 @@ def test_dataset_errors(dataset_dir, tmp_path):
     manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(DatasetError, match="differ from this code"):
         load_dataset(dataset_dir, "test")
-    manifest["formats"]["prompt"] = 1
+    manifest["formats"].update(prompt=1, context=3)
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(DatasetError, match="unsupported context format"):
+        load_dataset(dataset_dir, "test")
+    manifest["formats"]["context"] = 1
     manifest["validation"]["ok"] = False
     manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(DatasetError, match="failed validation"):

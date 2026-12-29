@@ -79,6 +79,8 @@ TASK_TYPES = (
 
 #: Task types whose answer is the bare refusal :data:`~ragdoll.context.NOT_IN_CONTEXT`.
 REFUSAL_TASK_TYPES = ("unanswerable", "not_in_graph")
+#: ``provenance.params`` key of a written question's kind (``ragdoll.dataset.questions``).
+QUESTION_KIND = "question_kind"
 
 #: What a query trace teaches (``Trace.pattern``):
 #:   known       the first context already answers: reply "answer" at once
@@ -381,6 +383,11 @@ class Record:
         elif self.context is not None:
             missing = set(self.citations) - self.context.citable_ids()
             check(not missing, f"citations not in context: {sorted(missing)}")
+
+    def report_group(self) -> str:
+        """The group results are reported under: a written question's kind, else the task type."""
+        kind = self.provenance.params.get(QUESTION_KIND)
+        return kind if isinstance(kind, str) else self.task_type
 
     def gold_context(self) -> ContextBundle | None:
         """The context the answer is based on.

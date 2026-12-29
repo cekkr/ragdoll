@@ -275,6 +275,24 @@ class ImportConfig:
 
 
 @dataclass(frozen=True)
+class QuestionsConfig:
+    """Written questions about one document (``ragdoll.dataset.questions``)."""
+
+    #: JSON Lines file of questions with expected answers and quoted evidence.
+    path: Path
+    #: The document they are about, cut as the engine does with ``positions = true``.
+    document: Path
+    document_licence: str
+    #: Licence of the questions themselves.
+    licence: str
+    #: Must equal ``[engine] chunk_words``, or gold citations name other passages.
+    chunk_words: int = 60
+
+    def __post_init__(self) -> None:
+        _check(10 <= self.chunk_words <= 1000, "questions.chunk_words must be in [10, 1000]")
+
+
+@dataclass(frozen=True)
 class DatasetConfig:
     """Settings for building a dataset (ragdoll.dataset.build).
 
@@ -303,6 +321,8 @@ class DatasetConfig:
     histories: int = 0
     #: Independent fictional projects with matched evidence pairs.
     history_contrasts: int = 0
+    #: Written questions about a document (``[dataset.questions]``). Evaluation only.
+    questions: QuestionsConfig | None = None
 
     def __post_init__(self) -> None:
         _check(bool(self.allowed_licences), "dataset.allowed_licences must not be empty")
@@ -311,8 +331,14 @@ class DatasetConfig:
             or self.worlds is not None
             or bool(self.imports)
             or self.histories > 0
-            or self.history_contrasts > 0,
-            "dataset: set kg_path, [dataset.worlds], [[dataset.imports]], histories or history_contrasts",
+            or self.history_contrasts > 0
+            or self.questions is not None,
+            "dataset: set kg_path, [dataset.worlds], [[dataset.imports]], [dataset.questions], "
+            "histories or history_contrasts",
+        )
+        _check(
+            self.questions is None or self.kg_path is None,
+            "dataset: [dataset.questions] brings its own graph and excludes kg_path",
         )
         _check(0 <= self.histories <= 10000, "dataset.histories must be in [0, 10000]")
         _check(
@@ -1196,8 +1222,14 @@ class EngineConfig:
 
     #: Knowledge-graph JSON file loaded into the store.
     kg_path: Path | None = None
+    #: Name of an engine run whose ``kg.json`` is loaded (the latest one), e.g. a
+    #: reading run (``ragdoll.engine.reading``). Not together with ``kg_path``.
+    kg_run: str | None = None
     #: Text/Markdown files or directories (``*.md``, ``*.txt``) ingested as chunks.
     documents: tuple[Path, ...] = ()
+    #: Record the section and line numbers of every chunk (``ragdoll.passages``), for
+    #: books and other long texts. ``Procedure:`` sections are then not extracted.
+    positions: bool = False
     #: Licence of the documents; required when ``documents`` is set.
     document_licence: str | None = None
     #: Pitfall catalogues (KG JSON, ``ragdoll.pitfalls``) merged into the engine graph.
@@ -1214,9 +1246,16 @@ class EngineConfig:
 
     def __post_init__(self) -> None:
         _check(
-            self.kg_path is not None or bool(self.documents) or bool(self.pitfalls),
-            "engine: set kg_path, documents and/or pitfalls",
+            self.kg_path is not None
+            or self.kg_run is not None
+            or bool(self.documents)
+            or bool(self.pitfalls),
+            "engine: set kg_path or kg_run, documents and/or pitfalls",
         )
+        _check(
+            self.kg_path is None or self.kg_run is None, "engine: set only one of kg_path, kg_run"
+        )
+        _check(not self.positions or bool(self.documents), "engine.positions needs documents")
         _check(
             not self.documents or bool(self.document_licence),
             "engine.document_licence is required with engine.documents",
@@ -1231,6 +1270,23 @@ class EngineConfig:
             _DB_NAME_RE.fullmatch(self.cheetah_database) is not None,
             "engine.cheetah_database must be 1-64 letters, digits, '_' or '-'",
         )
+
+
+@dataclass(frozen=True)
+class ReadingConfig:
+    """A model reads documents in order and notes the situation (ragdoll.engine.reading)."""
+
+    #: Words of consecutive chunks read in one step; a step never crosses a section.
+    passage_words: int = 350
+    #: Most tokens of one note.
+    max_tokens: int = 220
+    #: Read only the first passages (for trying it out); the rest keep no state.
+    limit: int | None = None
+
+    def __post_init__(self) -> None:
+        _check(50 <= self.passage_words <= 4000, "reading.passage_words must be in [50, 4000]")
+        _check(64 <= self.max_tokens <= 1000, "reading.max_tokens must be in [64, 1000]")
+        _check(self.limit is None or self.limit > 0, "reading.limit must be > 0")
 
 
 @dataclass(frozen=True)
@@ -1449,6 +1505,7 @@ class RunConfig:
     judge: JudgeConfig | None = None
     probe: ProbeConfig | None = None
     engine: EngineConfig | None = None
+    reading: ReadingConfig | None = None
     learning: LearningConfig | None = None
     render: RenderConfig | None = None
     teacher: TeacherConfig | None = None
@@ -1467,6 +1524,11 @@ class RunConfig:
             "and start with a letter or digit",
         )
         _check(self.learning is None or self.kind == "engine", "[learning] needs kind = engine")
+        _check(
+            self.reading is None
+            or (self.kind == "engine" and self.engine is not None and self.engine.positions),
+            '[reading] needs kind = "engine" and engine.positions = true',
+        )
         _check(self.kind in RUN_KINDS, f"kind {self.kind!r} must be one of {RUN_KINDS}")
         _check(self.seed >= 0, "seed must be >= 0")
         _check(

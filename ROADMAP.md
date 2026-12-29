@@ -136,6 +136,10 @@ Status: exit criteria met on the toy data (2026-12-09): `examples/toy-docs/` is 
 - [ ] Feed general cheetah fixes/features found during ragdoll work back to cheetah `main` (policy in `AGENTS.md`). Done: pip-installable Python binder (SPDX licence). Block reads in the Python client (2026-12-23). Candidates: many index nodes per file, so that graphs beyond about 4,200 nodes load without hitting the open-file cap; configurable per-node term-index caps (today ~12 id/label + 20 property + 20 reference tokens, which limits long chunks); an IDF-aware, additive lexical score in `GRAPH_RECALL` (ragdoll re-scores seeds client-side today); `GRAPH_RECALL` filtering by label.
 - [ ] Retrieval quality on a real domain: tune `[retrieval]` (anchors, hops, decay, top_k) on a validation split; a per-question query budget report (done 2026-12-12: `retrieval_eval` writes `budget`; toy test split: at most 8 of 64 queries and 37 of 2,048 nodes). The tool exists: `retrieval_eval --grid` sweeps the settings on validation or train (test refused) and ranks them (2026-12-12; toy validation: 24 settings, `top_k = 5` reaches recall 1.0 at ~255 tokens against ~325–415 for 8 — 8 records, a plumbing check). Waiting for a real domain.
 
+- [x] [Read a whole book](docs/READING.md) with places and running notes, and answer 500 questions about it. Done 2026-12-29: 72.0% right by key and 66.1% by judge with the notes, 67.2% and 61.2% without them.
+- [ ] Find more of the evidence in long documents. On the book 100 of 461 answerable questions had no needed passage in the context, the largest cause of wrong answers. Choose settings on validation questions, and write more of them first (24 are too few).
+- [ ] Two-step answers that end on the wrong part ("The answer is …"), seen in 11 of 500 book answers. The MuSiQue answer style is a likely source, not checked. Fix it in training data, never with the book's questions.
+
 ## Phase 4 — Request interface and serving
 
 Exit criteria: a user can ask a question through the interface and receive an answer with cited graph sources, served entirely locally.
@@ -172,6 +176,8 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
+- 2026-12-28 — Commit one public-domain book (*Peter Pan*, Project Gutenberg #16) with 524 written questions as an evaluation set. Neither is ever training data. Reason: the other test sets use short contexts, and none asks about something that changes along a text.
+- 2026-12-28 — Passages of a long document may carry their section, lines and a model-written note of the situation (context format 2). The note is marked and kept apart from the document's text, because it can be wrong. Contexts without them do not change.
 - 2026-12-27 — The store learns from Wiktionary (kaikki.org) and WordNet, joined in one word file (CC BY-SA 4.0) that is shipped next to a model, never inside it. Reason: they are the only large sources checked whose licences allow that. MUSE, PanLex, BabelNet and SICK are non-commercial, PPDB could not be downloaded, and SNLI added nothing. STS-B, STS17 and SimLex-999 only measure ([table](docs/DATASETS_NEXT.md#word-and-sentence-data)). The engine uses the file only when `[retrieval] words_file` names it.
 - 2026-12-28 — Keep the 36-hour GGUF published. The complete mix fails its gate ([results](docs/FINETUNE.md#results-of-the-complete-mix-2026-12-28)).
 - 2026-12-27 — Synonyms and translations are learned by the graph store, so that similar words retrieve similar contexts. The query text is no longer expanded. Reason: the association then works for every model and needs no declared language. The general mechanism lives in cheetah (`GRAPH_WORDS`), the choice of senses in `ragdoll.engine.words` and `wordpack`. The WordNet traces of the adapter recipe are unchanged.

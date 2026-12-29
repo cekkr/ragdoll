@@ -72,6 +72,12 @@ refusals without context. Asked without context about the held-out entities of
 its own synth batch, it refused all 200 questions.
 [Training and evaluation details](docs/FINETUNE.md#36-hour-run-from-the-base-model-2026-12-20)
 
+## Reading a book
+
+The model can read a whole book in order, note the situation at each point and answer
+questions with the chapter and line numbers it relied on.
+[The 500-question test on *Peter Pan*](docs/READING.md)
+
 ## Quick start
 
 Requires git, git-lfs and Python >= 3.11.

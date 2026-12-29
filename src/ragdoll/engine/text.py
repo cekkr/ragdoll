@@ -56,7 +56,7 @@ def node_texts(kg: KnowledgeGraph) -> dict[str, str]:
 
     A fact reads as ``<subject name> <predicate> <value or object name>``, a
     procedure as its name, subject, preconditions and steps, a chunk as its
-    source title and text. Sources are provenance, not search targets.
+    source title, section, reading state and text. Sources are provenance, not search targets.
     """
     names = {e.id: e.name for e in kg.entities}
     titles = {s.id: s.title for s in kg.sources}
@@ -74,7 +74,11 @@ def node_texts(kg: KnowledgeGraph) -> dict[str, str]:
         parts.extend(step.text for step in proc.steps)
         texts[proc.id] = " ".join(parts)
     for chunk in kg.chunks:
-        texts[chunk.id] = f"{titles[chunk.source]} {chunk.text}"
+        # The chapter number too, so "chapter 4" finds "Chapter IV".
+        place = chunk.place
+        where = [place.section, place.chapter] if place else []
+        parts = [titles[chunk.source], *where, chunk.state, chunk.text]
+        texts[chunk.id] = " ".join(str(part) for part in parts if part)
     return texts
 
 

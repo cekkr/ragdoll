@@ -186,6 +186,9 @@ def _names(name: str, text: str) -> bool:
 
 def equivalent(record: Record, key: str, answer: str) -> bool:
     """Whether ``answer`` concludes with another accepted form of answer key ``key``."""
+    forms = record.provenance.params.get("key_aliases")
+    if isinstance(forms, dict) and any(key_found(f, normalize(answer)) for f in forms.get(key, ())):
+        return True
     end = conclusion(answer)
     listed = record.provenance.params.get("answer_aliases")
     aliases = {str(a) for a in listed} if isinstance(listed, (list, tuple)) else set()

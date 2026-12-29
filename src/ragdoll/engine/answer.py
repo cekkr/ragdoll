@@ -62,7 +62,8 @@ def cited_sources(bundle: ContextBundle, citations: Iterable[str]) -> list[dict[
     """Sources behind ``citations`` (ids not in the bundle are ignored), in citation order.
 
     Each entry: ``id``, ``title``, ``licence``, ``uri`` and ``cited_by`` (the
-    cited ids it supports). A cited procedure step resolves through its procedure.
+    cited ids it supports), plus ``places`` (cited id to chapter and lines) for
+    passages that record where they stand. A cited procedure step resolves through its procedure.
     """
     kg = bundle.graph
     citable = bundle.citable_ids()
@@ -91,6 +92,8 @@ def cited_sources(bundle: ContextBundle, citations: Iterable[str]) -> list[dict[
             )
             if cited not in entry["cited_by"]:
                 entry["cited_by"].append(cited)
+                if isinstance(node, Chunk) and node.place:
+                    entry.setdefault("places", {})[cited] = node.place.label()
     return list(entries.values())
 
 

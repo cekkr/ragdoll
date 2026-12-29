@@ -1,0 +1,18 @@
+# 500 test and 24 validation questions about a whole book, with gold passages
+# (docs/READING.md). Evaluation only: no record is ever training data.
+# Run: .venv/bin/python -m ragdoll.dataset.build configs/peter-pan-dataset.toml
+name = "peter-pan-questions"
+kind = "dataset"
+seed = 16
+
+[dataset]
+allowed_licences = ["Apache-2.0", "Public domain in the USA"]
+distractors = 4
+
+[dataset.questions]
+path = "../examples/books/peter-pan/questions.jsonl"
+document = "../examples/books/peter-pan/peter-pan.txt"
+document_licence = "Public domain in the USA"
+licence = "Apache-2.0"
+# Equal to [engine] chunk_words of the configs that answer, or the gold ids differ.
+chunk_words = 120

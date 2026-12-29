@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from ragdoll import paths
@@ -13,10 +15,11 @@ from ragdoll.context import (
     ContextError,
     build_messages,
     cite,
+    context_format,
     extract_citations,
     serialize_context,
 )
-from ragdoll.knowledge import load_kg
+from ragdoll.knowledge import KnowledgeGraph, KnowledgeGraphError, Place, load_kg
 
 
 @pytest.fixture(scope="module")
@@ -46,7 +49,7 @@ It must be inspected every 6 months and its seal replaced every 18 months."""
 
 
 def test_serialize_context_golden(kg):
-    assert CONTEXT_FORMAT_VERSION == 1
+    assert CONTEXT_FORMAT_VERSION == 2
     bundle = ContextBundle.from_graph(
         kg, ["f-zorvex7-open", "f-zorvex7-maker", "p-replace-seal", "c-valve-intro"]
     )
@@ -72,6 +75,26 @@ def test_serialize_jumps_and_early_end(kg):
     )
     assert "  [p-calibrate-ps4.s3] Apply 100 kPa and set the span.\n    End of procedure.\n" in text
     assert "Preconditions: Pump P2 is stopped" in text
+
+
+def test_place_and_state_need_format_2(kg):
+    chunk = dataclasses.replace(
+        kg.chunks[0], text="Text.", place=Place(4, 9, "Chapter IV. X", 4), state="Ada leads"
+    )
+    placed = dataclasses.replace(kg, chunks=(chunk,))
+    title = kg.node(chunk.source).title
+    assert serialize_context(ContextBundle.from_graph(placed, [chunk.id])) == (
+        f'[{chunk.id}] Excerpt from "{title}", Chapter IV. X, lines 4-9 '
+        "(at this point: Ada leads): Text."
+    )
+    assert (context_format([kg]), context_format([kg, placed])) == (1, 2)
+    again = KnowledgeGraph.from_dict(placed.to_dict())
+    assert again.chunks == placed.chunks
+    # Graphs without places keep their JSON, so stored content hashes still match.
+    assert set(kg.to_dict()["chunks"][0]) == {"id", "source", "text"}
+    for bad in (Place(5, 4), Place(0, 1), Place(1, 1, "two\nlines")):
+        with pytest.raises(KnowledgeGraphError):
+            dataclasses.replace(kg, chunks=(dataclasses.replace(chunk, place=bad),))
 
 
 def test_empty_bundle(kg):

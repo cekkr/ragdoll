@@ -56,7 +56,7 @@ from ragdoll.config import (
     add_override_argument,
     load_run_config,
 )
-from ragdoll.context import CONTEXT_FORMAT_VERSION, ContextBundle
+from ragdoll.context import LEGACY_CONTEXT_FORMAT, ContextBundle
 from ragdoll.dataset_files import DatasetError
 from ragdoll.engine.answer import Engine
 from ragdoll.engine.query import QueryBudget, QueryRunner
@@ -600,7 +600,7 @@ def probe_model(
         "format": {
             "probe": PROBE_FORMAT_VERSION,
             "composer": PROBE_COMPOSER_VERSION,
-            "context": CONTEXT_FORMAT_VERSION,
+            "context": LEGACY_CONTEXT_FORMAT,  # probes hold facts only
         },
         "selection": probes.info,
         "probes": {

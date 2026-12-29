@@ -23,8 +23,11 @@ from typing import Any
 from ragdoll.code import strip_code
 from ragdoll.knowledge import Chunk, Fact, KnowledgeGraph, Procedure
 
-#: Version of the text produced by serialize_context.
-CONTEXT_FORMAT_VERSION = 1
+#: Version of the text produced by serialize_context. Format 2 adds the place and the
+#: reading state of a chunk; a context without them renders as in format 1.
+CONTEXT_FORMAT_VERSION = 2
+LEGACY_CONTEXT_FORMAT = 1
+READABLE_CONTEXT_FORMATS = (1, 2)
 
 #: Version of the system prompts and message layout produced by build_messages.
 PROMPT_FORMAT_VERSION = 1
@@ -106,6 +109,7 @@ def serialize_context(bundle: ContextBundle) -> str:
             Then go to [p-1.s5]        (only if not simply the following step)
             End of procedure.          (only if a step ends it before the last one)
         [c-1] Excerpt from "<source title>": <text>
+        [c-1] Excerpt from "<title>", <section>, lines <a>-<b> (at this point: <state>): <text>
 
     An empty bundle renders as ``(no context)``.
     """
@@ -137,9 +141,17 @@ def serialize_context(bundle: ContextBundle) -> str:
                     for transition in step.next:
                         lines.append(f"    If {transition.when}: go to [{transition.to}]")
         else:
+            place = f", {node.place.label()}" if node.place else ""
+            state = f" (at this point: {node.state})" if node.state else ""
             title = kg.node(node.source).title
-            lines.append(f'[{node.id}] Excerpt from "{title}": {node.text}')
+            lines.append(f'[{node.id}] Excerpt from "{title}"{place}{state}: {node.text}')
     return "\n".join(lines)
+
+
+def context_format(graphs: Iterable[KnowledgeGraph]) -> int:
+    """The context format that contexts taken from ``graphs`` need."""
+    placed = any(c.place or c.state for graph in graphs for c in graph.chunks)
+    return CONTEXT_FORMAT_VERSION if placed else LEGACY_CONTEXT_FORMAT
 
 
 def build_messages(question: str, context: ContextBundle | None) -> list[dict[str, str]]:

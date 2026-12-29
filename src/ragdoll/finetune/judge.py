@@ -21,7 +21,8 @@ items the run recorded (``context_items``) on the record's trace graph,
 not judged there), ``closed_book`` none.
 
 The prompt (:data:`JUDGE_SYSTEM_PROMPT`, :func:`judge_messages`) is versioned
-by :data:`JUDGE_PROMPT_VERSION`; the reply must be one JSON object
+by :data:`JUDGE_PROMPT_VERSION` (2: citation ids are left out when there is no
+context to check them against); the reply must be one JSON object
 ``{"correct": bool, "faithful": bool | null, "reason": str}``
 (:func:`parse_verdict`). A reply that is not is recorded as ``unparsed`` and
 counts in no rate.
@@ -62,7 +63,7 @@ from ragdoll.config import (
     add_override_argument,
     load_run_config,
 )
-from ragdoll.context import ContextBundle, serialize_context
+from ragdoll.context import ContextBundle, extract_citations, serialize_context
 from ragdoll.dataset_files import DatasetError, load_dataset
 from ragdoll.finetune.evaluate import METRICS_FILE, PREDICTIONS_FILE
 from ragdoll.finetune.metrics import CLOSED_BOOK, PLANNED, WITH_CONTEXT
@@ -72,7 +73,7 @@ from ragdoll.runs import create_run_dir, latest_run, write_json
 JUDGMENTS_FILE = "judgments.jsonl"
 JUDGE_METRICS_FILE = "judge_metrics.json"
 #: Bump on any change to the judge prompt or verdict format.
-JUDGE_PROMPT_VERSION = "1"
+JUDGE_PROMPT_VERSION = "2"
 
 JUDGE_SYSTEM_PROMPT = (
     "You grade the answers of a question-answering system that must answer only from the "
@@ -92,13 +93,26 @@ class JudgeError(ValueError):
     """An evaluation run cannot be judged."""
 
 
+def without_citations(text: str) -> str:
+    """``text`` without the ids it cites (brackets in code stay)."""
+    for item in extract_citations(text):
+        text = re.sub(rf"[ \t]*\[{re.escape(item)}\]", "", text)
+    return text
+
+
 def judge_messages(
     question: str, reference: str, answer: str, context: ContextBundle | None
 ) -> list[Message]:
-    """The judge prompt for one answer."""
+    """The judge prompt for one answer.
+
+    Without a context the judge cannot check a citation, so both texts are shown without
+    theirs: it used to reject right answers for citing another passage than the reference.
+    """
     parts = []
     if context is not None:
         parts.append(f"Context:\n{serialize_context(context)}")
+    else:
+        reference, answer = without_citations(reference), without_citations(answer)
     parts += [
         f"Question: {question}",
         f"Reference answer: {reference}",
@@ -170,7 +184,7 @@ def judge_predictions(
         judgment: dict[str, Any] = {
             "record_id": record.id,
             "mode": prediction["mode"],
-            "group": prediction.get("pattern") or record.task_type,
+            "group": prediction.get("pattern") or record.report_group(),
             "context": context is not None,
             "answer_correct": key_correct,
             "reply": completion.text,

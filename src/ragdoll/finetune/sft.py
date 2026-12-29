@@ -60,7 +60,6 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.context import (
-    CONTEXT_FORMAT_VERSION,
     DO_NOT_KNOW,
     NOT_IN_CONTEXT,
     PROMPT_FORMAT_VERSION,
@@ -484,7 +483,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "planning": config_to_dict(config)["planning"],
             "formats": {
                 "sft": SFT_VERSION,
-                "context": CONTEXT_FORMAT_VERSION,
+                "context": manifest["formats"]["context"],
                 "prompt": PROMPT_FORMAT_VERSION,
                 "planning": manifest["formats"].get("planning", LEGACY_PLANNING_FORMAT),
             },

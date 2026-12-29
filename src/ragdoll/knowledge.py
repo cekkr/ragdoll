@@ -21,7 +21,9 @@ File format (``KG_FORMAT_VERSION`` = 1), JSON::
      "facts":      [{"id", "subject", "predicate", "value" | "object", "sources"}],
      "procedures": [{"id", "name", "subject"?, "preconditions"?, "sources",
                      "steps": [{"id", "text", "next"?: [{"to", "when"?}]}]}],
-     "chunks":     [{"id", "source", "text"}]}
+     "chunks":     [{"id", "source", "text", "place"?, "state"?}]}
+
+A chunk's ``place`` is ``{"lines": [first, last], "section"?, "chapter"?}``.
 
 A step without ``next`` continues with the following step (or ends the
 procedure if it is the last); ``"next": []`` ends it explicitly. Predicates are
@@ -120,10 +122,33 @@ class Procedure:
 
 
 @dataclass(frozen=True)
+class Place:
+    """Where in its document a chunk stands (``ragdoll.passages``)."""
+
+    #: First and last line of the passage in the file, counted from 1.
+    first_line: int
+    last_line: int
+    #: Heading of the section it stands in, e.g. ``Chapter IV. THE FLIGHT``.
+    section: str | None = None
+    #: Number of that chapter, when the heading has one.
+    chapter: int | None = None
+
+    def label(self) -> str:
+        """``Chapter IV. THE FLIGHT, lines 1400-1412``."""
+        one = self.first_line == self.last_line
+        lines = f"line {self.first_line}" if one else f"lines {self.first_line}-{self.last_line}"
+        return f"{self.section}, {lines}" if self.section else lines
+
+
+@dataclass(frozen=True)
 class Chunk:
     id: str
     source: str
     text: str
+    place: Place | None = None
+    #: What holds at this point of the document, written by a model while it read
+    #: the document in order (``ragdoll.engine.reading``). Not text of the source.
+    state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -227,7 +252,7 @@ class KnowledgeGraph:
                 for f in self.facts
             ],
             "procedures": [_procedure_dict(p) for p in self.procedures],
-            "chunks": [{"id": c.id, "source": c.source, "text": c.text} for c in self.chunks],
+            "chunks": [_chunk_dict(c) for c in self.chunks],
         }
 
     def content_hash(self) -> str:
@@ -366,10 +391,29 @@ def _parse_procedure(d: Mapping[str, Any]) -> Procedure:
 
 
 def _parse_chunk(d: Mapping[str, Any]) -> Chunk:
-    _no_unknown(d, {"id", "source", "text"}, "chunk")
+    _no_unknown(d, {"id", "source", "text", "place", "state"}, "chunk")
     return Chunk(
-        id=_str(d, "id", "chunk"), source=_str(d, "source", "chunk"), text=_str(d, "text", "chunk")
+        id=_str(d, "id", "chunk"),
+        source=_str(d, "source", "chunk"),
+        text=_str(d, "text", "chunk"),
+        place=None if d.get("place") is None else _parse_place(d["place"], d.get("id")),
+        state=_opt_str(d, "state", "chunk"),
     )
+
+
+def _parse_place(d: Any, chunk_id: Any) -> Place:
+    where = f"chunk {chunk_id!r}: place"
+    _no_unknown(d, {"lines", "section", "chapter"}, where)
+    lines, chapter = d.get("lines"), d.get("chapter")
+    if (
+        not isinstance(lines, (list, tuple))
+        or len(lines) != 2
+        or not all(type(n) is int for n in lines)
+    ):
+        raise KnowledgeGraphError(f"{where}: lines must be [first, last]")
+    if chapter is not None and type(chapter) is not int:
+        raise KnowledgeGraphError(f"{where}: chapter must be an integer")
+    return Place(lines[0], lines[1], _opt_str(d, "section", where), chapter)
 
 
 def _no_unknown(d: Any, allowed: set[str], what: str) -> None:
@@ -400,6 +444,19 @@ def _strs(d: Mapping[str, Any], key: str, what: str) -> tuple[str, ...]:
 
 def _drop_empty(**fields: Any) -> dict[str, Any]:
     return {k: v for k, v in fields.items() if v not in (None, [], ())}
+
+
+def _chunk_dict(c: Chunk) -> dict[str, Any]:
+    entry: dict[str, Any] = {"id": c.id, "source": c.source, "text": c.text}
+    if c.place is not None:
+        entry["place"] = _drop_empty(
+            lines=[c.place.first_line, c.place.last_line],
+            section=c.place.section,
+            chapter=c.place.chapter,
+        )
+    if c.state is not None:
+        entry["state"] = c.state
+    return entry
 
 
 def _procedure_dict(p: Procedure) -> dict[str, Any]:
@@ -463,7 +520,14 @@ def _validate(kg: KnowledgeGraph) -> None:
         _require_sources(procedure.sources, owner, fail, require)
         _validate_steps(procedure, fail)
     for chunk in kg.chunks:
-        require(chunk.source, Source, f"chunk {chunk.id!r}", "source")
+        owner = f"chunk {chunk.id!r}"
+        require(chunk.source, Source, owner, "source")
+        # Place and state are rendered on the chunk's one context line.
+        shown = [chunk.state, chunk.place.section if chunk.place else None]
+        if any(text is not None and len(text.splitlines()) != 1 for text in shown):
+            fail(f"{owner}: section and state must be one non-empty line")
+        if chunk.place and not 1 <= chunk.place.first_line <= chunk.place.last_line:
+            fail(f"{owner}: invalid lines {chunk.place.first_line}-{chunk.place.last_line}")
 
 
 def _require_sources(sources: tuple[str, ...], owner: str, fail: Any, require: Any) -> None:
