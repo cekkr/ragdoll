@@ -1178,6 +1178,11 @@ class Synthesizer:
         temperature = 0.0 if number == 0 else self.settings.retry_temperature
         return self.chat(messages, temperature=temperature)
 
+    def split(self, episode: Episode) -> str:
+        return assign_split(
+            episode.group, self.seed, self.settings.validation_fraction, self.settings.test_fraction
+        )
+
     def chain_records(self, episode: Episode, rng: random.Random) -> tuple[list[Record], dict]:
         """The records of one chain of ``episode`` and a result row for ``results.jsonl``."""
         if self.guided:
@@ -1186,6 +1191,11 @@ class Synthesizer:
             span = self.settings.max_hops - self.settings.min_hops + 1
             hops = self.settings.min_hops + self.attempts_by_source[source] % span
             self.attempts_by_source[source] += 1
+            cycle = self.settings.train_hops
+            if cycle and self.split(episode) == "train":
+                key = f"train:{source}"
+                hops = cycle[self.attempts_by_source[key] % len(cycle)]
+                self.attempts_by_source[key] += 1
         else:
             hops = rng.randint(self.settings.min_hops, self.settings.max_hops)
         chain = find_chain(episode.kg, rng, hops, episode.start, episode.unique_hop)
@@ -1310,18 +1320,15 @@ class Synthesizer:
                 "answer_writer": writer if variant.name != "absent" else "template",
                 "checks_version": SYNTH_CHECKS_VERSION,
             }
+            if self.settings.train_hops and self.split(episode) == "train":
+                params["train_hops"] = list(self.settings.train_hops)
             if variant.real_answer:
                 params["real_answer"] = list(variant.real_answer)
             records.append(
                 Record(
                     id=f"sy.{episode.id}.{variant.name}.{self.numbers[episode.id]:02d}",
                     task_type="query_trace",
-                    split=assign_split(
-                        episode.group,
-                        self.seed,
-                        self.settings.validation_fraction,
-                        self.settings.test_fraction,
-                    ),
+                    split=self.split(episode),
                     group=episode.group,
                     question=question,
                     answer=text,

@@ -2367,6 +2367,118 @@ excluding model load (`20261228T160236Z-guided-false`, `20261228T160554Z-guided-
 These were single timing runs from a working copy based on `03481b6` without Git metadata
 on the server. They do not establish a general speedup or a change in answer quality.
 
+## Feedback during training
+
+### What the ROCm run tells us
+
+The live `20261228T182745Z-quota-2000-train` job uses dataset `aaaa1a6b9c9a4d1b`,
+seed 47, the published adapter and four guided synthetic examples per step of 16.
+It plans 2,000 steps. The first 600 took 11.8 hours including validation. These are
+interim observations from the existing trainer on the same 800 validation steps
+(30,936 completion tokens) at each check, read on 2026-12-29.
+
+| Step | Token loss | Wrong next tokens | MuSiQue citation loss | Guided synthetic plan loss |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.26620 | 1,579 | 0.23954 | 0.96882 |
+| 150 | 0.03646 | 306 | 0.23970 | 0.02059 |
+| 300 | 0.03334 | 302 | 0.23660 | 0.01584 |
+| 450 | 0.02979 | 252 | 0.23300 | 0.00484 |
+| 600 | 0.03251 | 274 | 0.24661 | 0.00723 |
+
+The model learned the guided format quickly. MuSiQue citation loss stayed near
+its starting point on just 29 examples. Each token was predicted after a correct
+prefix. A single wrong entity in a generated query can change every later step.
+The [previous complete mix](#results-of-the-complete-mix-2026-12-28) reached
+0.0299 loss and lost five net planned answers against the published model on v3.
+Neither a lower loss nor a small change on this sample establishes a gain.
+
+### First experiment
+
+[feedback-train.toml](../configs/feedback-train.toml) runs a short experiment with
+adaptive supervised fine-tuning. It scores the current adapter's own greedy replies.
+The reward changes the relative weight of verified training targets. Gradients
+still come from those targets. This avoids learning from incorrect model text and
+keeps one model in memory. Policy-gradient training would need sampled trajectories
+and a reward that tolerates different valid paths. The current checks compare
+individual steps against one verified path, so using them to optimize whole
+trajectories could penalize good alternatives.
+
+Use the same [complete mix](#the-complete-mix) SFT directory and starting adapter
+for both arms. The trainer needs the original dataset at the path recorded by SFT.
+Each fresh run follows the [training database reset](#fresh-training-and-cheetah)
+rule. The optional preflight skips generation and its time estimate excludes checks.
+
+```bash
+python -m ragdoll.finetune.train configs/feedback-train.toml --check
+python -m ragdoll.finetune.train configs/feedback-train.toml \
+  --set name=feedback-control --set train.feedback_strength=0
+python -m ragdoll.finetune.train configs/feedback-train.toml
+```
+
+The recipe checks step zero and every 25 steps for up to 200 steps. Compare the
+arms at common steps and record elapsed time including generation. To compare
+a full 200 steps in both arms, set `--set train.early_stopping_patience=0` on both.
+Run the arms separately. No second inference server or GGUF export is needed for
+these checks. No full-size feedback run has been measured yet.
+
+- **Training signal.** Set `[train] feedback_per_group` to 1–32 (default 0, off).
+  Each source and objective gets up to that many prompts per check. Guided synth
+  also splits by chain depth. The training draw rotates in seeded hash order.
+  A group with `e` errors among `n` replies gets a target weight of
+  `1 + feedback_strength * e / (n + 2)`. The first check uses that value.
+  Later checks average it with the group's previous weight. Strength ranges from
+  0 to 1. With two replies a group's multiplier cannot exceed 1.5. The optimizer
+  normalizes within each batch. The order and any source quotas are unchanged.
+- **Validation.** The same sampling rule takes a fixed draw from the validation
+  subset every time. Validation errors select the adapter among trained steps,
+  breaking ties by lower uniform validation loss. Patience counts checks without
+  a reduction in errors since the best trained step. The example uses three.
+  Step zero is a baseline. Compare it with the selected step before spending time
+  on export. Validation never contributes to weights or synthesis. The test
+  split and Peter Pan stay outside the loop.
+- **Scoring.** The adapter sees the exact replay prompt with no target tokens.
+  Plans must match the action, queries and discarded IDs. A required retrieval
+  note can use different wording. Cited answers must satisfy the answer keys,
+  cover the required evidence without extra citations and preserve procedure
+  order. Answers without keys fall back to reference text. Refusals must decline
+  and cite the expected set. Generation stops at 192 new tokens. Truncation
+  counts as a failure. Longer reference steps are excluded from generation
+  and remain in ordinary training and loss evaluation.
+- **Inspect and recover.** In the run directory, `feedback/step-000025.json`
+  gives the replies, reasons, counts, time and next weights. Summaries appear
+  in `train_log.jsonl` and `train.json`, with the baseline in `initial_feedback`.
+  Resume with the rolling checkpoint on the same data. The checkpoint restores
+  the original baseline and weights, and the validation history fixes the next
+  draw. Use `evaluate_before = true`, a positive `eval_every`, no loss delta
+  and no guarded selection.
+
+### Change the next synthetic batch
+
+For guided synthetic training steps, two or more errors at a depth and an error
+rate of at least one third add one extra turn at that depth to the 1–5 cycle.
+When a depth qualifies the trainer writes one CLI override for that check.
+For example, with `run` set to the training run directory and an unused range
+of world indices, the following builds a separate candidate pool.
+
+```bash
+python -m ragdoll.dataset.synth configs/full-synth.toml \
+  --set name=feedback-synth --set synth.worlds_start=102000 \
+  --set synth.worlds_count=100 --set "$(cat "$run/feedback/synth-000025.txt")"
+```
+
+`[synth] train_hops` must include each configured depth once or twice.
+Only train groups follow the new cycle. Validation and test keep the original
+depth schedule. A missing override means no extra turn was recommended.
+Keep the teacher off a GPU occupied by training. Check the resulting manifest,
+then add train records with a version-pinned `[curate.expand]` and rebuild SFT
+for a new experiment. No active export is edited or replaced. Compare against
+an equal-size uniform pool before attributing a change to the depth schedule.
+
+Small checks are noisy and condition on correct previous rounds. Confirm any
+candidate with [fixed planned validation](#choose-the-checkpoint-by-its-answers)
+and the existing matched-control and published-model gates. Run the independent
+[book assessment](READING.md) at the end.
+
 ## 1. Set up the machine
 
 On Linux with ROCm installed (check `rocminfo`), Python ≥ 3.11, git, git-lfs, Go ≥ 1.24.4 for cheetah, cmake and a C++ compiler:

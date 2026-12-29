@@ -158,6 +158,9 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 ## Phase 5 — Continuous improvement
 
+- [x] [Feedback during training](docs/FINETUNE.md#feedback-during-training) (2026-12-29). Greedy training errors adjust supervised loss weights and suggest a depth cycle for fresh guided training worlds. A separate fixed validation draw ranks checkpoints and can stop a plateau. Verified offline, including recovery on a tiny model.
+- [ ] Compare the 200-step feedback pilot with zero feedback strength on the same export and seed. Measure generation overhead, planned answers, citations, wrong refusals and query errors. Separately compare the recommended depth mix with the same number of uniform examples. Reserve Peter Pan for final evaluation.
+- [ ] Test train-only multi-round rollouts with the real planner. Check alternative valid paths and unsupported answers before considering a policy-gradient objective. Measure the extra GPU time per gained answer.
 - [x] Opt-in [real-time learning](docs/LEARNING.md) from deliberate user input and attributed documents, including a separate clock for when a statement was learned, linked corrections and changes, user-specific evidence, pinned publication priorities, and a synthetic training and evaluation path.
 - [x] [Paired evidence training and evaluation](docs/FINETUNE.md#paired-evidence-experiment) with source-rank reversals, user-specific comparisons, linked corrections and withdrawals. The 168-step experiment passed all four comparisons on both synthetic history tests and failed all three v3 gates. The 36-hour GGUF remains the published model.
 - [x] [Mixed training](docs/FINETUNE.md#mixed-evidence-and-graph-training) interleaves evidence comparisons, graph plans, citations and refusals. The 385-step experiment selected step 360 by combined validation loss. The candidate regressed on v3 gold-context accuracy against the published model.
@@ -176,6 +179,7 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
+- 2026-12-29 — Start with bounded, reward-weighted supervised training. The complete mix lowered loss while losing planned answers. Step checks can direct training effort cheaply enough to test in a short pilot. Only training replies influence weights and synthesis. Validation controls selection and stopping. New synthetic data still go through curation and SFT in separate runs.
 - 2026-12-28 — Commit one public-domain book (*Peter Pan*, Project Gutenberg #16) with 524 written questions as an evaluation set. Neither is ever training data. Reason: the other test sets use short contexts, and none asks about something that changes along a text.
 - 2026-12-28 — Passages of a long document may carry their section, lines and a model-written note of the situation (context format 2). The note is marked and kept apart from the document's text, because it can be wrong. Contexts without them do not change.
 - 2026-12-27 — The store learns from Wiktionary (kaikki.org) and WordNet, joined in one word file (CC BY-SA 4.0) that is shipped next to a model, never inside it. Reason: they are the only large sources checked whose licences allow that. MUSE, PanLex, BabelNet and SICK are non-commercial, PPDB could not be downloaded, and SNLI added nothing. STS-B, STS17 and SimLex-999 only measure ([table](docs/DATASETS_NEXT.md#word-and-sentence-data)). The engine uses the file only when `[retrieval] words_file` names it.

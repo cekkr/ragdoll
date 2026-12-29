@@ -39,6 +39,29 @@ def validation_records(report: dict[str, Any], examples: Sequence[Example]) -> d
     return by_id
 
 
+def greedy_reply(
+    model: Any, tokenizer: Any, device: str, example: Example, limit: int
+) -> tuple[str, bool]:
+    """Decode from the prompt alone in evaluation mode. Return text and completion status."""
+    import torch
+
+    ids = torch.tensor([example.prompt_ids], device=device)
+    eos = example.completion_ids[-1]
+    output = model.generate(
+        input_ids=ids,
+        attention_mask=torch.ones_like(ids),
+        use_cache=True,
+        do_sample=False,
+        max_new_tokens=limit,
+        pad_token_id=eos,
+        eos_token_id=eos,
+    )
+    tokens = output[0, ids.shape[1] :]
+    return tokenizer.decode(tokens, skip_special_tokens=True), bool(
+        len(tokens) and tokens[-1] == eos
+    )
+
+
 def decisions(
     model: Any,
     tokenizer: Any,
@@ -60,18 +83,7 @@ def decisions(
             for example in examples:
                 if example.objective not in ("gold", "refusal"):
                     continue
-                ids = torch.tensor([example.prompt_ids], device=device)
-                eos = example.completion_ids[-1]
-                output = model.generate(
-                    input_ids=ids,
-                    attention_mask=torch.ones_like(ids),
-                    use_cache=True,
-                    do_sample=False,
-                    max_new_tokens=128,
-                    pad_token_id=eos,
-                    eos_token_id=eos,
-                )
-                answer = tokenizer.decode(output[0, ids.shape[1] :], skip_special_tokens=True)
+                answer, _ = greedy_reply(model, tokenizer, device, example, 128)
                 if example.objective == "gold":
                     record = records[example.key.rsplit(":", 1)[0]]
                     score = score_answer(record, answer, mode=WITH_CONTEXT)

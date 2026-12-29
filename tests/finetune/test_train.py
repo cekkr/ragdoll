@@ -655,7 +655,8 @@ def test_validation_subset_is_fixed_by_key():
 
 @pytest.mark.parametrize("weight", [1.0, 6.0])
 @pytest.mark.parametrize("average", [False, True])
-def test_first_token_weight_matches_explicit_completion_gradient(weight, average):
+@pytest.mark.parametrize("scale", [1.0, 1.5])
+def test_first_token_weight_matches_explicit_completion_gradient(weight, average, scale):
     from types import SimpleNamespace
 
     from ragdoll.config import TrainConfig
@@ -675,6 +676,8 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight, average
     if average:
         weights[:3] /= weights[:3].sum()
         weights[3:] /= weights[3:].sum()
+    batch[0].loss_scale = scale
+    weights[:3] *= scale
     expected = (per_token * weights).sum() / weights.sum()
     expected.backward()
     assert train.evaluate_loss(model, batch, "cpu") == pytest.approx(
@@ -1060,3 +1063,92 @@ def test_source_quota_cycles_separately_and_matches_planned_mix(tmp_path):
     assert mix["sources"]["synth:guided"] == {"seen": 20, "share": 0.4, "available": 6}
     with pytest.raises(train.TrainError, match="cannot fill"):
         train.planned_mix(examples[5:], settings, 3, 0, 10)
+
+
+def test_feedback_updates_restores_and_stops_on_generated_validation(setup, tmp_path, monkeypatch):
+    from ragdoll.finetune import feedback
+    from ragdoll.records import iter_records
+
+    base, tokenizer = setup
+    sft = tiny_sft(tmp_path / "sft", tokenizer)
+    report = json.loads((sft / SFT_REPORT).read_text())
+    dataset = paths.REPO_ROOT / "datasets/agentic-1k-v3"
+    report.update(
+        dataset_dir=str(dataset),
+        dataset_version=json.loads((dataset / "manifest.json").read_text())["dataset_version"],
+    )
+    (sft / SFT_REPORT).write_text(json.dumps(report))
+    for split in ("train", "validation"):
+        path = sft / sft_file(split)
+        records = (
+            r
+            for r in iter_records(dataset / f"{split}.jsonl")
+            if r.trace and r.answerable and r.citations
+        )
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for i, row in enumerate(rows):
+            row.update(record=next(records).id, objective="citation", source="a" if i % 2 else "b")
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    # Exercise generation on the real tiny model once, then script the checks to
+    # force validation to disagree with the decreasing loss and test a resume.
+    monkeypatch.setattr(feedback, "MAX_TOKENS", 6)
+    settings = {
+        "max_steps": 6,
+        "eval_every": 1,
+        "feedback_per_group": 1,
+        "evaluate_before": True,
+        "early_stopping_patience": 2,
+        "checkpoint_every": 1,
+        "transcript_every": 0,
+    }
+    original = feedback.greedy_reply
+    checks = []
+
+    def reply(model, tokenizer, device, row, limit):
+        if not checks:
+            text, ended = original(model, tokenizer, device, row, limit)
+            assert isinstance(text, str) and isinstance(ended, bool)
+        checks.append(row.key)
+        return "reply", True
+
+    monkeypatch.setattr(feedback, "greedy_reply", reply)
+
+    def verdict(record, objective, reference, reply):
+        if record.split == "validation":
+            return "pass" if len(checks) == 6 else "wrong_answer"
+        return "pass" if len(checks) % 3 == 1 else "wrong_answer"
+
+    monkeypatch.setattr(feedback, "verdict", verdict)
+    monkeypatch.setattr(train, "validation_losses", lambda *a, **kw: (1 / (len(checks) + 1), {}))
+    full, ok = train.run(config(tmp_path, sft, base, name="full", **settings))
+    result = json.loads((full / train.TRAIN_REPORT).read_text())
+    assert ok and result["steps"] == 3 and result["best_step"] == 1
+    assert result["stop_reason"] == "validation_plateau"
+    assert result["initial_feedback"]["weights"] == {
+        "a/citation": 1,
+        "b/citation": pytest.approx(4 / 3),
+    }
+    assert (full / "feedback/step-000001.json").is_file()
+    assert result["validation_history"][-1]["validation_loss"] < result["best_validation_loss"]
+    checks.clear()
+    original_step = train.optimizer_step
+
+    def interrupt(model, batch, optimizer, scheduler, *args):
+        if scheduler.last_epoch == 2:
+            raise train.TrainError("interrupt")
+        return original_step(model, batch, optimizer, scheduler, *args)
+
+    monkeypatch.setattr(train, "optimizer_step", interrupt)
+    with pytest.raises(train.TrainError, match="interrupt"):
+        train.run(config(tmp_path, sft, base, name="partial", **settings))
+    partial = next((tmp_path / "runs/finetune").glob("*-partial"))
+    monkeypatch.setattr(train, "optimizer_step", original_step)
+    resumed, ok = train.run(
+        config(tmp_path, sft, base, name="resumed", resume_from=str(partial), **settings)
+    )
+    other = json.loads((resumed / train.TRAIN_REPORT).read_text())
+    assert ok and other["validation_history"] == result["validation_history"]
+    assert other["steps"] == 3 and other["best_step"] == 1
+    weights = Path(train.LAST_ADAPTER_DIR) / "adapter_model.safetensors"
+    assert (resumed / weights).read_bytes() == (full / weights).read_bytes()

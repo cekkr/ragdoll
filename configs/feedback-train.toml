@@ -1,0 +1,24 @@
+# Short paired experiment on the same SFT export and initial adapter.
+# For the fixed-weight control add --set name=feedback-control --set train.feedback_strength=0
+name = "feedback-train"
+kind = "finetune"
+seed = 47
+
+[train]
+sft_run = "full-sft"
+init_run = "agentic-long-train"
+device = "cuda"
+load_in_4bit = true
+learning_rate = 5e-5
+max_steps = 200
+warmup_ratio = 0.05
+eval_every = 25
+evaluate_before = true
+validation_examples = 200
+feedback_per_group = 2
+feedback_strength = 1.0
+early_stopping_patience = 3
+keep_adapters = true
+checkpoint_every = 0
+checkpoint_interval_seconds = 600
+transcript_every = 25

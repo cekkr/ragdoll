@@ -32,6 +32,8 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
   count. By default the lowest token-average validation loss wins.
   Alternatively, ``batch_source`` reserves ``source_examples`` per step for
   one source and reports validation losses by source and objective.
+  ``feedback_per_group`` runs greedy step checks, adjusts relative loss weights
+  from train failures and ranks checkpoints by validation errors then loss.
   ``guarded_selection`` prioritizes generated graph accuracy and refusals,
   then preservation of graph losses, then relative loss across objectives.
 
@@ -82,6 +84,7 @@ from ragdoll.config import (
 from ragdoll.engine.cheetah import CheetahGraphStore, LocalCheetahServer
 from ragdoll.engine.store import GraphStoreError
 from ragdoll.finetune import selection
+from ragdoll.finetune.feedback import Feedback
 from ragdoll.finetune.sft import SFT_REPORT, SFT_VERSION, sft_file
 from ragdoll.finetune.transcript import EXAMPLES_FILE, ExampleLog, Seen
 from ragdoll.records import record_source
@@ -117,6 +120,8 @@ class Example:
     objective: str = ""
     #: Where the example comes from (``sft.step_source``; older exports: from the record id).
     source: str = ""
+    #: Training-only multiplier, normalized within each optimizer step.
+    loss_scale: float = 1.0
 
     @property
     def tokens(self) -> int:
@@ -142,10 +147,14 @@ def load_sft(sft_dir: Path) -> tuple[dict[str, Any], dict[str, list[Example]]]:
         raise TrainError(f"{report_path}: sft version {report.get('version')} != {SFT_VERSION}")
     splits: dict[str, list[Example]] = {}
     for split in report["splits"]:
+        if split not in ("train", "validation"):
+            raise TrainError(f"unexpected SFT split {split!r}")
         examples = []
         with (sft_dir / sft_file(split)).open(encoding="utf-8") as lines:
             for line in lines:
                 row = json.loads(line)
+                if row.get("split", split) != split:
+                    raise TrainError(f"SFT row in wrong split: {split}")
                 key = f"{row.get('record', '')}:{row.get('step', '')}"
                 examples.append(
                     Example(
@@ -290,6 +299,8 @@ def recovery_rows(
     prior["train"].setdefault("batch_source", None)
     prior["train"].setdefault("source_examples", 0)
     prior["train"].setdefault("guarded_selection", False)
+    prior["train"].setdefault("feedback_per_group", 0)
+    prior["train"].setdefault("feedback_strength", 1.0)
     prior["train"].setdefault("average_examples", False)
     prior["train"].setdefault("pass_tokens", 0)
     prior["train"].setdefault("cheetah_port", None)
@@ -719,14 +730,15 @@ def optimizer_step(
     import torch
 
     weight = settings.first_token_weight
-    tokens = sum(len(e.completion_ids) for e in batch) + (weight - 1) * len(batch)
+
+    def mass(example: Example) -> float:
+        return len(example.completion_ids) + weight - 1
+
+    normalizer = sum(e.loss_scale * (1 if settings.average_examples else mass(e)) for e in batch)
     total = 0.0
     for group in passes(batch, settings.pass_tokens):
         denominators = [
-            (len(e.completion_ids) + weight - 1) * len(batch)
-            if settings.average_examples
-            else tokens
-            for e in group
+            normalizer * (mass(e) if settings.average_examples else 1) / e.loss_scale for e in group
         ]
         losses = group_losses(model, group, device, first_token_weight=weight, seen=seen)
         loss = (losses / torch.tensor(denominators, device=device)).sum()
@@ -816,6 +828,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     f"mixed_batches needs evidence, plan and citation objectives in {split}. "
                     "Re-export mixed SFT data and check validation_examples."
                 )
+    feedback = (
+        Feedback(report, train, validation, config.seed) if settings.feedback_per_group else None
+    )
     labels = selection.validation_records(report, validation) if settings.guarded_selection else {}
     accumulation = settings.grad_accumulation
     steps_per_epoch = math.ceil(len(train) / accumulation)
@@ -835,8 +850,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         if checkpoint_path.is_file():
             checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
         else:
-            if settings.guarded_selection:
-                raise TrainError("guarded_selection recovery requires the rolling checkpoint")
+            if settings.guarded_selection or feedback:
+                raise TrainError(
+                    "guarded_selection or feedback recovery requires the rolling checkpoint"
+                )
             if (
                 settings.resume_learning_rate is not None
                 or settings.resume_lr_decay is not None
@@ -1004,16 +1021,32 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     examples_log = ExampleLog(run_dir, tokenizer, settings.transcript_every)
     if settings.transcript_every:
         print(f"example log: {run_dir / EXAMPLES_FILE}", flush=True)
+
+    def measure_feedback(step: int, draw: int) -> dict[str, Any]:
+        assert feedback is not None
+        return feedback.measure(
+            model,
+            tokenizer,
+            device,
+            run_dir / "feedback",
+            step,
+            per_group=settings.feedback_per_group,
+            strength=settings.feedback_strength,
+            draw=draw,
+        )
+
     initial: dict[str, Any] = {}
-    if settings.guarded_selection and checkpoint is not None:
+    if (settings.guarded_selection or feedback) and checkpoint is not None:
         initial = checkpoint["initial"]
+        if feedback:
+            feedback.apply(checkpoint["feedback_weights"])
     elif settings.evaluate_before:
         baseline, losses = validation_losses(
             model,
             validation,
             device,
             mixed=settings.mixed_batches,
-            by_source=settings.batch_source is not None,
+            by_source=settings.batch_source is not None or feedback is not None,
             pass_tokens=settings.pass_tokens,
             seen=(seen := examples_log.watch()),
         )
@@ -1023,6 +1056,8 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         initial["initial_validation_loss"] = baseline
         if losses:
             initial["initial_objective_losses"] = losses
+        if feedback:
+            initial["initial_feedback"] = measure_feedback(0, 0)
         if settings.guarded_selection:
             initial["initial_decisions"] = selection.decisions(
                 model, tokenizer, device, validation, labels, answers := examples_log.watch()
@@ -1042,7 +1077,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     history = [
         {
             k: row[k]
-            for k in ("step", "validation_loss", "objective_losses", "decisions", "selection_key")
+            for k in (
+                "step",
+                "validation_loss",
+                "objective_losses",
+                "decisions",
+                "selection_key",
+                "feedback",
+            )
             if k in row
         }
         for row in previous_rows
@@ -1050,13 +1092,20 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     ]
     if history:
         scored = [row for row in history if row["validation_loss"] is not None]
-        rank_field = "selection_key" if settings.guarded_selection else "validation_loss"
+        rank_field = (
+            "selection_key" if settings.guarded_selection or feedback else "validation_loss"
+        )
         best_row = min(scored, key=lambda row: row[rank_field]) if scored else history[-1]
         best_key = best_row[rank_field]
         best_step, best = best_row["step"], best_row["validation_loss"]
         if settings.early_stopping_patience:
             stale_checks = previous_rows[history[-1]["step"] - 1]["checks_without_improvement"]
-            patience_best = history[-stale_checks - 1]["validation_loss"]
+            previous_best = history[-stale_checks - 1]
+            patience_best = (
+                previous_best["feedback"]["validation_errors"]
+                if feedback
+                else previous_best["validation_loss"]
+            )
     if legacy_adapter is not None:
         shutil.copytree(legacy_adapter, run_dir / ADAPTER_DIR)
         if checkpoint_enabled:
@@ -1080,7 +1129,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     validation,
                     device,
                     mixed=settings.mixed_batches,
-                    by_source=settings.batch_source is not None,
+                    by_source=settings.batch_source is not None or feedback is not None,
                     pass_tokens=settings.pass_tokens,
                 )
                 if best is None or not math.isfinite(best):
@@ -1173,7 +1222,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     validation,
                     device,
                     mixed=settings.mixed_batches,
-                    by_source=settings.batch_source is not None,
+                    by_source=settings.batch_source is not None or feedback is not None,
                     pass_tokens=settings.pass_tokens,
                     seen=(seen := examples_log.watch()),
                 )
@@ -1184,7 +1233,14 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 measurement = {"step": step, "validation_loss": validation_loss}
                 if losses:
                     entry["objective_losses"] = measurement["objective_losses"] = losses
-                if settings.guarded_selection:
+                patience_score = validation_loss
+                if feedback:
+                    result = measure_feedback(step, len(history) + 1)
+                    entry["feedback"] = measurement["feedback"] = result
+                    patience_score = result["validation_errors"]
+                    key = [patience_score, validation_loss]
+                    entry["selection_key"] = measurement["selection_key"] = key
+                elif settings.guarded_selection:
                     decisions = selection.decisions(
                         model,
                         tokenizer,
@@ -1211,9 +1267,9 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 if settings.early_stopping_patience and validation_loss is not None:
                     if (
                         patience_best is None
-                        or patience_best - validation_loss > settings.early_stopping_min_delta
+                        or patience_best - patience_score > settings.early_stopping_min_delta
                     ):
-                        patience_best, stale_checks = validation_loss, 0
+                        patience_best, stale_checks = patience_score, 0
                     else:
                         stale_checks += 1
                     entry["checks_without_improvement"] = stale_checks
@@ -1246,6 +1302,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                         "step": step,
                         "identity": identity,
                         "initial": initial,
+                        "feedback_weights": feedback.weights if feedback else None,
                         "adapter": best_weights if step == best_step else adapter_weights(model),
                         "best_adapter": best_weights,
                         "optimizer": optimizer.state_dict(),

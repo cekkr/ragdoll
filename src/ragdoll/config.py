@@ -484,6 +484,8 @@ class SynthConfig:
     #: Facts per chain, the answer's fact included.
     min_hops: int = 2
     max_hops: int = 3
+    #: Optional guided training depth cycle. Validation and test keep the uniform schedule.
+    train_hops: tuple[int, ...] = ()
     #: Variants written per chain; ``counterfactual`` applies to real entities only.
     variants: tuple[str, ...] = SYNTH_VARIANTS
     #: Facts per entity in a knowledge-base episode (<= ``[planning] query_limit``).
@@ -517,6 +519,12 @@ class SynthConfig:
         _check(1 <= self.chains_per_world <= 20, "synth.chains_per_world must be in 1..20")
         _check(self.kqapro_episodes >= 0, "synth.kqapro_episodes must be >= 0")
         _check(1 <= self.min_hops <= self.max_hops <= 5, "synth: 1 <= min_hops <= max_hops <= 5")
+        if self.train_hops:
+            _check(
+                set(self.train_hops) == set(range(self.min_hops, self.max_hops + 1))
+                and all(self.train_hops.count(h) <= 2 for h in self.train_hops),
+                "synth.train_hops must cover each configured depth once or twice",
+            )
         _check(bool(self.variants), "synth.variants must not be empty")
         unknown = sorted(set(self.variants) - set(SYNTH_VARIANTS))
         _check(not unknown, f"synth.variants: unknown {unknown}; known: {SYNTH_VARIANTS}")
@@ -870,6 +878,10 @@ class TrainConfig:
     #: Keep the adapter of every validation in ``adapters/step-<N>/`` (about 160 MB each at
     #: rank 16), so ``ragdoll.finetune.checkpoint_choice`` can choose one by its answers.
     keep_adapters: bool = False
+    #: Greedy train and validation checks per source/objective/depth at each evaluation.
+    feedback_per_group: int = 0
+    #: Maximum additional relative loss weight. Zero measures without adapting.
+    feedback_strength: float = 1.0
     #: Compare generated graph answers and refusals against the initial model.
     guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
@@ -923,6 +935,17 @@ class TrainConfig:
             _check(
                 not self.mixed_batches and self.max_steps is not None,
                 "train.batch_source requires max_steps and cannot use mixed_batches",
+            )
+        _check(0 <= self.feedback_per_group <= 32, "train.feedback_per_group must be in [0, 32]")
+        _check(0 <= self.feedback_strength <= 1, "train.feedback_strength must be in [0, 1]")
+        if self.feedback_per_group:
+            _check(
+                self.evaluate_before
+                and self.eval_every > 0
+                and not (self.guarded_selection or self.resume_new_data)
+                and self.early_stopping_min_delta == 0,
+                "train.feedback_per_group requires evaluate_before and periodic evaluation "
+                "without guarded_selection, resume_new_data or a loss delta",
             )
         if self.guarded_selection:
             _check(
@@ -1575,6 +1598,10 @@ class RunConfig:
             (self.teacher is None and self.synth is None and self.wordings is None)
             or self.kind == "teacher",
             '[teacher], [synth] and [wordings] need kind = "teacher"',
+        )
+        _check(
+            self.synth is None or not self.synth.train_hops or self.planning.guided,
+            "synth.train_hops requires planning.guided",
         )
         _check(
             self.synth is None or self.synth.max_facts <= self.planning.query_limit,

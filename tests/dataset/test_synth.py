@@ -333,3 +333,35 @@ def test_guided_depth_schedule_and_replay():
     for low, high in ((0, 1), (1, 6)):
         with pytest.raises(ConfigError):
             config(min_hops=low, max_hops=high)
+
+
+def test_train_depth_cycle_preserves_held_out_schedule():
+    from dataclasses import replace
+
+    cfg = replace(
+        config(min_hops=1, max_hops=3, worlds_count=25),
+        planning=PlanningConfig(guided=True, max_rounds=7),
+    )
+    with pytest.raises(ConfigError, match="train_hops"):
+        replace(cfg.synth, train_hops=(1, 3))
+    with pytest.raises(ConfigError, match="train_hops"):
+        config(train_hops=[2, 3, 3])
+    cycle = (1, 2, 3, 3)
+    adapted = replace(cfg, synth=replace(cfg.synth, train_hops=cycle))
+    attempts = []
+    original, _ = synth.synthesize(cfg, standin, "fixture", lambda _: None)
+    records, _ = synth.synthesize(adapted, standin, "fixture", attempts.append)
+
+    def held_out(rows):
+        return [r.to_dict() for r in rows if r.split != "train"]
+
+    assert held_out(original) and held_out(original) == held_out(records)
+    train = [
+        row["hops"]
+        for row, ep in zip(attempts, synth.world_episodes(cfg.synth, cfg.seed), strict=True)
+        if synth.assign_split(
+            ep.group, cfg.seed, cfg.synth.validation_fraction, cfg.synth.test_fraction
+        )
+        == "train"
+    ]
+    assert len(train) > 10 and train == list(itertools.islice(itertools.cycle(cycle), len(train)))
