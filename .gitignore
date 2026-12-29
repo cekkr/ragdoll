@@ -233,3 +233,4 @@ thirds/*
 
 # Local evidence journals and SQLite side files
 *.sqlite3*
+.DS_Store
