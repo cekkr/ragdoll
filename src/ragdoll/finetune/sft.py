@@ -303,6 +303,7 @@ def export_steps(
     fitted: list[dict[str, Any]] = []
     samples: list[dict[str, Any]] = []
     refused: set[str] = set()
+    seen: set[bytes] = set()
     for record in records:
         replay = replay_record(record, retrieval, planning, count_tokens=tokenizer.count_tokens)
         if not replay.ok:
@@ -378,6 +379,15 @@ def export_steps(
                 )
                 counts["left_out_steps"] += 1
                 continue
+            if settings.deduplicate_train and record.split == "train":
+                # Matched views often converge on the very same answer prompt.
+                # Hash both sides, preserving different targets and the split boundary.
+                pair = json.dumps([ids.prompt_ids, ids.completion_ids], separators=(",", ":"))
+                digest = hashlib.sha256(pair.encode()).digest()
+                if digest in seen:
+                    counts["train:duplicates"] += 1
+                    continue
+                seen.add(digest)
             write(
                 {
                     "version": SFT_VERSION,
@@ -492,6 +502,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "max_tokens": settings.max_tokens,
             "retrieved_answers": settings.retrieved_answers,
             "fit_retrieved_answers": settings.fit_retrieved_answers,
+            "deduplicate_train": settings.deduplicate_train,
             "gold_answers": settings.gold_answers,
             "validation_pairs": settings.validation_pairs,
             "empty_context_share": settings.empty_context_share,

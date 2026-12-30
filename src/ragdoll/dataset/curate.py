@@ -88,7 +88,7 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
-GENERATOR_VERSION = "3"
+GENERATOR_VERSION = "4"
 #: Dataset names that may apply one synth batch (see the module docstring).
 SYNTH_MAX_USES = 2
 VALIDATION_FILE = "validation.json"

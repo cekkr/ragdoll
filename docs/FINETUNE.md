@@ -2400,6 +2400,66 @@ on the server. They do not establish a general speedup or a change in answer qua
 
 ## Guided readiness
 
+### Paired ROCm validation on 2026-12-30
+
+The quota run `20261230T075425Z-quota-2000-train` paused at 1,800 of
+2,000 steps. Its selected `adapter/` matched the numbered step 1,350
+weights byte for byte. It started with the adapter selected at step 1,950
+of `20261219T021611Z-agentic-long-train`. Both SFT segments of the quota
+run used dataset `aaaa1a6b9c9a4d1b`. Neither included the new readiness
+examples. The quota was four guided synth examples per batch of 16.
+Optimization used uniform completion token weights. Selection used loss
+on 800 validation examples without generated feedback.
+
+| Adapter | Validation loss | Right by key or refusal | Grounded | Planning rounds | Graph queries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Starting weights | — | 8/10 | 8/10 | 36 | 27 |
+| 1,050 | 0.02965 | 10/10 | 9/10 | 38 | 28 |
+| 1,350 | 0.02876 | 10/10 | 9/10 | 37 | 27 |
+| 1,800 | 0.02916 | 8/10 | 7/10 | 35 | 26 |
+
+The two middle checkpoints gained one fully supported answer over the
+starting weights. A single question cannot establish a general gain.
+Guided plan loss rose from 0.00191 at 1,350 to 0.00231 at 1,800 while
+guided citation loss fell from 0.01177 to 0.01057. A better continuation
+given the reference prefix can coincide with a worse sequence of actions.
+
+Three failures illustrate the distinction.
+
+1. On a five-hop chain all three quota adapters retrieved a designer link
+   and then discarded it while asking for the manufacturer's staff count.
+   The answer contained the right number but contradicted the missing link.
+2. At 1,800 a two-hop inverse lookup returned the required mass. The final
+   plan discarded the maker link, and the answer model refused.
+3. On a three-hop MuSiQue question the last search at 1,800 reused a
+   person's name and yielded no new passage. The planner stopped with two
+   of three required passages. The earlier checkpoints reached all three.
+
+The first two lookups also returned procedures, which disabled the old
+visible path check. With the updated check and `planning.stop_on_path=true`
+the six guided cases went from 5/6 to 6/6 grounded at 1,350 and from 4/6
+to 6/6 at 1,800. Both kept the required refusal. Planning rounds fell from
+25 to 20 and 24 to 19 respectively. Graph query counts stayed at 19 and
+18. This measures the inference setting on the same weights. The check
+does not resolve the missing passage in free-text search.
+
+**Method.** The four `paired-*` runs started at 12:47:02, 12:49:40,
+12:52:00 and 12:54:29 UTC (steps 1,350, 1,800, 1,050 and the warm start).
+The two `path-*` reruns started at 12:57:21 and 12:58:59 UTC. The first
+pass used ragdoll `3e3f5fb`, the reruns used the updated planner.
+All used F16 LoRA over reference GGUF `3885219b`, converter `62e9a6c`,
+greedy decoding, fast guided mode, an 8,192-token window, a 256-token
+generation cap and private cheetah. The thermal supervisor paused both
+passes repeatedly, so elapsed time is unsuitable for a speed comparison.
+
+Sort validation traces by SHA-256 of `check:47:` followed by the record ID.
+Take the first guided synth answerable example at each depth 1–5, then the
+first unanswerable one at depth 3. Add the first two answerable legacy
+MuSiQue traces and one each from legacy KQA Pro and synth. Start with each
+trace's initial context, allowing seven guided or five legacy rounds.
+This tests planned retrieval on trace graphs. It does not measure initial
+ranking, a merged export or a release gate.
+
 ### Checkpoint diagnostic on 2026-12-29
 
 The active ROCm run `20261229T101358Z-quota-2000-train` at `3f83851` had
@@ -2455,10 +2515,23 @@ guided synth examples per batch, including 287 examples from the new
 records across the run. This checks data and sampling only. The full-size
 pilot has not run.
 
+The 2026-12-30 rebuild from the same parent added 429 [middle-link
+cases](REASONING.md#deciding-when-to-stop) for 2,574 additions in dataset
+`c95735a6fddd81b6`. Matched views often converge to an identical answer
+prompt. With `sft.deduplicate_train=true` the exporter keeps the first
+copy of each prompt and completion token pair across training records.
+Export `20261230T125053Z-bridge-sft` counted 4,056 duplicates and wrote
+72,052 training and 7,035 validation examples with zero omissions. The
+held-out records matched the parent byte for byte. Validation token IDs
+matched the prior readiness export. Of 480 guided examples in the first
+120 simulated batches, 53 came from the new middle-link cases. The
+feedback sampler resolved 60 training and 40 validation prompts per check.
+
 ```bash
 python -m ragdoll.dataset.curate configs/readiness-dataset.toml
 python -m ragdoll.finetune.sft configs/full-sft.toml --set name=readiness-sft \
-  --set sft.dataset_run=readiness-dataset --set sft.fit_retrieved_answers=true
+  --set sft.dataset_run=readiness-dataset --set sft.fit_retrieved_answers=true \
+  --set sft.deduplicate_train=true
 python -m ragdoll.finetune.train configs/readiness-train.toml --check
 ```
 
@@ -2469,7 +2542,7 @@ to each training command. Use a separate run after the GPU is free. The
 pilot starts a fresh optimizer and resets the private training database.
 The check above performs neither operation on a running job.
 
-The suggested 120 steps, learning rate of 1e-5 and action weight of 4 are
+The suggested limit of 120 steps, learning rate of 1e-5 and action weight of 4 are
 experimental. Compare two runs of the pilot config without `--check`, one
 with `--set name=readiness-unweighted --set train.plan_action_weight=1.0`
 and one with its defaults. The quota remains four guided synthetic
@@ -2478,6 +2551,11 @@ questions for both. Also compare against the starting adapter with
 `stop_on_path` off to measure learned decisions. Check answer correctness,
 lost citations, premature refusals and unnecessary queries before comparing
 the exported candidate to the matched control and published model.
+
+The pilot now checks up to two generated replies per feedback group at
+step zero and every 40 steps. Two checks without fewer validation errors
+stop training. Feedback strength zero holds example weights fixed. For an
+equal-step comparison, set `train.early_stopping_patience=0` on both runs.
 
 Every canonical plan begins with the same JSON key. The SFT exporter
 locates the first token that differs when swapping only `query` and `answer`
@@ -2553,8 +2631,10 @@ these checks. No full-size feedback run has been measured yet.
 - **Validation.** The same sampling rule takes a fixed draw from the validation
   subset every time. Validation errors select the adapter among trained steps,
   breaking ties by lower uniform validation loss. Patience counts checks without
-  a reduction in errors since the best trained step. The example uses three.
-  Step zero is a baseline. Compare it with the selected step before spending time
+  a reduction in errors since the best check, including step zero. The example uses three.
+  `train.json` reports `validation_errors_reduced_by` as starting errors minus
+  selected errors. A negative value signals regression. Compare the starting
+  adapter with the selected step before spending time
   on export. Validation never contributes to weights or synthesis. The test
   split and Peter Pan stay outside the loop.
 - **Scoring.** The adapter sees the exact replay prompt with no target tokens.
@@ -2852,10 +2932,40 @@ facts ([guide](VALIDATION.md)).
 
 ### Choose the checkpoint by its answers
 
-The trainer keeps the adapter with the lowest validation loss, but a lower loss has
-not meant better answers. The [next version](#the-next-version) and the
+For mixed guided and legacy traces, run this on a free GPU. Point
+`eval.dataset_dir` at the matching snapshot if needed, clearing
+`eval.dataset_run` in the same command.
+
+```bash
+python -m ragdoll.finetune.checkpoint_choice configs/readiness-choice.toml \
+  "$TRAIN_RUN" --step 1050 --step 1350 --step 1800 --include-initial --grounded
+```
+
+This config fixes a 50-question draw from the full validation dataset.
+It uses the trace's training protocol for planned mode only. The round
+limit is fixed independently of the expected solution. Omit the step
+filters for a new pilot. Keep the path check off to measure learned
+decisions and repeat with `--set planning.stop_on_path=true` to measure
+the engine intervention. A live engine has one configured protocol.
+`inference.fast_guided` changes decoding only. Use `planning.guided=true`
+to select the guided prompt for serving.
+
+An unfinished run exposes only numbered adapters with both files and a
+completed validation log line. The selector leaves the rolling checkpoint
+alone. Export still requires the completed training report. With
+`--include-initial`, step zero represents the recorded warm start and
+wins ties. With `--grounded`, a keyed answer must cover the required
+citations without irrelevant or invalid IDs and preserve procedure order.
+A correct refusal counts. Leaks and invalid citations fail either case.
+Unscored answers are excluded. This metric checks evidence coverage and
+keys, so it cannot establish that every sentence follows from its citation.
+`choice.json` retains raw counts and paired results against the starting
+adapter and the lowest-loss step.
+
+By default the trainer keeps the adapter with the lowest validation loss.
+The [next version](#the-next-version) and the
 [complete mix](#the-complete-mix) both lowered it and both failed the v3 gate. The scores taken during training
-cannot settle it either, because each checkpoint answers a different random 50 questions.
+can also be misleading when each checkpoint answers a different random 50 questions.
 
 With `keep_adapters`, every validation also leaves its adapter in `adapters/step-<N>/`:
 

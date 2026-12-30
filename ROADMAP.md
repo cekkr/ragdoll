@@ -75,6 +75,7 @@ Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`]
 ## Phase 2 — Fine-tuning and evaluation (`ragdoll.finetune`)
 
 - [x] [Guided readiness](docs/FINETUNE.md#guided-readiness) (2026-12-29). Curate matched complete, incomplete and absent training contexts. Weight the first differing plan action token independently from the first completion token. Check visible evidence before another guided call and preserve path links. Verified on a small checkpoint diagnostic and in offline tests.
+- [x] [Compare saved adapters on the same validation traces](docs/FINETUNE.md#paired-rocm-validation-on-2026-12-30) (2026-12-30). Require complete support in checkpoint scoring, include the warm start, protect fact paths returned with procedures and add train-only examples with one missing middle link. Full-size export verified.
 - [ ] Compare the quota adapter, unweighted readiness training and weighted training with the visible path check disabled, then measure the check separately. Include missing intermediate links, visible terminal values on disconnected branches, ambiguities and free-form questions. Require the current release gates before promotion.
 
 Exit criteria: a fine-tuned model that beats the recorded baselines on the held-out test split, with a reproducible run record and an exported GGUF.
@@ -183,6 +184,7 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
+- 2026-12-30 — Use a fixed validation draw for checkpoint choice. The optional mixed-format diagnostic uses only each trace's protocol and leaves the round limit fixed. Keep it separate from deployment with a single configured protocol. Use step zero for feedback patience and retain the starting adapter when the paired score ties.
 - 2026-12-29 — Keep the visible path shortcut opt-in and out of training replay. It can save a planning call or preserve a chain that the model would discard. A unique visible path cannot establish graph-wide uniqueness. Keep query and stop targets in SFT so learned decisions remain measurable.
 
 - 2026-12-29 — Keep activations by default where free GPU memory can be read, before a full-size measurement. Reason: it cannot change the trained weights, a step that runs out of memory repeats with less, and one setting turns it off.

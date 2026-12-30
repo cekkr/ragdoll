@@ -14,6 +14,8 @@ Pure functions, no model needed. Metrics (``None`` where not applicable):
                        ("United States" for "U.S."), or the number a "how many"
                        question asks for without its unit words. Reported next
                        to ``answer_correct``, which stays the gated metric
+    grounded_correct   keyed answer with complete visible citations and ordered
+                       steps, or a required refusal. Reject leaks and invalid ids.
     refused            the answer declines (phrases in REFUSAL_PATTERNS)
     refused_with_evidence  refusal rate among answerable prompts showing every required citation
     refusal_correct    with context only: refused exactly when the record is
@@ -133,6 +135,7 @@ class Score:
     answer_equivalent: bool | None = None
     refused_with_evidence: bool | None = None
     repeated_queries: int | None = None
+    grounded_correct: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -298,14 +301,21 @@ def score_answer(
     context_recall = None
     if mode in ASSEMBLED and record.answerable and record.citations:
         context_recall = sum(1 for c in record.citations if c in citable) / len(record.citations)
+    invalid = sum(1 for c in cited if c not in citable)
+    grounded = answer_correct if record.answerable else refused
+    if grounded is not None:
+        grounded = grounded and not leak and not invalid
+        if record.answerable:
+            grounded = grounded and recall == precision == 1 and step_order in (None, 1)
     return Score(
+        grounded_correct=grounded,
         answer_correct=answer_correct,
         answer_equivalent=same,
         refused=refused,
         refusal_correct=refused == (not record.answerable),
         citation_recall=recall if record.answerable else None,
         citation_precision=precision if record.answerable else None,
-        invalid_citations=sum(1 for c in cited if c not in citable),
+        invalid_citations=invalid,
         step_recall=step_recall,
         step_order=step_order,
         context_recall=context_recall,
@@ -354,6 +364,7 @@ def score_plan(
 
 METRIC_FIELDS = (
     "answer_correct",
+    "grounded_correct",
     "answer_equivalent",
     "refused",
     "refused_with_evidence",
@@ -478,6 +489,7 @@ def contrast_metrics(rows: Iterable[tuple[Record, str, Score]]) -> dict[str, dic
 #: Metrics that are yes or no for one answer, so their mean is a proportion.
 RATE_FIELDS = (
     "refused_with_evidence",
+    "grounded_correct",
     "answer_correct",
     "answer_equivalent",
     "refusal_correct",

@@ -187,7 +187,11 @@ def score(
             ) as transcript,
         ):
             plan = evaluate.trace_planner(
-                model.chat, config.retrieval, config.planning, model.count_tokens
+                model.chat,
+                config.retrieval,
+                config.planning,
+                model.count_tokens,
+                match_trace_format=settings.match_trace_format,
             )
             metrics = evaluate.evaluate_records(
                 sample,
@@ -216,6 +220,7 @@ def score(
             "base_model_dir": str(base),
             "device": device,
             "adapter_format": "f16-lora-on-reference-gguf",
+            "match_trace_format": settings.match_trace_format,
             "dataset": {
                 "dir": str(dataset_dir),
                 "name": manifest.get("name"),

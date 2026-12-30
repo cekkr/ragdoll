@@ -129,6 +129,32 @@ def test_visible_path_requires_unique_visible_facts_and_correct_type():
         )[1]
 
 
+def test_last_query_can_complete_a_fact_path_alongside_a_procedure():
+    from ragdoll.backends.gguf import Completion
+    from ragdoll.config import PlanningConfig
+    from ragdoll.engine.planner import Planner
+    from ragdoll.engine.query import QueryRunner
+    from ragdoll.knowledge import Procedure, Step
+
+    procedure = Procedure("p", "Travel", (Step("s", "Walk"),), ("src",), subject="e0")
+    store = MemoryGraphStore(replace(chain_graph(), procedures=(procedure,)))
+    question = "What is the population of the place whose region is Town1?"
+
+    def chat(messages):
+        reply = '{"action":"query","discard":["f0"],"queries":[{"op":"about","entity":"e0"}]}'
+        return Completion(reply, None, reply, "", 10, 5, "stop")
+
+    for limit in (1, 2):
+        settings = PlanningConfig(max_rounds=limit, guided=True, stop_on_path=True)
+        result = Planner(Retriever(store), chat, settings).plan(
+            question, ["p", "f0"], QueryRunner(store, QueryBudget())
+        )
+        assert len(result.rounds) == 1
+        assert result.rounds[0]["protected"] == ["f0"]
+        assert result.ready_path == result.items == ("f0", "v0")
+        assert result.pruned == ("p",)
+
+
 def test_path_stop_does_not_ignore_evidence_that_did_not_fit():
     from ragdoll.backends.gguf import Completion
     from ragdoll.config import PlanningConfig

@@ -266,6 +266,30 @@ def test_planned_mode_scores_a_model_that_answers_at_once():
     assert predictions[0]["pattern"] == "chain" and predictions[0]["plan_errors"] == []
 
 
+def test_match_trace_format_uses_only_the_protocol_and_preserves_round_limit():
+    from dataclasses import replace
+
+    from ragdoll.config import ConfigError, PlanningConfig, RetrievalConfig
+    from ragdoll.planning import GUIDED_SYSTEM_PROMPT, PLANNER_SYSTEM_PROMPT
+
+    with pytest.raises(ConfigError, match="planned validation"):
+        eval_config(dataset_run="data", match_trace_format=True, split="test")
+    record = next(r for r in _world_records() if r.trace.pattern == "chain")
+    prompts = []
+
+    def chat(messages):
+        prompts.append(messages[0]["content"])
+        return Completion(record.trace.rounds[0].text(), None, "", "", 10, 5, "stop")
+
+    plan = evaluate.trace_planner(
+        chat, RetrievalConfig(), PlanningConfig(max_rounds=1), match_trace_format=True
+    )
+    assert len(plan(record).rounds) == 1
+    guided = replace(record, trace=replace(record.trace, planning_format=2))
+    assert len(plan(guided).rounds) == 1
+    assert prompts == [PLANNER_SYSTEM_PROMPT, GUIDED_SYSTEM_PROMPT]
+
+
 def test_planned_mode_needs_a_plan_function_and_skips_non_traces(dataset_dir):
     with pytest.raises(ValueError, match="plan function"):
         evaluate.evaluate_records([], ["planned"], oracle(dataset_dir))

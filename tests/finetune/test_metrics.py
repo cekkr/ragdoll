@@ -43,6 +43,8 @@ def test_fact_answers(records):
     r = records["fact_qa.f-zorvex7-open"]
     good = score_answer(r, "It opens at 42  KPA [f-zorvex7-open].", mode=WITH_CONTEXT)
     assert good.answer_correct and not good.refused
+    assert good.grounded_correct is True
+    assert not score_answer(r, r.answer + " [made-up]", mode=WITH_CONTEXT).grounded_correct
     wrong = score_answer(r, "It opens at 35 kPa [f-zorvex7-close] [made-up].", mode=WITH_CONTEXT)
     assert wrong.answer_correct is False
     assert wrong.citation_recall == 0.0
@@ -52,6 +54,7 @@ def test_fact_answers(records):
     uncited = score_answer(r, "42 kPa.", mode=WITH_CONTEXT)
     assert uncited.answer_correct and uncited.citation_recall == 0.0
     assert uncited.citation_precision is None
+    assert uncited.grounded_correct is False
     refused = score_answer(r, NOT_IN_CONTEXT, mode=WITH_CONTEXT)
     assert refused.refused and refused.refusal_correct is False and refused.answer_correct is False
 
@@ -59,6 +62,7 @@ def test_fact_answers(records):
 def test_unanswerable(records):
     r = records["unanswerable.f-zorvex7-open"]
     assert score_answer(r, NOT_IN_CONTEXT, mode=WITH_CONTEXT).refusal_correct is True
+    assert score_answer(r, NOT_IN_CONTEXT, mode=WITH_CONTEXT).grounded_correct is True
     guess = score_answer(r, "It opens at 42 kPa.", mode=WITH_CONTEXT)
     assert guess.refusal_correct is False and guess.answer_correct is None
     assert guess.citation_recall is None
@@ -71,6 +75,7 @@ def test_closed_book(records):
     assert score.citation_recall is None
     lucky = score_answer(r, "42 kPa [f-zorvex7-open]", mode=CLOSED_BOOK)
     assert lucky.answer_correct and lucky.invalid_citations == 1
+    assert lucky.grounded_correct is None
 
 
 def test_procedure_steps(records):

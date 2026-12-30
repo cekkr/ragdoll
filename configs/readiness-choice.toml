@@ -1,0 +1,28 @@
+# Compare kept adapters and the warm start on one mixed validation draw.
+# python -m ragdoll.finetune.checkpoint_choice configs/readiness-choice.toml RUN \
+#   --grounded --include-initial
+name = "readiness-choice"
+kind = "eval"
+seed = 47
+
+[inference]
+gpu_when_free = true
+fast_guided = true
+n_ctx = 8192
+max_tokens = 256
+
+[eval]
+dataset_run = "full-dataset"
+split = "validation"
+modes = ["planned"]
+match_trace_format = true
+limit = 50
+pool = 500
+draw = 0
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

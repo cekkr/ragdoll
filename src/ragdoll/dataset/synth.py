@@ -600,7 +600,7 @@ def guided_rounds(
 
 
 def readiness_variants(record: Record, seed: int, planning: PlanningConfig) -> Iterator[Record]:
-    """Three views of a plain guided train chain, using only its original trace graph.
+    """Matched views of a plain guided train chain, using only its original trace graph.
 
     The unresolved twins have identical prompts and targets through the last lookup.
     Remove the value from the graph itself for the negative, so a retry cannot find it.
@@ -627,7 +627,7 @@ def readiness_variants(record: Record, seed: int, planning: PlanningConfig) -> I
     ):
         return
     # Interleave the evidence with same-attribute distractors. Removing one item
-    # preserves the order of every other item across the three views.
+    # preserves the order of every other item across the views.
     items = list(dict.fromkeys((*record.context.items, *record.citations)))
     random.Random(f"{seed}:readiness:{record.id}").shuffle(items)
     partial = [i for i in items if i != value.id]
@@ -639,11 +639,18 @@ def readiness_variants(record: Record, seed: int, planning: PlanningConfig) -> I
         items[left], items[right] = items[right], items[left]
         partial[0], partial[1] = partial[1], partial[0]
     missing = dataclasses.replace(graph, facts=tuple(f for f in graph.facts if f.id != value.id))
-    for pattern, kg, first in (
+    views = [
         ("evidence_ready", graph, items),
         ("evidence_query", graph, partial),
         ("evidence_missing", missing, partial),
-    ):
+    ]
+    # A visible value alone does not establish that it belongs to the answer.
+    # Leave a connected prefix to query from and a disconnected suffix to keep.
+    if len(chain.facts) >= 3:
+        gap = random.Random(f"{seed}:bridge:{record.id}").choice(chain.facts[1:-1])
+        views.append(("bridge", graph, [i for i in items if i != gap.id]))
+    for view, kg, first in views:
+        pattern = "evidence_query" if view == "bridge" else view
         absent = pattern == "evidence_missing"
         try:
             rounds, _ = guided_rounds(
@@ -658,7 +665,7 @@ def readiness_variants(record: Record, seed: int, planning: PlanningConfig) -> I
             )
         except _Skip as exc:
             raise ConfigError(f"{record.id}: cannot build {pattern}: {exc}") from exc
-        details = dict(params, readiness=pattern, parent=record.id, readiness_seed=seed)
+        details = dict(params, readiness=view, parent=record.id, readiness_seed=seed)
         answer = record.answer
         if absent:
             answer = missing_answer(kg, chain)
@@ -667,7 +674,7 @@ def readiness_variants(record: Record, seed: int, planning: PlanningConfig) -> I
                 details["real_answer"] = [value.value]
         yield dataclasses.replace(
             record,
-            id=f"{record.id}.{pattern}",
+            id=f"{record.id}.{view}",
             context=ContextBundle.from_graph(kg, first),
             trace=dataclasses.replace(trace, graph=kg, pattern=pattern, rounds=tuple(rounds)),
             answer=answer,

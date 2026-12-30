@@ -112,9 +112,11 @@ class Planner:
         guided = self.settings.guided
         ready_path: tuple[str, ...] = ()
 
-        for number in range(1, self.settings.max_rounds + 1):
+        # Check the context produced by the last allowed query as well.
+        limit = self.settings.max_rounds
+        for number in range(1, limit + 2):
             support: tuple[str, ...] = ()
-            if self.settings.stop_on_path and not skipped:
+            if limit and self.settings.stop_on_path and not skipped:
                 support, complete = visible_path(question, bundle, self.retriever.settings)
                 if complete:
                     focused, omitted, size = self.retriever.pack(list(support))
@@ -123,6 +125,8 @@ class Planner:
                         pruned = (*pruned, *(i for i in bundle.items if i not in support))
                         bundle, tokens = focused, size
                         break
+            if number > limit:
+                break
             listed = self._entities(bundle, found_entities)
             listed_ids = {e.id for e in listed}
             messages = build_planning_messages(

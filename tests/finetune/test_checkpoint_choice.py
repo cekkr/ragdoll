@@ -129,3 +129,48 @@ def test_choice_refuses_what_it_cannot_compare(scoring, tmp_path):
         checkpoint_choice.run(config(), train_run, steps=[10, 15])
     with pytest.raises(checkpoint_choice.ChoiceError, match="keep_adapters"):
         checkpoint_choice.run(config(), train_run, steps=[10])
+
+
+def test_choose_logged_snapshots_before_completion_and_require_evidence(scoring):
+    config, train_run = scoring
+    (train_run / checkpoint_choice.TRAIN_REPORT).unlink()
+    for step in (10, 20, 30, 40):
+        path = kept_adapter(train_run, step)
+        path.mkdir(exist_ok=True)
+        (path / "adapter_config.json").write_text("{}")
+        if step != 30:
+            (path / "adapter_model.safetensors").write_bytes(b"fixture")
+    (train_run / checkpoint_choice.TRAIN_LOG).write_text(
+        '{"step":10,"validation_loss":0.03}\n{"step":20,"validation_loss":0.05}\n'
+        '{"step":30,"validation_loss":0.01}\n{"step":40,"validation_loss":'
+    )
+    _, report = checkpoint_choice.run(config(), train_run, grounded=True)
+    assert report["grounded"] and report["chosen_step"] == 20
+    assert report["lowest_loss_step"] == 10
+    assert [r["step"] for r in report["steps"]] == [10, 20]
+    assert "grounded" in checkpoint_choice.format_report(report)
+
+
+def test_grounded_pairs_register_loss_even_when_answer_key_matches():
+    def row(complete):
+        return {
+            "mode": "planned",
+            "record_id": "sy.example",
+            "score": {"answer_correct": True, "grounded_correct": complete},
+        }
+
+    assert checkpoint_choice.paired([row(True)], [row(False)])[0]["lost"] == 0
+    assert checkpoint_choice.paired([row(True)], [row(False)], grounded=True)[0]["lost"] == 1
+
+
+def test_include_initial_retains_warm_start_on_a_tie(scoring):
+    from ragdoll.finetune.exposure import TRAIN_DATA, TRAIN_DATA_VERSION
+
+    config, train_run = scoring
+    path = kept_adapter(train_run, 20)
+    (train_run / TRAIN_DATA).write_text(
+        json.dumps({"version": TRAIN_DATA_VERSION, "warm_start": {"adapter": str(path)}})
+    )
+    _, report = checkpoint_choice.run(config(), train_run, steps=[20], include_initial=True)
+    assert report["chosen_step"] == 0 and report["lowest_loss_step"] == 20
+    assert "warm start" in checkpoint_choice.format_report(report)

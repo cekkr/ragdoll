@@ -79,6 +79,7 @@ from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.knowledge import KnowledgeGraphError, load_kg
 from ragdoll.paths import REPO_ROOT
 from ragdoll.pitfalls import Pitfall, PitfallError, pitfalls
+from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import Record, RecordError
 from ragdoll.runs import create_run_dir, write_json
 
@@ -123,6 +124,8 @@ def trace_planner(
     retrieval: RetrievalConfig,
     planning: PlanningConfig,
     count_tokens: Callable[[str], int] = estimate_tokens,
+    *,
+    match_trace_format: bool = False,
 ) -> PlanFn:
     """A ``planned``-mode function: the model plans on each record's trace graph."""
 
@@ -131,7 +134,14 @@ def trace_planner(
             raise ValueError(f"{record.id}: planned mode needs a query trace")
         store = memory_store(record.trace.graph, retrieval)
         retriever = Retriever(store, retrieval, count_tokens=count_tokens)
-        planner = Planner(retriever, chat, planning)
+        settings = planning
+        if match_trace_format:
+            # Only the protocol varies. Never infer a round budget from the solution.
+            guided = record.trace.planning_format != LEGACY_PLANNING_FORMAT
+            settings = dataclasses.replace(
+                planning, guided=guided, stop_on_path=guided and planning.stop_on_path
+            )
+        planner = Planner(retriever, chat, settings)
         runner = QueryRunner(store, QueryBudget())
         return planner.plan(record.question, record.context.items, runner)
 
@@ -342,7 +352,13 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
 
         plan = None
         if PLANNED in settings.modes:
-            plan = trace_planner(chat, config.retrieval, config.planning, count)
+            plan = trace_planner(
+                chat,
+                config.retrieval,
+                config.planning,
+                count,
+                match_trace_format=settings.match_trace_format,
+            )
 
         from ragdoll.finetune.transcript import Transcript, progress
 
@@ -388,6 +404,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
             "device": None if model is None else model.placement.to_dict(),
             "modes": list(settings.modes),
             "trace_retrieval": settings.trace_retrieval,
+            "match_trace_format": settings.match_trace_format,
             "grounding": {"strict": config.grounding.strict, "version": GROUNDING_VERSION},
             "graph": None if kg is None else kg_info(kg).to_dict(),
             "metrics": metrics,
@@ -404,6 +421,7 @@ def format_table(metrics: dict[str, dict[str, dict[str, Any]]]) -> str:
     columns = (
         "n",
         "answer_correct",
+        "grounded_correct",
         "refusal_correct",
         "refused",
         "refused_with_evidence",

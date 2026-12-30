@@ -162,6 +162,28 @@ def test_retrieved_answers_require_evidence_and_training_split(monkeypatch, tmp_
     assert sft.retrieved_answer(record, replace(settings, token_budget=16), CharTokenizer()) is None
 
 
+def test_deduplicate_train_keeps_distinct_targets_and_all_validation(monkeypatch, tmp_path):
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    dataset_dir = build_dataset(tmp_path, imports=False)
+    train = read_records(split_path(dataset_dir, "train"))
+    record = next(r for r in train if r.trace is not None and r.trace.pattern == "known")
+    other = replace(record, id="alternative", answer=record.answer + " Confirmed.")
+    valid = replace(record, split="validation")
+    cfg = sft_config(dataset_dir, deduplicate_train=True)
+    rows = []
+    stats = sft.export_steps(
+        [record, other, valid, valid],
+        CharTokenizer(),
+        cfg.retrieval,
+        cfg.planning,
+        cfg.sft,
+        rows.append,
+    )
+    assert stats["counts"]["train:duplicates"] == 1
+    assert [r["kind"] for r in rows if r["split"] == "train"] == ["plan", "answer", "answer"]
+    assert stats["counts"]["validation:steps"] == 4
+
+
 def test_gold_answers_add_only_distinct_train_prompts(monkeypatch, tmp_path):
     monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
     dataset_dir = build_dataset(tmp_path, imports=False)

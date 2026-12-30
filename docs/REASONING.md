@@ -155,7 +155,8 @@ engine keeps broad retrieval with one hop and no learned words.
 ### Deciding when to stop
 
 With `[planning] guided = true` and `stop_on_path = true`, the planner checks
-the packed facts before each planning call. It uses the same question parser
+the packed facts before each planning call and after the last allowed query.
+It uses the same question parser
 as focused retrieval. It follows at most five explicit links, including
 the final attribute, and checks direction and any requested entity types.
 For a question asking for a device's maker's founding year, the maker
@@ -168,17 +169,18 @@ rounds. The answer model still has to write and cite its answer.
 This check sees only the current context. It cannot rule out a competing
 fact elsewhere in the graph. A missing value leaves the next lookup to the
 model. An ambiguous path, a mixed document and fact context, translation,
-or items that did not fit the token budget disable the shortcut. No extra
+or items that did not fit the token budget disable the shortcut. An `about`
+lookup can also return procedures for the subject. They cannot supply a
+competing factual edge, so their presence leaves the check enabled. No extra
 query is issued. This option defaults off. Keep it off to measure the
 model's own stop decisions. Training replay always keeps those decisions.
 
 Try the complete path with the reference GGUF and a private cheetah server.
 
 ```bash
-python -m ragdoll.engine.answer configs/toy-engine.toml \
+python -m ragdoll.engine.answer configs/guided-engine.toml \
   'What is the founding year of the manufacturer of Zorvex-7 relief valve?' \
-  --set engine.store=cheetah --set retrieval.focus=true --set retrieval.hops=2 \
-  --set planning.guided=true --set planning.stop_on_path=true --json
+  --set retrieval.focus=true --set retrieval.hops=2 --json
 ```
 
 The initial retrieval asks cheetah for the links. In the local smoke run,
@@ -187,16 +189,20 @@ The answer cited both facts and gave 1987 with zero model planning rounds.
 
 The [readiness recipe](FINETUNE.md#guided-readiness) reuses the train
 split's guided synthetic chains. Each group keeps its original trace and
-adds three views with the same question and interleaved distractors.
+adds three or four views with the same question and interleaved distractors.
 
 | View | First context | Expected behavior |
 | --- | --- | --- |
 | `evidence_ready` | All links and the requested value | Retire distractors and answer immediately. |
 | `evidence_query` | All links except the value | Query the final subject, keep the links and cite the complete path. |
+| `bridge` | The value and all links except one interior link | Query from the connected prefix and keep the suffix until the link is verified. |
 | `evidence_missing` | Identical to the query view | Make the same lookup, then report the gap and cite the supported prefix. |
 
-Only the last view removes the value fact from the graph. The unresolved
-pair has identical planning input and target until the lookup returns.
+Only the last view removes the value fact from the graph. The `evidence_query`
+and `evidence_missing` pair has identical planning input and target until
+the lookup returns. The additional `bridge` view applies at depths 3–5.
+It uses trace pattern `evidence_query` and records `readiness = "bridge"`
+in provenance. The seed and parent ID determine the missing link.
 The new records use the original leakage group and licence. The parent
 record, seed and view are recorded in provenance. No additional teacher
 call is needed. Curation writes a new dataset and leaves both held-out

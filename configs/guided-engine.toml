@@ -1,0 +1,24 @@
+# Use --set inference.gguf_path=/absolute/path/to/model.gguf for a merged export.
+# Point engine.kg_path at the graph to serve. The bundled graph is a small example.
+name = "guided-engine"
+kind = "engine"
+seed = 47
+
+[inference]
+n_ctx = 8192
+max_tokens = 256
+temperature = 0.0
+enable_thinking = false
+fast_guided = true
+
+[engine]
+kg_path = "../examples/toy-kg.json"
+store = "cheetah"
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7
+stop_on_path = true

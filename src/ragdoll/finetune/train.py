@@ -1230,7 +1230,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     best: float | None = None
     best_step = None
     best_weights = None
-    patience_best: float | None = None
+    # A feedback run already measured the same fixed validation decisions at
+    # step zero. A first update that regresses must consume patience too.
+    patience_best: float | None = (
+        initial["initial_feedback"]["validation_errors"] if feedback else None
+    )
     stale_checks = 0
     stop_reason = "step_limit"
     history = [
@@ -1259,12 +1263,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
         best_step, best = best_row["step"], best_row["validation_loss"]
         if settings.early_stopping_patience:
             stale_checks = previous_rows[history[-1]["step"] - 1]["checks_without_improvement"]
-            previous_best = history[-stale_checks - 1]
-            patience_best = (
-                previous_best["feedback"]["validation_errors"]
-                if feedback
-                else previous_best["validation_loss"]
-            )
+            if feedback:
+                # All checks can be stale if none beat step zero.
+                patience_best = min(patience_best, best_key[0])
+            else:
+                patience_best = history[-stale_checks - 1]["validation_loss"]
     if legacy_adapter is not None:
         shutil.copytree(legacy_adapter, run_dir / ADAPTER_DIR)
         if checkpoint_enabled:
@@ -1476,6 +1479,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 break
     if settings.guarded_selection:
         common["guard_passed"] = best_key[:2] == [0, 0]
+    if feedback:
+        common["validation_errors_reduced_by"] = (
+            initial["initial_feedback"]["validation_errors"] - best_key[0]
+        )
     model.save_pretrained(str(run_dir / LAST_ADAPTER_DIR))
     write_json(
         run_dir / TRAIN_REPORT,

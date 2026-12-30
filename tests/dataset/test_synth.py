@@ -408,8 +408,16 @@ def test_readiness_curates_only_train_and_replays_every_decision(tmp_path, monke
         replay = replay_record(r, RetrievalConfig(token_budget=4096), planning)
         assert replay.ok, replay.problems
         assert set(replay.final_items) == set(r.citations)
+        if r.provenance.params["readiness"] == "bridge":
+            (gap,) = set(r.citations) - set(r.context.items)
+            assert gap in r.citations[1:-1] and r.citations[-1] in r.context.items
+            assert r.trace.pattern == "evidence_query"
+            assert r.trace.rounds[0].expect == (gap,)
+            assert [step.action for step in r.trace.rounds] == ["query", "answer"]
+            assert gap not in r.trace.rounds[0].reply["note"]
         if r.trace.pattern != "evidence_ready":
             continue
+        assert (parent.id + ".bridge" in rows) == (len(r.citations) >= 3)
         depths.add(len(r.citations))
         query = rows[parent.id + ".evidence_query"]
         missing = rows[parent.id + ".evidence_missing"]

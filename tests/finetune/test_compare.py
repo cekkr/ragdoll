@@ -150,6 +150,9 @@ def test_notes_name_other_code_and_settings():
         }
 
     assert compare.run_notes(run("a" * 40, 5), run("a" * 40, 5, guided=True)) == []
+    matched = run("a", 5)
+    matched["config"]["eval"] = {"match_trace_format": True}
+    assert compare.run_notes(run("a", 5), matched) == ["eval.match_trace_format: False vs True"]
     notes = compare.run_notes(run("a" * 40, 5), run("b" * 40, 7))
     assert notes == [
         "ragdoll code may differ: aaaaaaa vs bbbbbbb",

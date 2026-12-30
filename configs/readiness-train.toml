@@ -20,6 +20,11 @@ source_examples = 4
 plan_action_weight = 4.0
 eval_every = 40
 evaluate_before = true
+# Compare the same generated validation decisions at each check, including
+# the starting adapter. Keep the training weights fixed for this experiment.
+feedback_per_group = 2
+feedback_strength = 0.0
+early_stopping_patience = 2
 validation_examples = 800
 checkpoint_every = 0
 checkpoint_interval_seconds = 600

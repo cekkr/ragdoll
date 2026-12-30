@@ -1134,6 +1134,7 @@ def test_feedback_updates_restores_and_stops_on_generated_validation(setup, tmp_
     full, ok = train.run(config(tmp_path, sft, base, name="full", **settings))
     result = json.loads((full / train.TRAIN_REPORT).read_text())
     assert ok and result["steps"] == 3 and result["best_step"] == 1
+    assert result["validation_errors_reduced_by"] == 1
     assert result["stop_reason"] == "validation_plateau"
     assert result["initial_feedback"]["weights"] == {
         "a/citation": 1,
@@ -1162,6 +1163,17 @@ def test_feedback_updates_restores_and_stops_on_generated_validation(setup, tmp_
     assert other["steps"] == 3 and other["best_step"] == 1
     weights = Path(train.LAST_ADAPTER_DIR) / "adapter_model.safetensors"
     assert (resumed / weights).read_bytes() == (full / weights).read_bytes()
+
+    # Tying the starting weights throughout consumes patience from the
+    # first check, including a resume with no better step yet.
+    monkeypatch.setattr(feedback, "verdict", lambda *args: "pass")
+    stable, ok = train.run(config(tmp_path, sft, base, name="stable", **settings))
+    result = json.loads((stable / train.TRAIN_REPORT).read_text())
+    assert ok and result["steps"] == 2 and result["validation_errors_reduced_by"] == 0
+    resumed, ok = train.run(
+        config(tmp_path, sft, base, name="stable-resume", resume_from=str(stable), **settings)
+    )
+    assert ok and json.loads((resumed / train.TRAIN_REPORT).read_text())["steps"] == 2
 
 
 def test_action_weight_needs_valid_plan_positions(tmp_path):

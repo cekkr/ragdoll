@@ -744,6 +744,8 @@ class SftConfig:
     retrieved_answers: bool = False
     #: Fit augmented train answers by removing low-ranked, uncited retrieval items.
     fit_retrieved_answers: bool = False
+    #: Keep only the first copy of identical training prompt/target token pairs.
+    deduplicate_train: bool = False
     #: Add distinct answers with the complete expected evidence of train traces.
     gold_answers: bool = False
     #: English graph questions with full evidence and with evidence removed.
@@ -1108,6 +1110,8 @@ class EvalConfig:
     modes: tuple[str, ...] = ("closed_book", "with_context")
     #: Use each trace's graph for retrieval, starting with the question alone.
     trace_retrieval: bool = False
+    #: Validation diagnostic only. Use each trace's training protocol for planned mode.
+    match_trace_format: bool = False
     #: Evaluate only the first N records of the split.
     limit: int | None = None
     #: Validation only: score ``limit`` random query traces of a fixed pool this large
@@ -1136,6 +1140,10 @@ class EvalConfig:
         )
         _check(0 < self.code_timeout <= 300, "eval.code_timeout must be in (0, 300]")
         _check(self.split in SPLITS, f"eval.split must be one of {SPLITS}")
+        _check(
+            not self.match_trace_format or (self.split == "validation" and "planned" in self.modes),
+            "eval.match_trace_format requires planned validation",
+        )
         _check(bool(self.modes), "eval.modes must not be empty")
         _check(len(set(self.modes)) == len(self.modes), "eval.modes must be unique")
         unknown = sorted(set(self.modes) - set(EVAL_MODES))

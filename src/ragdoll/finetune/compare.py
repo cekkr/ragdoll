@@ -213,7 +213,9 @@ def sign_test(gained: int, lost: int) -> float:
     return min(1.0, 2 * tail / 2**n)
 
 
-def paired(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def paired(
+    baseline: list[dict[str, Any]], candidate: list[dict[str, Any]], *, grounded: bool = False
+) -> list[dict[str, Any]]:
     """Gained and lost questions per mode, kind and source (``all`` first).
 
     ``answer`` rows count correct answers; ``refusal`` rows the questions without an answer
@@ -227,7 +229,10 @@ def paired(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> l
             continue
         for kind, metric in (("answer", "answer_correct"), ("refusal", "refusal_correct")):
             if before.get(metric) is not None and after.get(metric) is not None:
-                pair = (bool(before[metric]), bool(after[metric]))
+                field = "grounded_correct" if grounded else metric
+                if before.get(field) is None or after.get(field) is None:
+                    continue
+                pair = (bool(before[field]), bool(after[field]))
                 for source in ("all", record_source(row["record_id"])):
                     groups[row["mode"], kind, source].append(pair)
                 break
@@ -304,6 +309,12 @@ def run_notes(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
     ]
     if code[0] != code[1] or "unknown code" in code or "local changes" in code[0]:
         notes.append(f"ragdoll code may differ: {code[0]} vs {code[1]}")
+    matched = [
+        (run.get("config", {}).get("eval") or {}).get("match_trace_format", False)
+        for run in (baseline, candidate)
+    ]
+    if matched[0] != matched[1]:
+        notes.append(f"eval.match_trace_format: {matched[0]} vs {matched[1]}")
     for section in ("planning", "retrieval", "grounding"):
         old, new = (run.get("config", {}).get(section) or {} for run in (baseline, candidate))
         for key in sorted(old.keys() & new.keys()):

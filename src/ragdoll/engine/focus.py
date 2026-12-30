@@ -74,7 +74,9 @@ def visible_path(
 ) -> tuple[tuple[str, ...], bool]:
     """Return the unambiguous prefix of an explicit path and whether it ends in a value."""
     graph = bundle.graph
-    if settings.query_language != settings.graph_language or len(graph.facts) != len(bundle.items):
+    # About also returns procedures for the subject. They cannot supply a
+    # competing factual edge. Free-text chunks can carry conflicting evidence.
+    if settings.query_language != settings.graph_language or graph.chunks:
         return (), False
     path = _question_path(question, settings.query_language)
     if not path or len(path[1]) > 5:
