@@ -65,7 +65,7 @@ def scoring_settings(config: RunConfig) -> EvalConfig:
     if (
         settings is None
         or settings.split != "validation"
-        or settings.limit is None
+        or (settings.limit is None and settings.validation_panel is None)
         or not set(settings.modes) <= {"closed_book", "with_context", "planned"}
         or settings.execute_code
     ):
@@ -149,13 +149,17 @@ def score(
     model then answers probes, some of them taken from the scoring before.
     """
     settings = scoring_settings(config)
-    assert settings.limit is not None
     dataset_dir = resolve_dataset(settings)
     manifest, records = load_dataset(dataset_dir, settings.split)
     drawn = None
-    if settings.pool is not None:
+    if settings.validation_panel is not None:
+        sample, drawn = validation.fixed_panel(
+            settings.validation_panel, dataset_dir, manifest, records
+        )
+    elif settings.pool is not None:
         sample, drawn = validation.sample(records, settings, config.seed, draw, key=train_run.name)
     else:
+        assert settings.limit is not None
         sample = validation_sample(records, settings.limit, config.seed)
     if not sample:
         raise ConfigError("checkpoint scoring needs validation query traces")
@@ -192,6 +196,7 @@ def score(
                 config.planning,
                 model.count_tokens,
                 match_trace_format=settings.match_trace_format,
+                legacy_max_rounds=settings.legacy_max_rounds,
             )
             metrics = evaluate.evaluate_records(
                 sample,
@@ -221,6 +226,7 @@ def score(
             "device": device,
             "adapter_format": "f16-lora-on-reference-gguf",
             "match_trace_format": settings.match_trace_format,
+            "legacy_max_rounds": settings.legacy_max_rounds,
             "dataset": {
                 "dir": str(dataset_dir),
                 "name": manifest.get("name"),
@@ -328,7 +334,10 @@ def scoring_worker(
     config = load_run_config(settings.config, overrides)
     scoring = scoring_settings(config)
     dataset_dir = resolve_dataset(scoring)
-    if scoring.pool is not None:  # fail now, not at the first checkpoint
+    if scoring.validation_panel is not None:
+        manifest, records = load_dataset(dataset_dir, scoring.split)
+        validation.fixed_panel(scoring.validation_panel, dataset_dir, manifest, records)
+    elif scoring.pool is not None:  # fail now, not at the first checkpoint
         validation.validation_pool(
             load_dataset(dataset_dir, scoring.split)[1], scoring.pool, config.seed
         )

@@ -3009,6 +3009,43 @@ differ, it lists the questions gained and lost between them. Then export the cho
 No full-size run has been chosen this way yet. The command was tried on the best and the last
 adapter of `20261226T174011Z-adapter-train` with two questions, which shows only that it works.
 
+### Fixed 100-question readiness panel
+
+The fixed panel extends the original ten diagnostics with 90 additional
+questions from validation snapshot `c95735a6fddd81b6`. The additions contribute
+15 questions each to six source and planning-format groups. The panel retains
+the selection order and question text, and keeps one question per leakage
+group. See the [panel and attribution](../examples/validation/README.md).
+
+Run the same planned comparison on two saved adapters, including a warm
+start if the run records one.
+
+```bash
+python -m ragdoll.finetune.checkpoint_choice configs/readiness-100.toml \
+  "$TRAIN_RUN" --step 80 --include-initial --grounded \
+  --set eval.dataset_run= --set "eval.dataset_dir=$VALIDATION_DATASET"
+```
+
+`VALIDATION_DATASET` is the directory of the pinned dataset. Omit the
+overrides if `bridge-dataset` resolves to that snapshot locally. The config
+allows seven guided rounds or five legacy rounds. Both limits are set
+before the run and apply independently of the expected trace length.
+
+`eval.validation_panel` is also available for standalone evaluation and
+the rolling checkpoint scorer. It replaces `eval.limit` and `eval.pool`
+and requires `eval.split = "validation"`. The checked selection and the
+hash of its IDs are recorded with the results.
+
+On 2026-12-30 the readiness run's starting checkpoint 1,350 scored 92/100
+and its final step 80 scored 89/100. The first 70 contributed scores of
+64 and 62. The final 30 contributed 28 and 27. All predictions used the
+same reference GGUF `3885219b` with the respective F16 LoRA, private
+cheetah on Metal and the visible path check disabled. The 100 paired
+outcomes showed one gain and four losses at step 80 (two-sided sign test
+`p = 0.375`). Step 80 kept the five-hop designer link and refused two
+answerable WordNet questions after its plans named unlisted entities. These scores describe
+the fixed validation panel.
+
 ### Random validation draws
 
 The 72-hour run was scored on the same 32 traces every time. Only 24 were

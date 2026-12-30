@@ -1,0 +1,907 @@
+{
+  "dataset_version": "c95735a6fddd81b6",
+  "questions": [
+    {
+      "group": "synth-world-w100102",
+      "id": "sy.w100102.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100102@seed23",
+      "planning_format": 2,
+      "question": "What is the profession of Brilun Jormo?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101010",
+      "id": "sy.w101010.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101010@seed47",
+      "planning_format": 2,
+      "question": "What is the mass of the device whose maker is Lunpelel Guild?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w100163",
+      "id": "sy.w100163.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100163@seed23",
+      "planning_format": 2,
+      "question": "First find the governor of Pelist Downs. Then find the organization whose director is that person. What is the sector of that organization?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101576",
+      "id": "sy.w101576.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101576@seed47",
+      "planning_format": 2,
+      "question": "First find the designer of Rosar-66. Then find the home town of that person. Then find the organization whose headquarters is that settlement. What is the staff count of that organization?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101424",
+      "id": "sy.w101424.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101424@seed47",
+      "planning_format": 2,
+      "question": "First find the headquarters of Pelriquin Guild. Then find the person whose home town is that settlement. Then find the device whose designer is that person. Then find the maker of that device. What is the staff count of that organization?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101433",
+      "id": "sy.w101433.1.absent.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w101433@seed47",
+      "planning_format": 2,
+      "question": "First find the headquarters of Rosbribel Collective. Then find the river whose mouth settlement is that settlement. What is the length of that river?",
+      "source": "synth"
+    },
+    {
+      "group": "musique-2hop__132711_653391",
+      "id": "mq.2hop__80074_653391",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__80074_653391",
+      "planning_format": 1,
+      "question": "Who founded the company which made the first slime in the world?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__109297_369731",
+      "id": "mq.3hop1__86658_748648_4697.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:3hop1__86658_748648_4697",
+      "planning_format": 1,
+      "question": "What was the final thing shown on the channel that employs the person who coined the term theatre of absurd before it was shut down for war?",
+      "source": "musique"
+    },
+    {
+      "group": "kqapro-train-q2405480",
+      "id": "kq.train.046586",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:46586",
+      "planning_format": 1,
+      "question": "What is the connection between Henry Corden to voice actor?",
+      "source": "kqapro"
+    },
+    {
+      "group": "synth-world-w90346",
+      "id": "sy.w90346.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w90346@seed29",
+      "planning_format": 1,
+      "question": "What is the area of the region that Salros is in?",
+      "source": "synth"
+    },
+    {
+      "group": "musique-2hop__143808_278127",
+      "id": "mq.2hop__232500_278127.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__232500_278127",
+      "planning_format": 1,
+      "question": "What record label is The City Is Mine's performer associated with?",
+      "source": "musique"
+    },
+    {
+      "group": "kqapro-train-q47894",
+      "id": "kq.train.071836",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:71836",
+      "planning_format": 1,
+      "question": "Which county of Pennsylvania shares border with Broome County ?",
+      "source": "kqapro"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__93198_841757_126073.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:3hop1__93198_841757_126073",
+      "planning_format": 1,
+      "question": "Who is in charge of the birthplace of the the singer of Let Me Tell You About the Birds and the Bees?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__132567_78066",
+      "id": "mq.2hop__132567_78066",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__132567_78066",
+      "planning_format": 1,
+      "question": "What was the first year the manufacturer of the Mazda Bongo made Mustangs?",
+      "source": "musique"
+    },
+    {
+      "group": "kqapro-train-q312",
+      "id": "kq.train.048175",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:48175",
+      "planning_format": 1,
+      "question": "How is Apple employee Steve Jobs linked to Buddhism?",
+      "source": "kqapro"
+    },
+    {
+      "group": "musique-2hop__13065_87168",
+      "id": "mq.2hop__17047_87168.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__17047_87168",
+      "planning_format": 1,
+      "question": "Which title is used for the leader of the organization that has always opposed Freemasonry?",
+      "source": "musique"
+    },
+    {
+      "group": "wn-04778401-n",
+      "id": "wn-04778401-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#04778401-n",
+      "planning_format": 2,
+      "question": "What Italian translation is listed for “stableness”?",
+      "source": "wordnet"
+    },
+    {
+      "group": "synth-kq-q425602",
+      "id": "sy.kq00340.absent.03",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q425602",
+      "planning_format": 1,
+      "question": "When did the composer of the film The Reader die?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-kq-q493610",
+      "id": "sy.kq01500.plain.01",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q493610",
+      "planning_format": 1,
+      "question": "What is the elevation above sea level of the state that contains Hampshire County?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q4923560",
+      "id": "kq.train.035377",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:35377",
+      "planning_format": 1,
+      "question": "Did WCW WorldWide not start in 1996?",
+      "source": "kqapro"
+    },
+    {
+      "group": "musique-2hop__232697_121494",
+      "id": "mq.2hop__85525_121494.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__85525_121494",
+      "planning_format": 1,
+      "question": "What college was attended by the performer who sang backup vocals on You're So Vain?",
+      "source": "musique"
+    },
+    {
+      "group": "synth-kq-q826751",
+      "id": "sy.kq00632.counterfactual.02",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q826751",
+      "planning_format": 1,
+      "question": "What is the area of the county where the city hosting the Cincinnati Reds is located?",
+      "source": "synth"
+    },
+    {
+      "group": "musique-2hop__178918_421645",
+      "id": "mq.2hop__204374_89360",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__204374_89360",
+      "planning_format": 1,
+      "question": "Who sings Mack the Knife with the performer of Moonlight Sinatra?",
+      "source": "musique"
+    },
+    {
+      "group": "synth-world-w90213",
+      "id": "sy.w90213.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w90213@seed29",
+      "planning_format": 1,
+      "question": "In what year was the governor of Isttaka Reach born?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-kq-q82729",
+      "id": "sy.kq00729.counterfactual.02",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q82729",
+      "planning_format": 1,
+      "question": "When did the original network of The Bold and the Beautiful begin operations?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w100082",
+      "id": "sy.w100082.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100082@seed23",
+      "planning_format": 2,
+      "question": "First find the designer of Tahal-30. Then find the home town of that person. Then find the river whose mouth settlement is that settlement. Then find the source region of that river. What is the terrain of that region?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q122741",
+      "id": "kq.train.027558",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:27558",
+      "planning_format": 1,
+      "question": "How many cities are distinct from the Tokyo where Sega formed?",
+      "source": "kqapro"
+    },
+    {
+      "group": "kqapro-train-q223790",
+      "id": "kq.train.038915",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:38915",
+      "planning_format": 1,
+      "question": "What is the Munzinger IBA of Joseph Fiennes?",
+      "source": "kqapro"
+    },
+    {
+      "group": "synth-world-w100065",
+      "id": "sy.w100065.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100065@seed23",
+      "planning_format": 2,
+      "question": "What is the climate of Kelquin?",
+      "source": "synth"
+    },
+    {
+      "group": "wn-01743704-a",
+      "id": "wn-01743704-a",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#01743704-a",
+      "planning_format": 2,
+      "question": "Quale termine in inglese è indicato per «penitenziale»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "kqapro-train-q1079",
+      "id": "kq.train.094272",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:94272",
+      "planning_format": 1,
+      "question": "What is the crime that is the main theme of Breaking Bad?",
+      "source": "kqapro"
+    },
+    {
+      "group": "synth-world-w101014",
+      "id": "sy.w101014.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101014@seed47",
+      "planning_format": 2,
+      "question": "First find the person whose home town is Quinzel. Then find the region whose governor is that person. Then find the capital of that region. What is the climate of that settlement?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w100147",
+      "id": "sy.w100147.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100147@seed23",
+      "planning_format": 2,
+      "question": "What is the terrain of the region containing the hometown of the governor of the region where Elyr is located?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q30",
+      "id": "kq.train.077881",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:77881",
+      "planning_format": 1,
+      "question": "What is the population of a metro area that contains Long Island (located in USA)?",
+      "source": "kqapro"
+    },
+    {
+      "group": "wn-03334667-n",
+      "id": "wn-03334667-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#03334667-n",
+      "planning_format": 2,
+      "question": "¿Qué sinónimo figura para «guindaste»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "wn-02300173-n",
+      "id": "wn-02300173-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#02300173-n",
+      "planning_format": 2,
+      "question": "What Italian translation is listed for “bombycid”?",
+      "source": "wordnet"
+    },
+    {
+      "group": "world-w00133",
+      "id": "wd.w00133.missing.03",
+      "licence": "Apache-2.0",
+      "origin": "world:w00133@seed11",
+      "planning_format": 1,
+      "question": "What is the length of Yrdunwen River?",
+      "source": "worlds"
+    },
+    {
+      "group": "synth-world-w90415",
+      "id": "sy.w90415.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w90415@seed29",
+      "planning_format": 1,
+      "question": "What is the terrain of the region governed by Elrosdun Wentor?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w100080",
+      "id": "sy.w100080.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100080@seed23",
+      "planning_format": 2,
+      "question": "What is the mean depth of Thetor River?",
+      "source": "synth"
+    },
+    {
+      "group": "wn-09919061-n",
+      "id": "wn-09919061-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#09919061-n",
+      "planning_format": 2,
+      "question": "¿Qué sinónimo figura para «deshollinador»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "wn-05119714-n",
+      "id": "wn-05119714-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#05119714-n",
+      "planning_format": 2,
+      "question": "Quale sinonimo è indicato per «sovreccedente»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "world-w20033",
+      "id": "wd.w20033.evidence_ready.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w20033@seed11",
+      "planning_format": 1,
+      "question": "What is the birth year of the director of Corjorpel Collective?",
+      "source": "worlds"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__303811_500985_63942.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:3hop1__303811_500985_63942",
+      "planning_format": 1,
+      "question": "What is the people in state that Little Gidding's author is from known for?",
+      "source": "musique"
+    },
+    {
+      "group": "world-w00005",
+      "id": "wd.w00005.chain.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w00005@seed11",
+      "planning_format": 1,
+      "question": "I need to know the birth year of Sallun Gorhal.",
+      "source": "worlds"
+    },
+    {
+      "group": "synth-kq-q29715",
+      "id": "sy.kq00043.plain.01",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q29715",
+      "planning_format": 1,
+      "question": "What is the area of the location where the developer of the video game Superman has its headquarters?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q212984",
+      "id": "kq.train.065158",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:65158",
+      "planning_format": 1,
+      "question": "What is the connection between New Plymouth to New Zealand?",
+      "source": "kqapro"
+    },
+    {
+      "group": "musique-2hop__105143_18368",
+      "id": "mq.2hop__105720_29454.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__105720_29454",
+      "planning_format": 1,
+      "question": "When did Japan finish invading the country where Han Vodka is made?",
+      "source": "musique"
+    },
+    {
+      "group": "synth-world-w100091",
+      "id": "sy.w100091.1.absent.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w100091@seed23",
+      "planning_format": 2,
+      "question": "First find the device whose designer is Vojorbri Zelwen. Then find the maker of that device. Then find the director of that organization. What is the birth year of that person?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w100040",
+      "id": "sy.w100040.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w100040@seed23",
+      "planning_format": 2,
+      "question": "In what year was the designer of the Marquin-90 born?",
+      "source": "synth"
+    },
+    {
+      "group": "world-w00028",
+      "id": "wd.w00028.lookup.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w00028@seed11",
+      "planning_format": 1,
+      "question": "What is the founding year of Tayrpel?",
+      "source": "worlds"
+    },
+    {
+      "group": "kqapro-train-q272613",
+      "id": "kq.train.083739",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:83739",
+      "planning_format": 1,
+      "question": "Is the ISNI of Billie Whitelaw 0000 0001 2126 1849 ?",
+      "source": "kqapro"
+    },
+    {
+      "group": "musique-2hop__144296_119986",
+      "id": "mq.2hop__730762_8607",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__730762_8607",
+      "planning_format": 1,
+      "question": "What metropolitan area is the location of United Services Recreation Ground a part of?",
+      "source": "musique"
+    },
+    {
+      "group": "wn-02457058-v",
+      "id": "wn-02457058-v",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#02457058-v",
+      "planning_format": 2,
+      "question": "Quale sinonimo è indicato per «riesumare»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "world-w00146",
+      "id": "wd.w00146.known.03",
+      "licence": "Apache-2.0",
+      "origin": "world:w00146@seed11",
+      "planning_format": 1,
+      "question": "What is the population of the home town of Gormo Roscor?",
+      "source": "worlds"
+    },
+    {
+      "group": "synth-world-w90355",
+      "id": "sy.w90355.1.absent.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w90355@seed29",
+      "planning_format": 1,
+      "question": "What is the population of the home town of Kapel Corros?",
+      "source": "synth"
+    },
+    {
+      "group": "world-w20114",
+      "id": "wd.w20114.evidence_query.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w20114@seed11",
+      "planning_format": 1,
+      "question": "Find the population of the home town of Zelhalpel Rikel.",
+      "source": "worlds"
+    },
+    {
+      "group": "musique-3hop2__130734_196937_834843",
+      "id": "mq.3hop2__327333_130734_834843.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:3hop2__327333_130734_834843",
+      "planning_format": 1,
+      "question": "Midway (near Pleasant Plains), in the county Georgetown is located in the state KAGH-FM is located is part of what country?",
+      "source": "musique"
+    },
+    {
+      "group": "world-w10010",
+      "id": "wd.w10010.compare.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w10010@seed24321",
+      "planning_format": 1,
+      "question": "Of Quinulhal Wenfen and Kelmarfen Jorta, which one has the lower birth year?",
+      "source": "worlds"
+    },
+    {
+      "group": "kqapro-train-q43433",
+      "id": "kq.train.003100",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:3100",
+      "planning_format": 1,
+      "question": "Which public university is headquartered in Chandigarh?",
+      "source": "kqapro"
+    },
+    {
+      "group": "synth-kq-q1140611",
+      "id": "sy.kq01246.plain.01",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q1140611",
+      "planning_format": 1,
+      "question": "How many children did the spouse of the actor known for the film Wuthering Heights have?",
+      "source": "synth"
+    },
+    {
+      "group": "world-w20081",
+      "id": "wd.w20081.evidence_missing.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w20081@seed11",
+      "planning_format": 1,
+      "question": "I need to know the founding year of the employer of Yrwen Moval.",
+      "source": "worlds"
+    },
+    {
+      "group": "wn-00488051-n",
+      "id": "wn-00488051-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#00488051-n",
+      "planning_format": 2,
+      "question": "What Spanish translation is listed for “tiddlywinks”?",
+      "source": "wordnet"
+    },
+    {
+      "group": "synth-world-w100033",
+      "id": "sy.w100033.0.absent.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w100033@seed23",
+      "planning_format": 2,
+      "question": "What is the climate of the home town of Halkelcor Pelbri?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101171",
+      "id": "sy.w101171.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101171@seed47",
+      "planning_format": 2,
+      "question": "First find the river whose mouth settlement is Zelul. Then find the source region of that river. What is the area of that region?",
+      "source": "synth"
+    },
+    {
+      "group": "world-w20025",
+      "id": "wd.w20025.evidence_ready.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w20025@seed11",
+      "planning_format": 1,
+      "question": "What is the mass of the device whose maker is Suta Guild?",
+      "source": "worlds"
+    },
+    {
+      "group": "wn-04074185-n",
+      "id": "wn-04074185-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#04074185-n",
+      "planning_format": 2,
+      "question": "Quale sinonimo è indicato per «reliquiario»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "world-w30100",
+      "id": "wd.w30100.profile.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w30100@seed11",
+      "planning_format": 1,
+      "question": "Give the population and the founding year of the headquarters of Arvaltor Company.",
+      "source": "worlds"
+    },
+    {
+      "group": "wn-01784675-n",
+      "id": "wn-01784675-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#01784675-n",
+      "planning_format": 2,
+      "question": "Quale termine in inglese è indicato per «centopiedi»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "synth-kq-q552900",
+      "id": "sy.kq00268.counterfactual.02",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q552900",
+      "planning_format": 1,
+      "question": "What is the duration of the 3D film in which Kenan Thompson is a voice actor?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101093",
+      "id": "sy.w101093.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101093@seed47",
+      "planning_format": 2,
+      "question": "First find the settlement whose river is Wenarros River. Then find the region of that settlement. What is the area of that region?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w101450",
+      "id": "sy.w101450.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101450@seed47",
+      "planning_format": 2,
+      "question": "In what year was the settlement at the mouth of the Yrzel River founded?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q134798",
+      "id": "kq.train.086487",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:86487",
+      "planning_format": 1,
+      "question": "What is the connection between Haruki Murakami to Time 100?",
+      "source": "kqapro"
+    },
+    {
+      "group": "synth-world-w101342",
+      "id": "sy.w101342.1.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101342@seed47",
+      "planning_format": 2,
+      "question": "What is the terrain of Wenost Reach?",
+      "source": "synth"
+    },
+    {
+      "group": "wn-09183031-n",
+      "id": "wn-09183031-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#09183031-n",
+      "planning_format": 2,
+      "question": "¿Qué término en inglés figura para «tricotilomanía»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "world-w30245",
+      "id": "wd.w30245.profile.03",
+      "licence": "Apache-2.0",
+      "origin": "world:w30245@seed11",
+      "planning_format": 1,
+      "question": "What is the staff count of Belzelquin Works, and what is the sector?",
+      "source": "worlds"
+    },
+    {
+      "group": "musique-2hop__253914_69821",
+      "id": "mq.2hop__425022_71986",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__425022_71986",
+      "planning_format": 1,
+      "question": "Who won the season of American Idol when the performer of Giving Myself was on it?",
+      "source": "musique"
+    },
+    {
+      "group": "wn-14022199-n",
+      "id": "wn-14022199-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#14022199-n",
+      "planning_format": 2,
+      "question": "Quale sinonimo è indicato per «agalattia»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "world-w30289",
+      "id": "wd.w30289.profile.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w30289@seed11",
+      "planning_format": 1,
+      "question": "I need two details of the river of Halvotor: the mean depth and the length. What are they?",
+      "source": "worlds"
+    },
+    {
+      "group": "synth-kq-q46392",
+      "id": "sy.kq01702.counterfactual.02",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q46392",
+      "planning_format": 1,
+      "question": "When was the state established of which the city where Amjad Khan was born is the capital?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q7008068",
+      "id": "kq.train.003982",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:3982",
+      "planning_format": 1,
+      "question": "How is New Hampshire's 2nd congressional district related to New Hampshire ?",
+      "source": "kqapro"
+    },
+    {
+      "group": "world-w30262",
+      "id": "wd.w30262.profile.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w30262@seed11",
+      "planning_format": 1,
+      "question": "What is the mass of Wenfenost-51, and what is the release year?",
+      "source": "worlds"
+    },
+    {
+      "group": "synth-kq-q125603",
+      "id": "sy.kq01286.plain.01",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q125603",
+      "planning_format": 1,
+      "question": "What is the area of the place where a member of The Clash was born?",
+      "source": "synth"
+    },
+    {
+      "group": "kqapro-train-q35",
+      "id": "kq.train.080692",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:80692",
+      "planning_format": 1,
+      "question": "Was it cheaper to make The Secret in Their Eyes, released in Denmark, or Rust and Bone?",
+      "source": "kqapro"
+    },
+    {
+      "group": "synth-world-w101333",
+      "id": "sy.w101333.1.absent.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w101333@seed47",
+      "planning_format": 2,
+      "question": "In what year was the hometown of the designer of the Corfenist-40 founded?",
+      "source": "synth"
+    },
+    {
+      "group": "world-w00138",
+      "id": "wd.w00138.conflict.03",
+      "licence": "Apache-2.0",
+      "origin": "world:w00138@seed11",
+      "planning_format": 1,
+      "question": "Find the area of Quinbel March.",
+      "source": "worlds"
+    },
+    {
+      "group": "synth-world-w101412",
+      "id": "sy.w101412.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101412@seed47",
+      "planning_format": 2,
+      "question": "First find the source region of Vallun River. Then find the capital of that region. Then find the person whose home town is that settlement. Then find the organization whose director is that person. What is the sector of that organization?",
+      "source": "synth"
+    },
+    {
+      "group": "wn-01030132-v",
+      "id": "wn-01030132-v",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#01030132-v",
+      "planning_format": 2,
+      "question": "What synonym is listed for “denominate”?",
+      "source": "wordnet"
+    },
+    {
+      "group": "synth-kq-q40087",
+      "id": "sy.kq00616.absent.03",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q40087",
+      "planning_format": 1,
+      "question": "When was the county established where the city of Justin Chambers' birth is the capital?",
+      "source": "synth"
+    },
+    {
+      "group": "wn-04825383-n",
+      "id": "wn-04825383-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#04825383-n",
+      "planning_format": 2,
+      "question": "¿Qué sinónimo figura para «equívoco»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "musique-2hop__143062_58450",
+      "id": "mq.2hop__607351_58450.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__607351_58450",
+      "planning_format": 1,
+      "question": "In the movie I Can Only Imagine, what actress plays the performer of What About the Love?",
+      "source": "musique"
+    },
+    {
+      "group": "synth-world-w101154",
+      "id": "sy.w101154.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w101154@seed47",
+      "planning_format": 2,
+      "question": "What is the population of the settlement at the mouth of the river that flows through the capital of Cordradra Vale?",
+      "source": "synth"
+    },
+    {
+      "group": "wn-10199902-n",
+      "id": "wn-10199902-n",
+      "licence": "WordNet-3.0 AND CC-BY-3.0",
+      "origin": "wordnet:3.0+omw:1.4#10199902-n",
+      "planning_format": 2,
+      "question": "¿Qué término en inglés figura para «inmunólogo»?",
+      "source": "wordnet"
+    },
+    {
+      "group": "synth-kq-q108745",
+      "id": "sy.kq00756.counterfactual.02",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro-kb:Q108745",
+      "planning_format": 1,
+      "question": "What is the duration of the film that follows Ghostbusters?",
+      "source": "synth"
+    },
+    {
+      "group": "synth-world-w90159",
+      "id": "sy.w90159.0.plain.01",
+      "licence": "Apache-2.0",
+      "origin": "world:w90159@seed29",
+      "planning_format": 1,
+      "question": "In what year was the designer of the Valgorhal-10 born?",
+      "source": "synth"
+    },
+    {
+      "group": "world-w10009",
+      "id": "wd.w10009.missing.02",
+      "licence": "Apache-2.0",
+      "origin": "world:w10009@seed24321",
+      "planning_format": 1,
+      "question": "What is the mass of Marxansu-41?",
+      "source": "worlds"
+    },
+    {
+      "group": "musique-2hop__129067_112624",
+      "id": "mq.2hop__641468_208796",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:2hop__641468_208796",
+      "planning_format": 1,
+      "question": "Who composed the Rhapsody No. 1, inspired by and named for the county where Erich Teichman died?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__166981_729377_238895",
+      "id": "mq.3hop1__482318_729377_238895",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:3hop1__482318_729377_238895",
+      "planning_format": 1,
+      "question": "What is the country of citizenship of the father of Farewell My Friend's performer?",
+      "source": "musique"
+    },
+    {
+      "group": "kqapro-train-q1852025",
+      "id": "kq.train.055277",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:55277",
+      "planning_format": 1,
+      "question": "What is the connection between Sequoia Capital to Menlo Park?",
+      "source": "kqapro"
+    },
+    {
+      "group": "kqapro-train-q18013",
+      "id": "kq.train.057641",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "kqapro:train:57641",
+      "planning_format": 1,
+      "question": "Which area has lower elevation above sea level, Valencia (the one that is the twinned administrative body of Sacramento) or Ljubljana?",
+      "source": "kqapro"
+    },
+    {
+      "group": "musique-3hop1__369718_585703_369147",
+      "id": "mq.3hop1__632012_585703_369147.cf",
+      "licence": "CC-BY-SA-4.0",
+      "origin": "musique:3hop1__632012_585703_369147",
+      "planning_format": 1,
+      "question": "In which country is Redstone in the city where the Men with Brooms screenwriter was born?",
+      "source": "musique"
+    }
+  ],
+  "validation_sha256": "cca59b1b28b0a91dc127bad929cf39b11c09568dc29ed404b2cf1ab530b453cb",
+  "version": 1
+}

@@ -266,7 +266,7 @@ def test_planned_mode_scores_a_model_that_answers_at_once():
     assert predictions[0]["pattern"] == "chain" and predictions[0]["plan_errors"] == []
 
 
-def test_match_trace_format_uses_only_the_protocol_and_preserves_round_limit():
+def test_match_trace_format_preserves_configured_round_limits(monkeypatch):
     from dataclasses import replace
 
     from ragdoll.config import ConfigError, PlanningConfig, RetrievalConfig
@@ -276,6 +276,14 @@ def test_match_trace_format_uses_only_the_protocol_and_preserves_round_limit():
         eval_config(dataset_run="data", match_trace_format=True, split="test")
     record = next(r for r in _world_records() if r.trace.pattern == "chain")
     prompts = []
+    limits = []
+    planner = evaluate.Planner
+
+    def observe(retriever, chat, settings):
+        limits.append(settings.max_rounds)
+        return planner(retriever, chat, settings)
+
+    monkeypatch.setattr(evaluate, "Planner", observe)
 
     def chat(messages):
         prompts.append(messages[0]["content"])
@@ -288,6 +296,17 @@ def test_match_trace_format_uses_only_the_protocol_and_preserves_round_limit():
     guided = replace(record, trace=replace(record.trace, planning_format=2))
     assert len(plan(guided).rounds) == 1
     assert prompts == [PLANNER_SYSTEM_PROMPT, GUIDED_SYSTEM_PROMPT]
+    assert limits == [1, 1]
+    plan = evaluate.trace_planner(
+        chat,
+        RetrievalConfig(),
+        PlanningConfig(max_rounds=7),
+        match_trace_format=True,
+        legacy_max_rounds=5,
+    )
+    plan(record)
+    plan(guided)
+    assert limits[-2:] == [5, 7]
 
 
 def test_planned_mode_needs_a_plan_function_and_skips_non_traces(dataset_dir):

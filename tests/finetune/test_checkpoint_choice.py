@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ragdoll.config import ConfigError, run_config_from_dict
+from ragdoll.dataset_files import load_dataset
 from ragdoll.finetune import checkpoint_choice, checkpoint_eval
 from ragdoll.finetune.train import kept_adapter
 from ragdoll.records import read_records, split_path
@@ -129,6 +133,35 @@ def test_choice_refuses_what_it_cannot_compare(scoring, tmp_path):
         checkpoint_choice.run(config(), train_run, steps=[10, 15])
     with pytest.raises(checkpoint_choice.ChoiceError, match="keep_adapters"):
         checkpoint_choice.run(config(), train_run, steps=[10])
+
+
+def test_choice_scores_the_ordered_fixed_panel_without_a_limit(scoring, tmp_path):
+    config, train_run = scoring
+    settings = config()
+    dataset = settings.eval.dataset_dir
+    manifest, records = load_dataset(dataset, "validation")
+    selected = [r for r in records if r.trace][:3][::-1]
+    panel = Path(tmp_path) / "panel.json"
+    panel.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "dataset_version": manifest["dataset_version"],
+                "validation_sha256": hashlib.sha256(
+                    split_path(dataset, "validation").read_bytes()
+                ).hexdigest(),
+                "questions": [{"id": r.id, "question": r.question} for r in selected],
+            }
+        )
+    )
+    settings = replace(settings, eval=replace(settings.eval, validation_panel=panel, limit=None))
+    run_dir, report = checkpoint_choice.run(settings, train_run)
+    assert len(selected) == report["dataset"]["sample"]["size"] == 3
+    expected = [r.id for r in selected]
+    assert report["dataset"]["record_ids"] == expected
+    for step in (10, 20):
+        lines = (run_dir / checkpoint_choice.predictions_file(step)).read_text().splitlines()
+        assert [json.loads(line)["record_id"] for line in lines] == expected
 
 
 def test_choose_logged_snapshots_before_completion_and_require_evidence(scoring):

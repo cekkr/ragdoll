@@ -74,7 +74,7 @@ from ragdoll.finetune.metrics import (
     score_code,
     score_plan,
 )
-from ragdoll.finetune.validation import sample
+from ragdoll.finetune.validation import fixed_panel, sample
 from ragdoll.grounding import GROUNDING_VERSION, enforce
 from ragdoll.knowledge import KnowledgeGraphError, load_kg
 from ragdoll.paths import REPO_ROOT
@@ -126,6 +126,7 @@ def trace_planner(
     count_tokens: Callable[[str], int] = estimate_tokens,
     *,
     match_trace_format: bool = False,
+    legacy_max_rounds: int | None = None,
 ) -> PlanFn:
     """A ``planned``-mode function: the model plans on each record's trace graph."""
 
@@ -136,10 +137,15 @@ def trace_planner(
         retriever = Retriever(store, retrieval, count_tokens=count_tokens)
         settings = planning
         if match_trace_format:
-            # Only the protocol varies. Never infer a round budget from the solution.
+            # Use configured budgets. Never infer a round budget from the solution.
             guided = record.trace.planning_format != LEGACY_PLANNING_FORMAT
             settings = dataclasses.replace(
-                planning, guided=guided, stop_on_path=guided and planning.stop_on_path
+                planning,
+                guided=guided,
+                stop_on_path=guided and planning.stop_on_path,
+                max_rounds=planning.max_rounds
+                if guided
+                else legacy_max_rounds or planning.max_rounds,
             )
         planner = Planner(retriever, chat, settings)
         runner = QueryRunner(store, QueryBudget())
@@ -310,7 +316,9 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
     dataset_dir = resolve_dataset(settings)
     manifest, records = load_dataset(dataset_dir, settings.split)
     drawn = None
-    if settings.pool is not None:
+    if settings.validation_panel is not None:
+        records, drawn = fixed_panel(settings.validation_panel, dataset_dir, manifest, records)
+    elif settings.pool is not None:
         index = settings.draw if settings.draw is not None else secrets.randbelow(2**31)
         records, drawn = sample(records, settings, config.seed, index)
         print(f"validation draw {index}: {len(records)} of a pool of {settings.pool}")
@@ -358,6 +366,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
                 config.planning,
                 count,
                 match_trace_format=settings.match_trace_format,
+                legacy_max_rounds=settings.legacy_max_rounds,
             )
 
         from ragdoll.finetune.transcript import Transcript, progress
@@ -405,6 +414,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None, verbose: bool = False)
             "modes": list(settings.modes),
             "trace_retrieval": settings.trace_retrieval,
             "match_trace_format": settings.match_trace_format,
+            "legacy_max_rounds": settings.legacy_max_rounds,
             "grounding": {"strict": config.grounding.strict, "version": GROUNDING_VERSION},
             "graph": None if kg is None else kg_info(kg).to_dict(),
             "metrics": metrics,

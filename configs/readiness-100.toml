@@ -1,0 +1,24 @@
+# Paired validation against the exact readiness dataset snapshot.
+name = "readiness-100"
+kind = "eval"
+seed = 23
+
+[inference]
+n_ctx = 8192
+max_tokens = 256
+fast_guided = true
+
+[eval]
+dataset_run = "bridge-dataset"
+split = "validation"
+modes = ["planned"]
+validation_panel = "../examples/validation/readiness-100.json"
+match_trace_format = true
+legacy_max_rounds = 5
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

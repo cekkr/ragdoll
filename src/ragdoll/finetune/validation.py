@@ -1,4 +1,7 @@
-"""Random validation draws from a fixed pool of query traces.
+"""Fixed validation panels and random validation draws from a pool of query traces.
+
+With ``[eval] validation_panel``, the stored order of questions and the
+exact validation snapshot are verified by :func:`fixed_panel`.
 
 A checkpoint scored on the same few records every time says little: one record
 moves the score by several points, and nothing outside the sample is ever
@@ -24,13 +27,55 @@ compare two models on the same draw or on the whole pool (``limit = pool``).
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ragdoll.config import ConfigError, EvalConfig
-from ragdoll.records import Record
+from ragdoll.records import Record, split_path
+
+
+def fixed_panel(
+    path: Path, dataset: Path, manifest: Mapping[str, Any], records: Sequence[Record]
+) -> tuple[list[Record], dict[str, Any]]:
+    """Resolve the versioned panel against the exact held-out snapshot and question texts."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{path}: cannot read validation panel: {exc}") from exc
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1:
+        raise ConfigError(f"{path}: expected validation panel version 1")
+    if not isinstance(data.get("dataset_version"), str) or data["dataset_version"] != manifest.get(
+        "dataset_version"
+    ):
+        raise ConfigError(f"{path}: validation panel dataset_version does not match {dataset}")
+    sha256 = hashlib.sha256(split_path(dataset, "validation").read_bytes()).hexdigest()
+    if data.get("validation_sha256") != sha256:
+        raise ConfigError(f"{path}: validation split checksum does not match {dataset}")
+    entries = data.get("questions")
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError(f"{path}: validation panel needs a non-empty questions list")
+    by_id = {r.id: r for r in records if r.split == "validation" and r.trace is not None}
+    selected = []
+    seen = set()
+    for entry in entries:
+        key = entry.get("id") if isinstance(entry, dict) else None
+        record = by_id.get(key) if isinstance(key, str) else None
+        if record is None or entry.get("question") != record.question:
+            raise ConfigError(f"{path}: unknown validation trace or changed question for {key!r}")
+        if record.id in seen:
+            raise ConfigError(f"{path}: duplicate validation record {record.id!r}")
+        selected.append(record)
+        seen.add(record.id)
+    return selected, {
+        "panel": str(path),
+        "size": len(selected),
+        "validation_sha256": sha256,
+        "records_sha256": ids_sha256(selected),
+    }
 
 
 def stratum(record: Record) -> str:

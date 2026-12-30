@@ -127,8 +127,8 @@ def compare(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[dict[st
     ]
     if drawn[0] != drawn[1]:
         raise CompareError(
-            "the runs scored different validation records; use the same eval.pool, eval.limit, "
-            "eval.draw and seed for both"
+            "the runs scored different validation records; use the same eval.validation_panel "
+            "or the same eval.pool, eval.limit, eval.draw and seed for both"
         )
     if (
         "retrieved" in baseline["metrics"]
@@ -309,12 +309,11 @@ def run_notes(baseline: dict[str, Any], candidate: dict[str, Any]) -> list[str]:
     ]
     if code[0] != code[1] or "unknown code" in code or "local changes" in code[0]:
         notes.append(f"ragdoll code may differ: {code[0]} vs {code[1]}")
-    matched = [
-        (run.get("config", {}).get("eval") or {}).get("match_trace_format", False)
-        for run in (baseline, candidate)
-    ]
-    if matched[0] != matched[1]:
-        notes.append(f"eval.match_trace_format: {matched[0]} vs {matched[1]}")
+    old_eval, new_eval = (run.get("config", {}).get("eval") or {} for run in (baseline, candidate))
+    for key, default in (("match_trace_format", False), ("legacy_max_rounds", None)):
+        old, new = old_eval.get(key, default), new_eval.get(key, default)
+        if old != new:
+            notes.append(f"eval.{key}: {old} vs {new}")
     for section in ("planning", "retrieval", "grounding"):
         old, new = (run.get("config", {}).get(section) or {} for run in (baseline, candidate))
         for key in sorted(old.keys() & new.keys()):

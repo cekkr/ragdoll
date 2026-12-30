@@ -1112,6 +1112,10 @@ class EvalConfig:
     trace_retrieval: bool = False
     #: Validation diagnostic only. Use each trace's training protocol for planned mode.
     match_trace_format: bool = False
+    #: Optional round limit for legacy traces when matching trace formats.
+    legacy_max_rounds: int | None = None
+    #: Pin the validation dataset and the order and text of its selected questions.
+    validation_panel: Path | None = None
     #: Evaluate only the first N records of the split.
     limit: int | None = None
     #: Validation only: score ``limit`` random query traces of a fixed pool this large
@@ -1143,6 +1147,16 @@ class EvalConfig:
         _check(
             not self.match_trace_format or (self.split == "validation" and "planned" in self.modes),
             "eval.match_trace_format requires planned validation",
+        )
+        _check(
+            self.legacy_max_rounds is None
+            or (self.match_trace_format and 1 <= self.legacy_max_rounds <= MAX_PLANNING_ROUNDS),
+            f"eval.legacy_max_rounds needs match_trace_format and must be in [1, {MAX_PLANNING_ROUNDS}]",
+        )
+        _check(
+            self.validation_panel is None
+            or (self.split == "validation" and self.limit is None and self.pool is None),
+            "eval.validation_panel requires validation without limit or pool",
         )
         _check(bool(self.modes), "eval.modes must not be empty")
         _check(len(set(self.modes)) == len(self.modes), "eval.modes must be unique")

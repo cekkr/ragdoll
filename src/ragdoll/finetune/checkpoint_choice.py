@@ -122,7 +122,6 @@ def run(
 ) -> tuple[Path, dict[str, Any]]:
     """Score the saved adapters of ``train_run`` (only ``steps``, if given) and choose one."""
     settings = scoring_settings(config)
-    assert settings.limit is not None
     if "closed_book" in settings.modes:
         # Without context the right reply is a refusal, which the answer key counts as wrong.
         raise ConfigError("checkpoint choice compares with_context and planned answers only")
@@ -144,9 +143,14 @@ def run(
     dataset_dir = resolve_dataset(settings)
     manifest, records = load_dataset(dataset_dir, settings.split)
     drawn = None
-    if settings.pool is not None:
+    if settings.validation_panel is not None:
+        sample, drawn = validation.fixed_panel(
+            settings.validation_panel, dataset_dir, manifest, records
+        )
+    elif settings.pool is not None:
         sample, drawn = validation.sample(records, settings, config.seed, settings.draw or 0)
     else:
+        assert settings.limit is not None
         sample = validation_sample(records, settings.limit, config.seed)
     if not sample:
         raise ConfigError("checkpoint choice needs validation query traces")
@@ -180,6 +184,7 @@ def run(
                         config.planning,
                         model.count_tokens,
                         match_trace_format=settings.match_trace_format,
+                        legacy_max_rounds=settings.legacy_max_rounds,
                     ),
                     strict_grounding=config.grounding.strict,
                     on_prediction=keep,
@@ -232,6 +237,7 @@ def run(
         "grounded": grounded,
         "include_initial": include_initial,
         "match_trace_format": settings.match_trace_format,
+        "legacy_max_rounds": settings.legacy_max_rounds,
         "base_model_dir": str(base),
         "dataset": {
             "dir": str(dataset_dir),

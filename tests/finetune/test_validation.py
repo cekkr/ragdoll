@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 
@@ -12,7 +13,8 @@ from ragdoll.dataset import build
 from ragdoll.dataset.worlds import generate_worlds_records
 from ragdoll.finetune import compare, evaluate
 from ragdoll.finetune.metrics import intervals, wilson
-from ragdoll.finetune.validation import stratum, validation_draw, validation_pool
+from ragdoll.finetune.validation import fixed_panel, stratum, validation_draw, validation_pool
+from ragdoll.records import split_path
 
 
 @pytest.fixture(scope="module")
@@ -64,6 +66,9 @@ def test_pool_larger_than_the_split_is_refused(records):
         ({"pool": 500, "limit": 50, "split": "test"}, "validation"),
         ({"draw": 1}, "needs eval.pool"),
         ({"pool": 500, "limit": 50, "draw": -1}, "draw must be"),
+        ({"validation_panel": "panel.json", "split": "test"}, "validation_panel requires"),
+        ({"validation_panel": "panel.json", "limit": 50}, "validation_panel requires"),
+        ({"legacy_max_rounds": 5}, "legacy_max_rounds needs"),
     ],
 )
 def test_invalid_pool_settings(section, message):
@@ -92,6 +97,50 @@ def test_wilson_interval():
     assert wilson(1.0, 50)[0] < 0.94
     cell = {"answer_correct": None, "refusal_correct": 0.5, "n_refusal_correct": 10}
     assert set(intervals({"planned": {"all": cell}})["planned"]) == {"refusal_correct"}
+
+
+def test_fixed_panel_checks_snapshot_membership_and_order(records, tmp_path):
+    from dataclasses import replace
+
+    chosen = [replace(r, split="validation") for r in records[:2]]
+    dataset_file = split_path(tmp_path, "validation")
+    dataset_file.write_bytes(b"fixture bytes")
+    path = tmp_path / "panel.json"
+    payload = {
+        "version": 1,
+        "dataset_version": "fixture",
+        "validation_sha256": hashlib.sha256(dataset_file.read_bytes()).hexdigest(),
+        "questions": [{"id": r.id, "question": r.question} for r in reversed(chosen)],
+    }
+
+    def select():
+        path.write_text(json.dumps(payload))
+        return fixed_panel(path, tmp_path, {"dataset_version": "fixture"}, chosen)
+
+    actual, sample = select()
+    assert actual == chosen[::-1]
+    assert sample["size"] == 2 and sample["validation_sha256"] == payload["validation_sha256"]
+    dataset_file.write_bytes(b"other bytes")
+    with pytest.raises(ConfigError, match="checksum"):
+        select()
+    dataset_file.write_bytes(b"fixture bytes")
+    payload["questions"][0]["question"] = "Changed?"
+    with pytest.raises(ConfigError, match="changed question"):
+        select()
+    payload["questions"][0] = payload["questions"][1]
+    with pytest.raises(ConfigError, match="duplicate"):
+        select()
+
+
+def test_readiness_panel_has_one_hundred_distinct_questions():
+    path = paths.REPO_ROOT / "examples/validation/readiness-100.json"
+    panel = json.loads(path.read_text(encoding="utf-8"))
+    assert len({q["id"] for q in panel["questions"]}) == len(panel["questions"]) == 100
+    assert len({q["question"].casefold().strip() for q in panel["questions"]}) == 100
+    assert len({q["group"] for q in panel["questions"]}) == 100
+    assert set(
+        Counter((q["source"], q["planning_format"]) for q in panel["questions"][-30:]).values()
+    ) == {5}
 
 
 def test_evaluate_scores_a_recorded_random_draw(monkeypatch, tmp_path):
