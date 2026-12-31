@@ -383,3 +383,59 @@ def test_edit_preserves_guided_format(dataset_dir, tmp_path):
     (edited,), (status,) = apply_patches([record], read_patches(path))
     assert status["status"] == "applied"
     assert edited.trace.planning_format == 2 and edited.trace.rounds[0].reply == rounds[0]["reply"]
+
+
+def test_passage_pairs_keep_the_same_visible_clues_and_replay(monkeypatch, tmp_path):
+    from ragdoll.config import ConfigError, CurateConfig, PlanningConfig, RetrievalConfig
+    from ragdoll.finetune.traces import replay_record
+
+    monkeypatch.setenv("RAGDOLL_RUNS_DIR", str(tmp_path))
+    base = paths.REPO_ROOT / "datasets/agentic-1k-v3"
+    settings = {
+        "base_dir": base,
+        "allowed_licences": ("Apache-2.0", "CC-BY-SA-4.0"),
+        "passage_readiness": True,
+    }
+    with pytest.raises(ConfigError, match="own"):
+        CurateConfig(**settings, guided_readiness=True)
+    cfg = run_config_from_dict(
+        {
+            "name": "passages",
+            "kind": "dataset",
+            "curate": {
+                **settings,
+                "base_dir": str(base),
+                "allowed_licences": list(settings["allowed_licences"]),
+            },
+        }
+    )
+    child, ok = curate.curate(cfg)
+    assert ok
+    for split in ("validation", "test"):
+        assert split_path(child, split).read_bytes() == split_path(base, split).read_bytes()
+    originals = {r.id: r for r in read_records(split_path(base, "train"))}
+    rows = {r.id: r for r in read_records(split_path(child, "train"))}
+    added = rows.keys() - originals.keys()
+    assert added
+    for key in added:
+        row = rows[key]
+        parent = originals[row.provenance.params["parent"]]
+        assert row.group == parent.group and row.provenance.lineage[-1]["op"] == "add"
+        assert row.answer == parent.answer and row.trace.graph == parent.trace.graph
+        assert not list(curate.passage_variants(row, 1))
+        replay = replay_record(row, RetrievalConfig(token_budget=4096), PlanningConfig())
+        assert replay.ok, replay.problems
+        if key.endswith(".passage_ready"):
+            assert row.trace.rounds[0].action == "answer"
+            continue
+        ready = rows[parent.id + ".passage_ready"]
+        a, b = row.context.items, ready.context.items
+        assert len(a) == len(b) and sum(x != y for x, y in zip(a, b, strict=True)) == 1
+        assert set(b) == set(parent.citations)
+        assert set(b) - set(a) == {parent.citations[-1]}
+        assert row.trace.rounds == parent.trace.rounds[-2:]
+        assert parent.citations[-1] in replay.rounds[0]["new_items"]
+        assert not list(curate.passage_variants(dataclasses.replace(parent, split="test"), 1))
+        assert not list(
+            curate.passage_variants(dataclasses.replace(parent, question=parent.answer), 1)
+        )

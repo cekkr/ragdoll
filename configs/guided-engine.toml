@@ -14,6 +14,7 @@ fast_guided = true
 [engine]
 kg_path = "../examples/toy-kg.json"
 store = "cheetah"
+cheetah_complete_chunks = true
 
 [retrieval]
 token_budget = 4096
@@ -22,3 +23,4 @@ token_budget = 4096
 guided = true
 max_rounds = 7
 stop_on_path = true
+recover_guided = true

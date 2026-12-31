@@ -30,8 +30,9 @@ half of the time and of the reply.
 Known limit: cheetah indexes at most ~12 tokens of a node's id and labels plus
 20 property tokens plus 20 reference tokens (``graphNodeIndexTokens``), so only
 the first ~40 distinct terms of a long chunk are searchable; keep ingestion
-chunks short (``[engine] chunk_words``). The server finds which nodes each term
-matches; ragdoll scores them like the memory store (:func:`_scores`).
+chunks short or enable ``cheetah_complete_chunks`` to supplement recall with
+chunk postings in the same database. The server finds which nodes each term
+matches. Ragdoll scores them with BM25 (:func:`_scores`).
 """
 
 from __future__ import annotations
@@ -62,14 +63,14 @@ from ragdoll.engine.store import (
     kg_node_records,
     text_counts,
 )
-from ragdoll.engine.text import node_texts, terms
+from ragdoll.engine.text import node_texts, spelling_key, terms
 from ragdoll.engine.words import MAX_TEXTS, MINOR, Comparison, Concepts, text_tokens
 from ragdoll.knowledge import KnowledgeGraph
 
 #: Pair holding the JSON ``StoreInfo`` of the loaded graph.
 INFO_KEY = "ragdoll:kg"
-#: What ``load`` writes; raise it when that changes (2: ``ragdoll:lengths``).
-LAYOUT = 2
+#: Layout 3 indexes Unicode terms and their canonical word counts.
+LAYOUT = 3
 #: Pair holding how many search words each node says.
 LENGTHS_KEY = "ragdoll:lengths"
 #: Pair holding the digest of the learned words; absent when nothing was taught.
@@ -86,6 +87,26 @@ _SEED_LIMIT = 512
 _MAX_RECALL_LIMIT = 2048
 #: An edge type ragdoll never writes: a search must not walk the graph.
 _NO_RELATION = "none"
+
+
+def _chunk_key(term: str) -> str:
+    return "ragdoll:chunk:" + hashlib.sha256(spelling_key(term).encode()).hexdigest()
+
+
+def _chunk_postings(
+    kg: KnowledgeGraph, counts: dict[str, Counter[str]]
+) -> dict[str, dict[str, dict[str, int]]]:
+    """Supplement the first 20 property terms. Keep repeats for BM25 even in short chunks."""
+    postings: dict[str, dict[str, dict[str, int]]] = {}
+    for chunk in sorted(kg.chunks, key=lambda c: c.id):
+        words = counts[chunk.id]
+        extra = {spelling_key(w) for i, w in enumerate(words) if i >= 20 or words[w] > 1}
+        for word, count in words.items():
+            if spelling_key(word) in extra:
+                nodes = postings.setdefault(_chunk_key(word), {})
+                if len(nodes) < _SEED_LIMIT or chunk.id in nodes:
+                    nodes.setdefault(chunk.id, {})[word] = count
+    return postings
 
 
 class CheetahUnavailableError(GraphStoreError):
@@ -109,7 +130,13 @@ class CheetahGraphStore(GraphStore):
     backend = "cheetah"
 
     def __init__(
-        self, host: str, port: int, database: str = "ragdoll", *, timeout: float = 30.0
+        self,
+        host: str,
+        port: int,
+        database: str = "ragdoll",
+        *,
+        timeout: float = 30.0,
+        complete_chunks: bool = False,
     ) -> None:
         cheetah_db = import_cheetah_db()
         from cheetah_db import graph, kv
@@ -118,6 +145,8 @@ class CheetahGraphStore(GraphStore):
         self._kv = kv
         self._error = cheetah_db.CheetahError
         self.database = database
+        self.complete_chunks = complete_chunks
+        self._has_chunks: bool | None = None
         self._lengths: dict[str, int] | None = None
         #: One ``GRAPH_NODE_GET ids=…`` per 256 nodes; off after an older server refuses it.
         self._batched = hasattr(graph, "get_nodes")
@@ -139,6 +168,7 @@ class CheetahGraphStore(GraphStore):
     def reset(self) -> None:
         """Clear just the selected database, even if its graph hash matches."""
         self._lengths = None
+        self._has_chunks = None
         response = self._call("RESET_DB", self._conn.reset_database, self.database)
         if not response.ok:
             raise GraphStoreError(f"cheetah RESET_DB {self.database} failed: {response.reason}")
@@ -179,7 +209,18 @@ class CheetahGraphStore(GraphStore):
                 )
                 if result.get("failed"):
                     raise GraphStoreError(f"cheetah edge batch failed: {result}")
-        lengths = {node_id: counts.total() for node_id, counts in text_counts(kg).items()}
+        counts = text_counts(kg)
+        lengths = {node_id: words.total() for node_id, words in counts.items()}
+        self._has_chunks = bool(kg.chunks)
+        if self.complete_chunks and self._has_chunks:
+            rows = list(_chunk_postings(kg, counts).items())
+            for start in range(0, len(rows), 128):
+                self._call(
+                    "PAIR_PUT_BATCH chunk terms",
+                    self._kv.put_json_batch,
+                    self._conn,
+                    rows[start : start + 128],
+                )
         self._call(
             "PAIR_SET ragdoll:lengths",
             self._kv.put_json,
@@ -193,7 +234,7 @@ class CheetahGraphStore(GraphStore):
             self._kv.put_json,
             self._conn,
             INFO_KEY,
-            {**kg_info(kg).to_dict(), "layout": LAYOUT},
+            {**kg_info(kg).to_dict(), "layout": LAYOUT, "complete_chunks": self.complete_chunks},
             upsert=True,
         )
 
@@ -252,9 +293,15 @@ class CheetahGraphStore(GraphStore):
     def info(self) -> StoreInfo | None:
         data = self._call("PAIR_GET ragdoll:kg", self._kv.get_json, self._conn, INFO_KEY)
         # A graph written in an older layout counts as none, so it is loaded again.
-        if data is None or data.get("layout") != LAYOUT:
+        if (
+            data is None
+            or data.get("layout") != LAYOUT
+            or data.get("complete_chunks", False) != self.complete_chunks
+        ):
             return None
-        return StoreInfo.from_dict(data)
+        info = StoreInfo.from_dict(data)
+        self._has_chunks = bool(info.counts.get("chunk"))
+        return info
 
     def nodes(self, ids: Iterable[str]) -> dict[str, NodeRecord]:
         wanted = list(dict.fromkeys(ids))
@@ -351,15 +398,58 @@ class CheetahGraphStore(GraphStore):
         payload = response.payload() or {}
         lengths = self._text_lengths()
         average = sum(lengths.values()) / max(1, len(lengths))
-        scores = _scores(payload.get("seeds") or (), lengths, average)
         wanted = set(kinds)
-        hits = [
-            Hit(a["id"], round(scores[a["id"]], 6))
+        resolved = payload.get("seeds") or ()
+        candidates = {
+            a["id"]
             for a in payload.get("associations") or ()
-            if a["id"] in scores and wanted & set(a.get("labels") or ())
-        ]
+            if wanted & set(a.get("labels") or ())
+        }
+        if self.complete_chunks and self._has_chunks is not False:
+            # GRAPH_RECALL omits unresolved seeds. A term may occur only in
+            # the unindexed tail. Suppress typo guesses on passages, since
+            # the reference training store matches spellings, not fuzzy hits.
+            by_term = {s["term"]: s for s in resolved}
+            resolved = [by_term.get(t, {"term": t}) for t in seeds]
+            chunk_ids = {
+                a["id"]
+                for a in payload.get("associations") or ()
+                if "chunk" in (a.get("labels") or ())
+            }
+            for seed in resolved:
+                seed["matches"] = [
+                    row
+                    for row in seed.get("matches") or ()
+                    if row["id"] not in chunk_ids or row.get("match") != "fuzzy"
+                ]
+                chunks = self._complete_seed(seed)
+                if "chunk" in wanted:
+                    candidates.update(chunks)
+        scores = _scores(resolved, lengths, average)
+        hits = [Hit(i, round(scores[i], 6)) for i in candidates if i in scores]
         hits.sort(key=lambda h: (-h.score, h.id))
         return hits[:limit]
+
+    def _complete_seed(self, seed: dict[str, Any]) -> set[str]:
+        """Merge by node before counting document frequency, preferring exact spellings."""
+        term = seed["term"]
+        extra = self._call("PAIR_GET chunk terms", self._kv.get_json, self._conn, _chunk_key(term))
+        if not extra:
+            return set()
+        matches = {row["id"]: row for row in seed.get("matches") or ()}
+        added = set()
+        for node, words in extra.items():
+            if node not in matches and len(matches) >= _SEED_LIMIT:
+                continue
+            word = next(w for w in (term, spelling_key(term), *sorted(words)) if w in words)
+            matches[node] = {
+                "id": node,
+                "count": words[word],
+                "strength": 1.0 if word == term else 0.95,
+            }
+            added.add(node)
+        seed["matches"] = list(matches.values())
+        return added
 
     def _text_lengths(self) -> dict[str, int]:
         if self._lengths is None:
@@ -378,7 +468,7 @@ def _scores(
     saturates. So only the match counts here: the rarity of the word that was
     found (a learned word is as rare as it is itself, whatever was asked), the
     node's length, and ``strength``, how far that word stands for the asked one.
-    cheetah does not say how often a node repeats a word; once is assumed.
+    Assume one occurrence unless the chunk index supplies a count.
     """
     scores: dict[str, float] = defaultdict(float)
     for seed in seeds:
@@ -386,7 +476,7 @@ def _scores(
         found = Counter(row.get("word") for row in rows)
         for row in rows:
             length = lengths[row["id"]] / average
-            score = bm25(1, found[row.get("word")], len(lengths), length)
+            score = bm25(row.get("count", 1), found[row.get("word")], len(lengths), length)
             scores[row["id"]] += score * float(row.get("strength", 1.0))
     return scores
 

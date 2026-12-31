@@ -124,3 +124,30 @@ def test_reference_trace_replies_pass_even_when_replay_found_more_than_expected(
             assert feedback.verdict(record, "plan", turn.text(), turn.text()) == "pass"
         kind = objective(record, "answer")
         assert feedback.verdict(record, kind, record.answer, record.answer) == "pass", record.id
+
+
+def test_pinned_validation_splits_query_and_stop_across_training_seeds(trace, monkeypatch):
+    for option in ({"feedback_validation_seed": 0}, {"feedback_keep_initial": True}):
+        with pytest.raises(ConfigError, match="feedback_per_group"):
+            TrainConfig(sft_run="s", **option)
+    record = next(
+        r
+        for r in iter_records(REPO_ROOT / "datasets/agentic-1k-v3/validation.jsonl")
+        if r.trace and len(r.trace.rounds) >= 3 and r.trace.rounds[-1].action == "answer"
+    )
+    monkeypatch.setattr(
+        feedback,
+        "load_dataset",
+        lambda path, split: ({"dataset_version": "v"}, [trace if split == "train" else record]),
+    )
+    report = {"dataset_dir": "test", "dataset_version": "v"}
+    train = [Example([i], [4, 5], f"{trace.id}:{i}", "plan", "a") for i in range(12)]
+    val = [
+        Example([i], [4, 5], f"{record.id}:{i}", "plan", "b")
+        for i in range(len(record.trace.rounds))
+    ]
+    a, b = [feedback.Feedback(report, train, val, seed, validation_seed=0) for seed in (2, 3)]
+    assert a.samples["train"] != b.samples["train"]
+    assert a.samples["validation"] == b.samples["validation"]
+    assert a.samples["validation"]["b/plan/answer"] == [val[-1]]
+    assert len(a.samples["validation"]["b/plan/query"]) == len(val) - 1

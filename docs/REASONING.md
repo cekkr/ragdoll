@@ -175,6 +175,50 @@ competing factual edge, so their presence leaves the check enabled. No extra
 query is issued. This option defaults off. Keep it off to measure the
 model's own stop decisions. Training replay always keeps those decisions.
 
+The guided engine recipe also enables `planning.recover_guided`. This
+works independently of the path check and leaves the stop decision to the
+model. When a note cites a relation and the model queries one of its
+endpoints with `about`, the planner keeps that relation on later turns
+if the lookup adds an item to the visible context. A later attempted
+discard appears under `protected`. Following a wrong branch can therefore
+use up space that a later lookup needs.
+
+An unlisted entity remains an error. When its ID matches a single search
+term from the question, the planner can run a text search for it instead.
+IDs use ASCII. The planner can restore accents from a unique term in
+the question. It skips recovery if two spellings match the same ID.
+The search uses the same limit, repeat check and request budget. Inspect
+`fallback` for the executed search and `errors` for the original mistake.
+Both recovery rules default off. Trace replay disables them so a bad
+training target still fails validation.
+
+Use cheetah `7dcb9fc` or later for Unicode retrieval. Both stores
+normalize search terms to NFC, keep combining marks with their letters
+and give alternate spellings a factor of 0.95 in lexical scoring.
+Graph names and evidence keep their original spelling. The planning
+grammar still uses ASCII IDs. A text search can use Unicode directly.
+The first engine session with layout 3 reloads the configured ragdoll
+database to rebuild the index and word counts. Changing the chunk index
+setting below also triggers a reload. Use a database reserved for this
+graph, as reloading resets it.
+
+For long passages set `[engine] cheetah_complete_chunks = true`. The
+server's property index takes only 20 distinct terms and its reference
+index also has a limit. With this setting ragdoll stores repeated terms
+and terms past the first 20 in cheetah key/value pairs. The search
+merges these matches with `GRAPH_RECALL` by chunk ID before computing
+BM25. It ignores fuzzy spelling guesses on chunks and keeps Unicode
+variants. This adds writes at load time and one read per query term on
+graphs with chunks. Each term still has a 512-candidate limit. The
+setting defaults off. The guided engine example enables it.
+
+In the first Unicode export, 88 original training records changed.
+Replaying their plans and retrieved-answer examples through both
+stores produced 79 differences with the default index and four with
+the additional index. The four remaining differences were retrieved
+answers from KQA Pro and WordNet. This check covered the changed
+records before the five [training repairs](FINETUNE.md#passage-readiness-and-checkpoint-selection).
+
 Try the complete path with the reference GGUF and a private cheetah server.
 
 ```bash

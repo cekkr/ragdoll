@@ -52,7 +52,14 @@ def open_store(
                 LocalCheetahServer(None if workdir is None else workdir / "cheetah")
             )
             host, port = server.host, server.port
-        store = stack.enter_context(CheetahGraphStore(host, port, settings.cheetah_database))
+        store = stack.enter_context(
+            CheetahGraphStore(
+                host,
+                port,
+                settings.cheetah_database,
+                complete_chunks=settings.cheetah_complete_chunks,
+            )
+        )
         info = store.info()
         if info is None or info.content_hash != kg.content_hash():
             store.load(kg)

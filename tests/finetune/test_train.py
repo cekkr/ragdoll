@@ -1107,6 +1107,7 @@ def test_feedback_updates_restores_and_stops_on_generated_validation(setup, tmp_
         "max_steps": 6,
         "eval_every": 1,
         "feedback_per_group": 1,
+        "feedback_keep_initial": True,
         "evaluate_before": True,
         "early_stopping_patience": 2,
         "checkpoint_every": 1,
@@ -1170,10 +1171,31 @@ def test_feedback_updates_restores_and_stops_on_generated_validation(setup, tmp_
     stable, ok = train.run(config(tmp_path, sft, base, name="stable", **settings))
     result = json.loads((stable / train.TRAIN_REPORT).read_text())
     assert ok and result["steps"] == 2 and result["validation_errors_reduced_by"] == 0
+    assert (
+        result["best_step"] == 0
+        and result["best_validation_loss"] == result["initial_validation_loss"]
+    )
+    assert result["validation_history"][-1]["validation_loss"] < result["best_validation_loss"]
+    initial = Path(train.ADAPTER_DIR) / "adapter_model.safetensors"
+    assert (stable / initial).read_bytes() != (stable / weights).read_bytes()
+    assert set(train.saved_adapters(stable)) == {0, 2}
     resumed, ok = train.run(
         config(tmp_path, sft, base, name="stable-resume", resume_from=str(stable), **settings)
     )
-    assert ok and json.loads((resumed / train.TRAIN_REPORT).read_text())["steps"] == 2
+    restored = json.loads((resumed / train.TRAIN_REPORT).read_text())
+    assert ok and restored["steps"] == 2 and restored["best_step"] == 0
+    assert (resumed / initial).read_bytes() == (stable / initial).read_bytes()
+    assert (resumed / weights).read_bytes() == (stable / weights).read_bytes()
+
+    checks.clear()
+    monkeypatch.setattr(
+        feedback, "verdict", lambda *args: "pass" if len(checks) <= 4 else "wrong_answer"
+    )
+    worse, ok = train.run(config(tmp_path, sft, base, name="worse", **settings))
+    result = json.loads((worse / train.TRAIN_REPORT).read_text())
+    assert ok and result["best_step"] == 0
+    assert result["validation_history"][0]["feedback"]["validation_errors"] > 0
+    assert (worse / initial).read_bytes() == (stable / initial).read_bytes()
 
 
 def test_action_weight_needs_valid_plan_positions(tmp_path):

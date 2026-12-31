@@ -71,8 +71,11 @@ def validation_adapters(train_run: Path) -> tuple[dict[int, Path], dict[int, flo
     report = train_run / TRAIN_REPORT
     log = train_run / TRAIN_LOG
     if report.is_file():
-        history = json.loads(report.read_text(encoding="utf-8")).get("validation_history", [])
-        return saved_adapters(train_run), {r["step"]: r.get("validation_loss") for r in history}
+        data = json.loads(report.read_text(encoding="utf-8"))
+        losses = {r["step"]: r.get("validation_loss") for r in data.get("validation_history", [])}
+        if data.get("best_step") == 0:
+            losses[0] = data.get("initial_validation_loss")
+        return saved_adapters(train_run), losses
     if not log.is_file():
         raise ChoiceError(f"{train_run} is not a finished run and has no training log")
     adapters = {}
@@ -129,12 +132,17 @@ def run(
     if unknown := sorted(set(steps) - adapters.keys()):
         raise ChoiceError(f"{train_run} has no adapter of step {unknown}, only {list(adapters)}")
     if steps:
-        adapters = {step: path for step, path in adapters.items() if step in steps}
-    if include_initial:
+        adapters = {
+            step: path
+            for step, path in adapters.items()
+            if step in steps or (include_initial and step == 0)
+        }
+    if include_initial and 0 not in adapters:
         warm = read_training_data(train_run).get("warm_start")
         if not warm or not (Path(warm["adapter"]) / "adapter_config.json").is_file():
             raise ChoiceError("cannot locate the recorded warm-start adapter")
         adapters[0] = Path(warm["adapter"])
+    include_initial = 0 in adapters
     if len(adapters) < 2:
         raise ChoiceError(
             f"{train_run} has {len(adapters)} adapter(s) to choose from: "

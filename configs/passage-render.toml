@@ -1,0 +1,16 @@
+# Find redundant training searches after Unicode term expansion.
+name = "passage-render"
+kind = "finetune"
+seed = 47
+
+[render]
+dataset_run = "passage-dataset"
+splits = ["train"]
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

@@ -143,6 +143,7 @@ def trace_planner(
                 planning,
                 guided=guided,
                 stop_on_path=guided and planning.stop_on_path,
+                recover_guided=guided and planning.recover_guided,
                 max_rounds=planning.max_rounds
                 if guided
                 else legacy_max_rounds or planning.max_rounds,

@@ -39,7 +39,13 @@ from ragdoll.finetune.confidence import ConfidenceError, outcome, read_predictio
 from ragdoll.finetune.evaluate import trace_planner
 from ragdoll.finetune.metrics import PLANNED
 from ragdoll.finetune.validation import stratum
-from ragdoll.planning import PlanError, format_plan, format_query, parse_plan
+from ragdoll.planning import (
+    LEGACY_PLANNING_FORMAT,
+    PlanError,
+    format_plan,
+    format_query,
+    parse_plan,
+)
 from ragdoll.records import Record
 
 FENCE = "~~~~"
@@ -74,7 +80,13 @@ def replay(record: Record, prediction: Mapping[str, Any], config: RunConfig) -> 
             raise SampleError(f"{record.id}: the replay needs more planning replies")
         return Completion(text, None, text, "", 0, 0, "stop")
 
-    retrieval = trace_planner(scripted, config.retrieval, config.planning)(record)
+    retrieval = trace_planner(
+        scripted,
+        config.retrieval,
+        config.planning,
+        match_trace_format=bool(config.eval and config.eval.match_trace_format),
+        legacy_max_rounds=config.eval.legacy_max_rounds if config.eval else None,
+    )(record)
     if list(retrieval.bundle.items) != prediction["context_items"] or next(replies, None):
         raise SampleError(
             f"{record.id}: the replay differs from the prediction; use the evaluation's "
@@ -198,8 +210,9 @@ def render_sample(number: int, sample: Sample, max_rounds: int) -> list[str]:
             more = " (cut at the limit)" if query.get("truncated") else ""
             lines.append(f"- `{format_query(query['query'])}` → {ids}{more}")
         lines += [f"- Error: {error}" for error in step["errors"]]
-        if step["fallback"]:
-            lines.append(f"- Added by `direction_fallback`: {len(step['fallback'])} query(ies)")
+        for fallback in step["fallback"]:
+            mode = "recover_guided" if fallback["op"] == "search" else "direction_fallback"
+            lines.append(f"- Added by `{mode}` → `{format_query(fallback)}`")
         if step["discarded"]:
             removed = ", ".join(f"`{i}`" for i in step["discarded"])
             lines.append(f"- Discarded from context: {removed}")
@@ -310,7 +323,13 @@ def _value(value: Any) -> str:
     return ("yes" if value else "no") if isinstance(value, bool) else f"{value:g}"
 
 
-def render(samples: Sequence[Sample], *, max_rounds: int, facts: Sequence[str]) -> str:
+def render(
+    samples: Sequence[Sample],
+    *,
+    max_rounds: int,
+    facts: Sequence[str],
+    legacy_max_rounds: int | None = None,
+) -> str:
     """The whole document; ``facts`` are lines about the model, data and selection."""
     first = samples[0]
     lines = ["# Current reasoning samples", "", *[f"- {fact}" for fact in facts], ""]
@@ -345,7 +364,9 @@ def render(samples: Sequence[Sample], *, max_rounds: int, facts: Sequence[str]) 
         for message in messages:
             lines += [f"**{title}, {message['role']} message:**", "", *block(message["content"])]
     for number, sample in enumerate(samples, 1):
-        lines += render_sample(number, sample, max_rounds)
+        legacy = sample.record.trace.planning_format == LEGACY_PLANNING_FORMAT
+        limit = legacy_max_rounds if legacy and legacy_max_rounds is not None else max_rounds
+        lines += render_sample(number, sample, limit)
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -377,6 +398,7 @@ def build(config: RunConfig, predictions: Path, count: int, label: str) -> str:
             f"results a query, `direction_fallback` {'on' if planning.direction_fallback else 'off'}, "
             f"`guided` {'on' if planning.guided else 'off'}, "
             f"`stop_on_path` {'on' if planning.stop_on_path else 'off'}, "
+            f"`recover_guided` {'on' if planning.recover_guided else 'off'}, "
             f"{config.retrieval.token_budget} context tokens"
         ),
         (
@@ -386,7 +408,17 @@ def build(config: RunConfig, predictions: Path, count: int, label: str) -> str:
         ),
         "**Licences:** each sample names its source and licence; excerpts are Wikipedia text",
     ]
-    return render(samples, max_rounds=planning.max_rounds, facts=facts)
+    if config.eval.match_trace_format:
+        facts.append(
+            "Each trace uses its own planning format. Legacy traces allow up to "
+            f"{config.eval.legacy_max_rounds or planning.max_rounds} rounds."
+        )
+    return render(
+        samples,
+        max_rounds=planning.max_rounds,
+        facts=facts,
+        legacy_max_rounds=config.eval.legacy_max_rounds,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

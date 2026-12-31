@@ -77,6 +77,8 @@ Order of the next dataset steps and source references: [`docs/DATASETS_NEXT.md`]
 - [x] [Guided readiness](docs/FINETUNE.md#guided-readiness) (2026-12-29). Curate matched complete, incomplete and absent training contexts. Weight the first differing plan action token independently from the first completion token. Check visible evidence before another guided call and preserve path links. Verified on a small checkpoint diagnostic and in offline tests.
 - [x] [Compare saved adapters on the same validation traces](docs/FINETUNE.md#paired-rocm-validation-on-2026-12-30) (2026-12-30). Require complete support in checkpoint scoring, include the warm start, protect fact paths returned with procedures and add train-only examples with one missing middle link. Full-size export verified.
 - [x] [Pin the 100-question readiness panel](docs/FINETUNE.md#fixed-100-question-readiness-panel) (2026-12-30). Verify the held-out snapshot and question text before scoring. Use the same panel in evaluation and checkpoint scoring.
+- [x] [Passage readiness and checkpoint selection](docs/FINETUNE.md#passage-readiness-and-checkpoint-selection) (2026-12-31). Pair passage searches with immediate stops, pin query and stop checks separately and preserve the starting adapter on a tie. Protect traversed links and recover unlisted question terms in guided inference.
+- [ ] Compare the passage training recipe to the original bridge export with identical seeds, starting weights and averaging. Score each checkpoint on the same panel with recovery off, then measure recovery on all adapters. Track exact keys, accepted alternative answers and missing passages separately.
 - [ ] Compare the quota adapter, unweighted readiness training and weighted training with the visible path check disabled, then measure the check separately. Include missing intermediate links, visible terminal values on disconnected branches, ambiguities and free-form questions. Require the current release gates before promotion.
 
 Exit criteria: a fine-tuned model that beats the recorded baselines on the held-out test split, with a reproducible run record and an exported GGUF.
@@ -121,6 +123,10 @@ Exit criteria: a fine-tuned model that beats the recorded baselines on the held-
 - [x] Save rolling LoRA recovery checkpoints every five optimizer steps by default and around validation. `[train] resume_from` restores adapter, optimizer, scheduler and random state. Earlier runs can restart from their best saved adapter with a fresh optimizer.
 
 ## Phase 3 — Knowledge graph engine (`ragdoll.engine`)
+
+- [x] [Long passage retrieval](docs/REASONING.md#deciding-when-to-stop) (2026-12-31). Supplement cheetah recall with repeated words and terms beyond its property budget. Replay training traces after Unicode matching and repair redundant searches.
+- [ ] Measure the extra chunk index on larger graphs and investigate the remaining KQA Pro and WordNet retrieval differences.
+- [x] [Unicode search](docs/REASONING.md#deciding-when-to-stop) (2026-12-31). Pin cheetah `7dcb9fc`, normalize terms and compare alternate spellings with the memory store. Keep recorded evidence and citation IDs unchanged.
 
 Exit criteria: ingestion of a document set into the KG and retrieval quality measured on the dataset test split.
 

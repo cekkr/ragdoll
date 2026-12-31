@@ -277,10 +277,12 @@ def test_match_trace_format_preserves_configured_round_limits(monkeypatch):
     record = next(r for r in _world_records() if r.trace.pattern == "chain")
     prompts = []
     limits = []
+    recoveries = []
     planner = evaluate.Planner
 
     def observe(retriever, chat, settings):
         limits.append(settings.max_rounds)
+        recoveries.append(settings.recover_guided)
         return planner(retriever, chat, settings)
 
     monkeypatch.setattr(evaluate, "Planner", observe)
@@ -300,13 +302,14 @@ def test_match_trace_format_preserves_configured_round_limits(monkeypatch):
     plan = evaluate.trace_planner(
         chat,
         RetrievalConfig(),
-        PlanningConfig(max_rounds=7),
+        PlanningConfig(max_rounds=7, guided=True, recover_guided=True),
         match_trace_format=True,
         legacy_max_rounds=5,
     )
     plan(record)
     plan(guided)
     assert limits[-2:] == [5, 7]
+    assert recoveries == [False, False, False, True]
 
 
 def test_planned_mode_needs_a_plan_function_and_skips_non_traces(dataset_dir):

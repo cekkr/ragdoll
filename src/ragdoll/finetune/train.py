@@ -39,6 +39,7 @@ ROCm and CUDA builds both appear as ``cuda``; MPS and CPU work for tiny models.
   one source and reports validation losses by source and objective.
   ``feedback_per_group`` runs greedy step checks, adjusts relative loss weights
   from train failures and ranks checkpoints by validation errors then loss.
+  With ``feedback_keep_initial``, step zero wins ties on validation errors.
   ``guarded_selection`` prioritizes generated graph accuracy and refusals,
   then preservation of graph losses, then relative loss across objectives.
 
@@ -337,6 +338,8 @@ def recovery_rows(
     prior["train"].setdefault("guarded_selection", False)
     prior["train"].setdefault("feedback_per_group", 0)
     prior["train"].setdefault("feedback_strength", 1.0)
+    prior["train"].setdefault("feedback_keep_initial", False)
+    prior["train"].setdefault("feedback_validation_seed", None)
     prior["train"].setdefault("average_examples", False)
     prior["train"].setdefault("pass_tokens", 0)
     prior["train"].setdefault("cheetah_port", None)
@@ -617,7 +620,7 @@ def saved_adapters(train_run: Path) -> dict[int, Path]:
     found |= {kept_step(path): path for path in (train_run / KEPT_ADAPTERS_DIR).glob("step-*")}
     return {
         step: path
-        for step, path in sorted((s, p) for s, p in found.items() if s)
+        for step, path in sorted((s, p) for s, p in found.items() if s is not None)
         if (path / "adapter_config.json").is_file()
     }
 
@@ -962,7 +965,17 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                     "Re-export mixed SFT data and check validation_examples."
                 )
     feedback = (
-        Feedback(report, train, validation, config.seed) if settings.feedback_per_group else None
+        Feedback(
+            report,
+            train,
+            splits.get("validation", [])
+            if settings.feedback_validation_seed is not None
+            else validation,
+            config.seed,
+            validation_seed=settings.feedback_validation_seed,
+        )
+        if settings.feedback_per_group
+        else None
     )
     labels = selection.validation_records(report, validation) if settings.guarded_selection else {}
     accumulation = settings.grad_accumulation
@@ -1268,6 +1281,17 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 patience_best = min(patience_best, best_key[0])
             else:
                 patience_best = history[-stale_checks - 1]["validation_loss"]
+    if settings.feedback_keep_initial and (
+        best_key is None or best_key[0] >= initial["initial_feedback"]["validation_errors"]
+    ):
+        # Reconstruct the same choice on resume, including interruptions before
+        # the first check. The rolling checkpoint carries the selected tensors.
+        best_step, best = 0, initial["initial_validation_loss"]
+        best_key = [initial["initial_feedback"]["validation_errors"], best]
+        if checkpoint is None:
+            model.save_pretrained(str(run_dir / ADAPTER_DIR))
+            if checkpoint_enabled:
+                best_weights = adapter_weights(model)
     if legacy_adapter is not None:
         shutil.copytree(legacy_adapter, run_dir / ADAPTER_DIR)
         if checkpoint_enabled:
@@ -1416,7 +1440,11 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
                 history.append(measurement)
                 if settings.keep_adapters:
                     model.save_pretrained(str(kept_adapter(run_dir, step)))
-                if key is None or best_key is None or key < best_key:
+                if (
+                    key is None
+                    or best_key is None
+                    or (key[0] < best_key[0] if best_step == 0 else key < best_key)
+                ):
                     best_key = key
                     best, best_step = validation_loss, step
                     model.save_pretrained(str(run_dir / ADAPTER_DIR))

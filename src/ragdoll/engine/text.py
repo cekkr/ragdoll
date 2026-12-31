@@ -4,8 +4,8 @@ Every store backend indexes the same text, built here, and every query is
 reduced to terms by the same tokenizer, so backends differ only in how they
 score a term match, never in what a node "says".
 
-Tokens are lower-cased runs of letters and digits, the same split cheetah's
-term index uses (``graphRecallTokens``), so a term sent to the server is a
+Tokens are lower-cased runs of letters, marks and digits, following cheetah's
+term index (``textWords``), so a term sent to the server is a
 token the server indexed. Stop words are dropped from query terms and from the
 terms a backend indexes: they match everything and, in cheetah, would use up a
 node's bounded term budget.
@@ -14,7 +14,9 @@ node's bounded term budget.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
+from functools import lru_cache
 
 from ragdoll.knowledge import Chunk, Entity, Fact, KnowledgeGraph, Procedure, Source
 
@@ -36,8 +38,70 @@ STOPWORDS = frozenset(
 
 
 def tokens(text: str) -> list[str]:
-    """Lower-cased letter/digit runs of ``text``, in order, with repeats."""
-    return _TOKEN_RE.findall(text.lower())
+    """Keep combining marks attached to their letters and normalize search text only."""
+    if text.isascii():
+        return _TOKEN_RE.findall(text.lower())
+    words = []
+    current: list[str] = []
+    for char in unicodedata.normalize("NFC", text).lower():
+        if char.isalpha() or char.isdecimal():
+            current.append(char)
+            continue
+        category = unicodedata.category(char)
+        if (
+            (category == "Cf" and char != "\u200b")
+            or category == "Me"
+            or unicodedata.name(char, "").startswith("VARIATION SELECTOR")
+        ):
+            continue
+        if current and category.startswith("M"):
+            current.append(char)
+        elif current:
+            words.append(unicodedata.normalize("NFC", "".join(current)))
+            current.clear()
+    if current:
+        words.append(unicodedata.normalize("NFC", "".join(current)))
+    return words
+
+
+_SPELLINGS = str.maketrans(
+    {
+        "ß": "ss",
+        "æ": "ae",
+        "œ": "oe",
+        "ø": "o",
+        "ł": "l",
+        "đ": "d",
+        "ð": "d",
+        "þ": "th",
+        "ı": "i",
+        "ħ": "h",
+        "ŧ": "t",
+        "ς": "σ",
+    }
+)
+
+
+@lru_cache(maxsize=8192)
+def spelling_key(word: str) -> str:
+    """Cheetah's textFold lookup key for a lowercase term. Keep the original in evidence."""
+    if word.isascii():
+        return word
+    result = []
+    base = ""
+    for char in unicodedata.normalize("NFKD", word).lower():
+        if unicodedata.category(char).startswith("M"):
+            script = unicodedata.name(base, "").partition(" ")[0] if base else ""
+            if script in {"LATIN", "GREEK", "HEBREW", "ARABIC"}:
+                continue
+            if script == "CYRILLIC" and (
+                char in "\u0300\u0301" or (char == "\u0308" and base == "е")
+            ):
+                continue
+        else:
+            base = char
+        result.append(char)
+    return unicodedata.normalize("NFC", "".join(result).translate(_SPELLINGS))
 
 
 def terms(text: str | Iterable[str]) -> tuple[str, ...]:

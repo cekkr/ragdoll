@@ -1,0 +1,9 @@
+# Append matched passage searches and stops to the existing guided training mix.
+name = "passage-dataset"
+kind = "dataset"
+seed = 47
+
+[curate]
+base_run = "bridge-dataset"
+passage_readiness = true
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0", "WordNet-3.0", "CC-BY-3.0"]

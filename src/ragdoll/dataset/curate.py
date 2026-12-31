@@ -49,6 +49,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import random
+import re
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -68,6 +70,7 @@ from ragdoll.config import (
     config_to_dict,
     load_run_config,
 )
+from ragdoll.context import ContextBundle
 from ragdoll.dataset import worlds
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest, file_sha256
 from ragdoll.dataset.select import diversity_key, select_records, stratum
@@ -75,6 +78,7 @@ from ragdoll.dataset.synth import readiness_variants
 from ragdoll.dataset.synthetic import assign_split
 from ragdoll.dataset.validate import validate_records
 from ragdoll.dataset_files import DatasetError, load_manifest, locate_dataset
+from ragdoll.planning import LEGACY_PLANNING_FORMAT
 from ragdoll.records import (
     PATCH_FORMAT_VERSION,
     SPLITS,
@@ -88,7 +92,7 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
-GENERATOR_VERSION = "4"
+GENERATOR_VERSION = "5"
 #: Dataset names that may apply one synth batch (see the module docstring).
 SYNTH_MAX_USES = 2
 VALIDATION_FILE = "validation.json"
@@ -458,6 +462,77 @@ def expand_patches(
     }
 
 
+def passage_variants(record: Record, seed: int) -> Iterable[Record]:
+    """Swap one distractor for the final supporting passage at the same position.
+
+    Reuse the parent's verified search. Require its words to be available before
+    the lookup and the answer to occur in the withheld passage alone.
+    """
+    trace = record.trace
+    params = record.provenance.params
+    if (
+        record.split != "train"
+        or not record.answerable
+        or len(record.answer_keys) != 1
+        or len(record.citations) < 2
+        or params.get("format") != "musique"
+        or "readiness" in params
+        or not trace
+        or trace.pattern != "decomposed"
+        or trace.planning_format != LEGACY_PLANNING_FORMAT
+        or len(trace.rounds) < 2
+    ):
+        return
+    search, stop = trace.rounds[-2:]
+    last = record.citations[-1]
+    if (
+        search.expect != (last,)
+        or len(search.queries) != 1
+        or search.queries[0].get("op") != "search"
+        or stop.action != "answer"
+    ):
+        return
+    graph = trace.graph
+    titles = {s.id: s.title for s in graph.sources}
+    texts = {c.id: f"{titles[c.source]} {c.text}".casefold() for c in graph.chunks}
+    if not set(record.citations) <= texts.keys():
+        return
+    query = search.queries[0]["text"].casefold()
+    prefix = " ".join([record.question.casefold(), *(texts[i] for i in record.citations[:-1])])
+    key = record.answer_keys[0].casefold()
+    forms = [key, *(a.casefold() for a in params.get("answer_aliases", ()))]
+    if key not in graph.node(last).text.casefold() or any(
+        word in prefix or word in query for word in forms
+    ):
+        return
+    if not set(re.findall(r"\w+", query)) <= set(re.findall(r"\w+", prefix)):
+        return
+    distractors = [
+        i
+        for i, text in texts.items()
+        if i not in record.citations and not any(word in text for word in forms)
+    ]
+    if not distractors:
+        return
+    rng = random.Random(f"{seed}:passage:{record.id}")
+    items = list(record.citations)
+    rng.shuffle(items)
+    partial = items.copy()
+    partial[items.index(last)] = rng.choice(distractors)
+    for view, first, rounds in (
+        ("passage_query", partial, (search, stop)),
+        ("passage_ready", items, (stop,)),
+    ):
+        details = dict(params, readiness=view, parent=record.id, readiness_seed=seed)
+        yield dataclasses.replace(
+            record,
+            id=f"{record.id}.{view}",
+            context=ContextBundle.from_graph(graph, first),
+            trace=dataclasses.replace(trace, rounds=rounds),
+            provenance=dataclasses.replace(record.provenance, params=details),
+        )
+
+
 def curate(config: RunConfig) -> tuple[Path, bool]:
     """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
     if config.curate is None:
@@ -481,12 +556,18 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             raise PatchError(f"patch file {path} not found")
         patches += read_patches(path)
     generated = []
-    if settings.guided_readiness:
+    if settings.guided_readiness or settings.passage_readiness:
+        mode = "guided_readiness" if settings.guided_readiness else "passage_readiness"
         for parent in records:
-            for child in readiness_variants(parent, config.seed, config.planning):
+            variants = (
+                readiness_variants(parent, config.seed, config.planning)
+                if settings.guided_readiness
+                else passage_variants(parent, config.seed)
+            )
+            for child in variants:
                 patches.append(
                     Patch(
-                        "[curate.guided_readiness]",
+                        f"[curate.{mode}]",
                         len(patches) + 1,
                         {
                             "patch": f"readiness-add.{child.id}",
@@ -498,6 +579,8 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
                     )
                 )
         if not patches:
+            if settings.passage_readiness:
+                raise PatchError("passage_readiness needs eligible MuSiQue training traces")
             raise PatchError("guided_readiness needs plain guided synth training chains")
     if settings.worlds is not None:
         generated = world_patches(
@@ -544,6 +627,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             "applied": applied,
             "rejected": len(statuses) - applied,
             **({"guided_readiness": applied} if settings.guided_readiness else {}),
+            **({"passage_readiness": applied} if settings.passage_readiness else {}),
             **({"select": selection} if selection is not None else {}),
             **({"expand": expansion} if expansion is not None else {}),
             **({"parts": parts} if parts else {}),

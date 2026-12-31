@@ -1,0 +1,34 @@
+# Use the deduplicated export of passage-repaired. See docs/FINETUNE.md.
+# Pin another warm start with --set train.init_run= --set train.init_adapter=/path/to/adapter
+name = "passage-train"
+kind = "finetune"
+seed = 59
+
+[train]
+sft_run = "passage-sft"
+init_run = "readiness-from-80-lr2e5"
+device = "cuda"
+load_in_4bit = true
+keep_activations = false
+gpu_reserve_gib = 2.0
+learning_rate = 2e-5
+max_steps = 80
+warmup_ratio = 0.05
+grad_accumulation = 16
+batch_source = "synth:guided"
+source_examples = 4
+# Give short search/stop decisions as much total weight as long answers.
+average_examples = true
+plan_action_weight = 4.0
+eval_every = 20
+evaluate_before = true
+validation_examples = 800
+feedback_per_group = 2
+feedback_strength = 0.0
+feedback_validation_seed = 23
+feedback_keep_initial = true
+early_stopping_patience = 3
+keep_adapters = true
+checkpoint_every = 0
+checkpoint_interval_seconds = 600
+transcript_every = 20

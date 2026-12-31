@@ -28,3 +28,20 @@ def test_node_texts_cover_every_node():
     assert texts["c-valve-intro"].startswith("Zorvex-7 relief valve service manual")
     assert {node_kind(kg.node(i)) for i in texts} == {"entity", "fact", "procedure", "chunk"}
     assert node_kind(kg.node("src-valve-manual")) == "source"  # provenance, not searched
+
+
+def test_unicode_tokens_and_spelling_keys():
+    from ragdoll.engine.text import spelling_key
+
+    assert terms("CAFÉ cafe\u0301 soft\u00adhyphen एक\u200bदो हिन्दी") == (
+        "café",
+        "softhyphen",
+        "एक",
+        "दो",
+        "हिन्दी",
+    )
+    assert spelling_key("café") == "cafe"
+    assert spelling_key("straße") == "strasse"
+    assert spelling_key("łódź") == "lodz"
+    assert spelling_key("й") != spelling_key("и")
+    assert spelling_key("が") != spelling_key("か")

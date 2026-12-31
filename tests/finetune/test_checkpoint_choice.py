@@ -121,6 +121,21 @@ def test_every_step_answers_the_same_questions_and_the_best_is_chosen(scoring):
     assert "(chosen)" in text and "step 20 against step 10 (lowest loss)" in text
 
 
+def test_selected_initial_is_available_without_original_warm_start(scoring):
+    config, train_run = scoring
+    metadata = train_run / checkpoint_choice.TRAIN_REPORT
+    report = json.loads(metadata.read_text())
+    report.update(best_step=0, initial_validation_loss=0.07)
+    metadata.write_text(json.dumps(report))
+    initial = train_run / "adapter"
+    initial.mkdir()
+    (initial / "adapter_config.json").write_text("{}")
+    _, choice = checkpoint_choice.run(config(), train_run, include_initial=True)
+    assert [row["step"] for row in choice["steps"]] == [0, 10, 20]
+    assert choice["steps"][0]["validation_loss"] == 0.07
+    assert choice["include_initial"] and choice["chosen_step"] == 20
+
+
 def test_choice_refuses_what_it_cannot_compare(scoring, tmp_path):
     config, train_run = scoring
     with pytest.raises(ConfigError, match="with_context and planned"):

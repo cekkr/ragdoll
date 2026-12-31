@@ -90,7 +90,13 @@ class Feedback:
     """Pair a rotating training sample with a fixed, independent validation sample."""
 
     def __init__(
-        self, report: dict[str, Any], train: list[Example], validation: list[Example], seed: int
+        self,
+        report: dict[str, Any],
+        train: list[Example],
+        validation: list[Example],
+        seed: int,
+        *,
+        validation_seed: int | None = None,
     ):
         if not report.get("dataset_dir") or not report.get("dataset_version"):
             raise ValueError("feedback needs the dataset directory and version from SFT")
@@ -100,6 +106,8 @@ class Feedback:
         self.weights: dict[str, float] = {}
         seen_groups = set()
         for split, examples in (("train", train), ("validation", validation)):
+            pinned = split == "validation" and validation_seed is not None
+            draw_seed = validation_seed if pinned else seed
             manifest, records = load_dataset(Path(report["dataset_dir"]), split)
             if manifest.get("dataset_version") != report["dataset_version"]:
                 raise ValueError("feedback dataset changed since SFT")
@@ -124,6 +132,13 @@ class Feedback:
                     if type(hops) is not int or hops not in range(1, 6):
                         raise ValueError(f"missing guided depth for {example.key}")
                     name += f"/{hops}"
+                if pinned and example.objective == "plan":
+                    # Replay plans precede all answer/augmentation rows. Their
+                    # original step numbers survive filtering during export.
+                    index = int(example.key.rsplit(":", 1)[1])
+                    if not 0 <= index < len(record.trace.rounds):
+                        raise ValueError(f"unknown planning step for {example.key}")
+                    name += f"/{record.trace.rounds[index].action}"
                 groups[name].append(example)
             if not groups:
                 raise ValueError(f"feedback needs labelled graph trace steps in {split}")
@@ -132,7 +147,9 @@ class Feedback:
             for name, rows in sorted(groups.items()):
                 eligible = [r for r in rows if len(r.completion_ids) <= MAX_TOKENS]
                 if eligible:
-                    eligible.sort(key=lambda e: hashlib.sha256(f"{seed}:{e.key}".encode()).digest())
+                    eligible.sort(
+                        key=lambda e: hashlib.sha256(f"{draw_seed}:{e.key}".encode()).digest()
+                    )
                     self.samples[split][name] = eligible
             if not self.samples[split]:
                 raise ValueError(f"no feedback targets fit the token limit in {split}")

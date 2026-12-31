@@ -377,3 +377,53 @@ def test_guided_search_equivalence_and_stall_limit(store):
         assert len(result.rounds) == 2
         assert bool(result.rounds[1]["errors"]) == repeated
         assert bool(result.rounds[1]["queries"]) != repeated
+
+
+def test_recovery_keeps_cited_bridge_across_rounds_and_releases_side_fact(store):
+    start = {**about("e-kaltra"), "note": "Follow [f-zorvex7-maker] to Kaltra."}
+    answer = {"action": "answer", "discard": ["f-zorvex7-maker", "f-kaltra-hq"]}
+    for enabled in (False, True):
+        settings = PlanningConfig(guided=True, recover_guided=enabled, max_rounds=3)
+        result = Planner(narrow(store), Script(start, answer), settings).retrieve(QUESTION)
+        assert ("f-zorvex7-maker" in result.items) == enabled
+        assert result.rounds[-1].get("protected", []) == (["f-zorvex7-maker"] if enabled else [])
+        assert "f-kaltra-founded" in result.items and "f-kaltra-hq" not in result.items
+        assert not result.ready_path
+
+    # A stalled lookup cannot permanently pin the link.
+    start = {**about("e-kaltra", predicate="unknown"), "note": "Try [f-zorvex7-maker]."}
+    answer = {"action": "answer", "discard": ["f-zorvex7-maker"]}
+    result = Planner(narrow(store), Script(start, answer), settings).retrieve(QUESTION)
+    assert not result.items
+
+
+def test_recovery_searches_literal_question_word_without_dereferencing_unlisted_ids(store):
+    settings = PlanningConfig(guided=True, recover_guided=True, max_rounds=2, query_limit=2)
+    chat = Script(about("Kaltra"), {"action": "answer"})
+    result = Planner(narrow(store), chat, settings).plan(
+        "Where is «Kaltra»?", (), QueryRunner(store, QueryBudget())
+    )
+    first = result.rounds[0]
+    assert first["errors"] == ["unlisted entity: Kaltra"]
+    assert first["fallback"] == [{"op": "search", "text": "Kaltra", "limit": 2}]
+    assert first["queries"][0]["query"]["op"] == "search"
+    assert first["new_items"] or first["new_entities"]
+    assert '"op": "search"' in chat.prompts[1][-1]["content"]
+    for raw in ("e-kaltra", "Kalt", "is", "a" * 1001):
+        result = Planner(narrow(store), Script(about(raw)), settings).plan(
+            "Where is Kaltra? " + "a" * 1001, (), QueryRunner(store, QueryBudget())
+        )
+        assert not result.trace and not result.rounds[0]["fallback"]
+
+
+def test_recovery_restores_only_unambiguous_accents(store):
+    settings = PlanningConfig(guided=True, recover_guided=True, max_rounds=1)
+    for question in ("¿Qué significa «caña»?", "¿Qué significa «can\u0303a»?"):
+        result = Planner(narrow(store), Script(about("cana")), settings).plan(
+            question, (), QueryRunner(store, QueryBudget())
+        )
+        assert result.rounds[0]["queries"][0]["query"]["text"] == "caña"
+    result = Planner(narrow(store), Script(about("cana")), settings).plan(
+        "¿Cana o caña?", (), QueryRunner(store, QueryBudget())
+    )
+    assert not result.trace and not result.rounds[0]["fallback"]

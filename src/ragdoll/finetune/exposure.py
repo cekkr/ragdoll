@@ -197,10 +197,13 @@ def history(train_run: Path, step: int | None = None, copies: Sequence[Path] = (
     """
     report = _read_json(train_run / TRAIN_REPORT)
     if step is None:
-        step = None if report is None else report.get("best_step") or report.get("steps")
+        if report is not None:
+            step = report.get("best_step")
+            if step is None:
+                step = report.get("steps")
         if step is None:
             raise ExposureError(f"{train_run} is not finished: say which step to probe")
-    if step < 1 or (report is not None and step > (report.get("steps") or step)):
+    if step < 0 or (report is not None and step > (report.get("steps") or step)):
         raise ExposureError(f"{train_run} has no step {step}")
     result = History(train_run, step, [])
     run, last, shift, seen = train_run, step, 0, set()
@@ -238,7 +241,9 @@ def history(train_run: Path, step: int | None = None, copies: Sequence[Path] = (
         if source is None or source.name in seen:
             result.missing.append(f"the warm start from {made_by.name}: no local run")
             return result
-        before = warm.get("step") or _adapter_step(source / adapter.name)
+        before = warm.get("step")
+        if before is None:
+            before = _adapter_step(source / adapter.name)
         if before is None:
             result.missing.append(f"the warm start from {source.name}: unknown step")
             return result

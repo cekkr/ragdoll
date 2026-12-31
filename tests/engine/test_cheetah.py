@@ -269,3 +269,73 @@ def test_focused_translation_and_search_on_both_stores(stores, monkeypatch, tmp_
         assert result.items == ("f-zorvex7-weight",)
         assert "f-zorvex7-maker" in result.pruned
         assert retriever.retrieve("peso").items[0] == "f-zorvex7-weight"
+
+
+@pytest.mark.cheetah
+def test_unicode_search_preserves_spelling_and_combining_marks(cheetah_server):
+    from ragdoll.engine.query import QueryRunner, Search
+    from ragdoll.knowledge import Chunk, KnowledgeGraph, Source
+
+    kg = KnowledgeGraph(
+        id="g",
+        version="1",
+        sources=(Source("s", "Notes", "Apache-2.0"),),
+        chunks=tuple(
+            Chunk(f"c{i}", "s", word)
+            for i, word in enumerate(("cafe\u0301", "cafe", "हिन्दी", "Łódź", "が", "か"))
+        ),
+    )
+    with cheetah.CheetahGraphStore(
+        cheetah_server.host, cheetah_server.port, "unicode-search"
+    ) as ch:
+        ch.load(kg)
+        memory = MemoryGraphStore(kg)
+        for word, expected in (
+            ("cafe", ("c1", "c0")),
+            ("CAFÉ", ("c0", "c1")),
+            ("cafe\u0301", ("c0", "c1")),
+            ("हिन्दी", ("c2",)),
+            ("lodz", ("c3",)),
+            ("が", ("c4",)),
+            ("か", ("c5",)),
+        ):
+            for backend in (memory, ch):
+                assert QueryRunner(backend).run(Search(word)).ids == expected
+        assert ch.nodes(["c0"]) == memory.nodes(["c0"])
+
+
+@pytest.mark.cheetah
+def test_complete_chunks_matches_training_search_across_sessions(cheetah_server):
+    from ragdoll.knowledge import Chunk, KnowledgeGraph, Source
+
+    prefix = " ".join(f"prefix{i}" for i in range(90))
+    kg = KnowledgeGraph(
+        id="g",
+        version="1",
+        sources=(Source("s", "Notes", "Apache-2.0"),),
+        chunks=(
+            Chunk("c0", "s", f"river {prefix} café river river"),
+            Chunk("c1", "s", f"river {prefix} brook"),
+            Chunk("c2", "s", f"cafe {prefix} cafe"),
+        ),
+    )
+    memory = MemoryGraphStore(kg)
+    address = cheetah_server.host, cheetah_server.port, "complete-chunks"
+    settings = EngineConfig(
+        kg_path=TOY_KG,
+        store="cheetah",
+        cheetah_host=address[0],
+        cheetah_port=address[1],
+        cheetah_database=address[2],
+        cheetah_complete_chunks=True,
+    )
+    with open_store(settings, kg) as db:
+        assert db.search(["brook"]) == memory.search(["brook"])
+    with cheetah.CheetahGraphStore(*address) as db:
+        assert db.info() is None
+    with cheetah.CheetahGraphStore(*address, complete_chunks=True) as db:
+        assert db.info() == memory.info()
+        for query in (["river"], ["brook"], ["cafe"], ["café"], ["river", "brook"], ["riverr"]):
+            assert db.search(query) == memory.search(query)
+        assert not db.search(["brook"], kinds=("entity",))
+        assert db.search(["river"], limit=1)[0].id == "c0"

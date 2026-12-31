@@ -1,0 +1,10 @@
+# Apply reviewed query repairs while keeping every record.
+name = "passage-repaired"
+kind = "dataset"
+seed = 47
+
+[curate]
+base_run = "passage-dataset"
+render_run = "passage-render"
+drops = false
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0", "WordNet-3.0", "CC-BY-3.0"]

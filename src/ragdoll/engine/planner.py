@@ -24,6 +24,9 @@ Their ids remain excluded for the request, even on a different lookup. A bad
 discard is ignored and reported, and the rest of the plan runs: an item outside
 the context, or evidence the same reply relies on (see :func:`_relied_on`). After
 one unproductive lookup the guided model may change tack or explicitly finish.
+With ``recover_guided``, a cited link followed to new visible evidence stays
+protected on later turns. An unlisted entity copied from a word of the question
+may be searched as text under the same query limits. The error stays logged.
 
 Legacy planning stops at ``answer``, after ``max_rounds``, when a reply is not a valid
 plan, when a round finds nothing new, or when the query budget runs out. With
@@ -51,6 +54,7 @@ from ragdoll.context import ContextBundle, extract_citations
 from ragdoll.engine.focus import visible_path
 from ragdoll.engine.query import (
     MAX_TERMS,
+    MAX_TEXT,
     About,
     BudgetExceeded,
     Get,
@@ -63,7 +67,7 @@ from ragdoll.engine.query import (
 )
 from ragdoll.engine.retrieval import Retrieval, Retriever, ScoredItem
 from ragdoll.engine.store import ITEM_KINDS
-from ragdoll.engine.text import terms
+from ragdoll.engine.text import spelling_key, terms
 from ragdoll.graph_query import query_key
 from ragdoll.knowledge import Entity
 from ragdoll.planning import Plan, PlanError, build_planning_messages, parse_plan
@@ -111,6 +115,7 @@ class Planner:
         stalled = False
         guided = self.settings.guided
         ready_path: tuple[str, ...] = ()
+        traversed: set[str] = set()
 
         # Check the context produced by the last allowed query as well.
         limit = self.settings.max_rounds
@@ -165,10 +170,11 @@ class Planner:
             record["plan"] = plan.to_dict()
             before = set(bundle.items)
             relied_on = _relied_on(plan, bundle)
-            if protected := [i for i in plan.discard if i in support]:
+            keep = traversed.union(support)
+            if protected := [i for i in plan.discard if i in keep]:
                 record["protected"] = protected
             discard = [
-                i for i in plan.discard if i in before and i not in relied_on and i not in support
+                i for i in plan.discard if i in before and i not in relied_on and i not in keep
             ]
             for reason, ignored in (
                 ("outside the context", set(plan.discard) - before),
@@ -185,6 +191,7 @@ class Planner:
                 break
 
             out_of_budget = False
+            followed: dict[str, set[str]] = {}
             reversals: list[dict[str, Any]] = []
             # The model's queries, then their reversals if those found nothing new.
             for falling_back, batch in ((False, plan.queries), (True, reversals)):
@@ -193,6 +200,7 @@ class Planner:
                 ):
                     break
                 for raw in batch:
+                    recovered = False
                     try:
                         query = self._query(raw)
                     except QueryError as exc:
@@ -200,7 +208,16 @@ class Planner:
                         continue
                     if guided and isinstance(query, About) and query.entity not in listed_ids:
                         record["errors"].append(f"unlisted entity: {query.entity}")
-                        continue
+                        # A name copied from the question is a search term, never
+                        # authority to dereference an unlisted graph id.
+                        if not self.settings.recover_guided:
+                            continue
+                        term = _question_term(query.entity, question)
+                        if term is None:
+                            continue
+                        raw = {"op": "search", "text": term, "limit": query.limit}
+                        query = self._query(raw)
+                        recovered = True
                     key = _lookup_key(query) if guided else query_key(query)
                     if key in seen_queries:
                         if not falling_back:
@@ -216,7 +233,7 @@ class Planner:
                         out_of_budget = True
                         break
                     record["queries"].append(result.to_dict())
-                    if falling_back:
+                    if falling_back or recovered:
                         record["fallback"].append(dict(raw))
                     elif self.settings.direction_fallback and isinstance(query, About):
                         reversals.append(_reversed(raw, query))
@@ -224,6 +241,8 @@ class Planner:
                         if item not in candidates and item not in discarded and item not in pruned:
                             candidates.append(item)
                             record["new_items"].append(item)
+                            if self.settings.recover_guided and isinstance(query, About):
+                                followed.setdefault(query.entity, set()).add(item)
                     for entity in entities:
                         if entity.id not in found_entities and entity.id not in bundle.graph:
                             found_entities[entity.id] = entity
@@ -234,6 +253,17 @@ class Planner:
                 candidates = [i for i in candidates if i not in discarded]
             if record["new_items"] or record["discarded"]:
                 bundle, skipped, tokens = self.retriever.pack(candidates)
+            if followed and relied_on:
+                # Only a cited relation leading to a productive lookup counts.
+                # Ignore side facts, scalar values, failed and over-budget hits.
+                reached = {e for e, ids in followed.items() if ids.intersection(bundle.items)}
+                traversed.update(
+                    f.id
+                    for f in bundle.graph.facts
+                    if f.id in relied_on
+                    and f.object
+                    and reached.intersection((f.subject, f.object))
+                )
             if out_of_budget or not record["queries"]:
                 break
             progress = bool(record["new_items"] or record["new_entities"])
@@ -302,6 +332,19 @@ class Planner:
         listed = list(bundle.graph.entities)
         listed.extend(e for e in found.values() if e.id not in bundle.graph)
         return listed[: self.settings.max_entities]
+
+
+def _question_term(entity: str, question: str) -> str | None:
+    """Resolve an ASCII id to one question term, preserving accents for search."""
+    if len(entity) > MAX_TEXT:
+        return None
+    key = entity.lower()
+    matches = [
+        word for word in terms(question) if len(word) <= MAX_TEXT and spelling_key(word) == key
+    ]
+    if len(matches) != 1:
+        return None
+    return entity if matches[0] == key else matches[0]
 
 
 def _relied_on(plan: Plan, bundle: ContextBundle) -> set[str]:

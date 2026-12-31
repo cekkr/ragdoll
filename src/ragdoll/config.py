@@ -653,6 +653,8 @@ class CurateConfig:
     parts: tuple[ExpandConfig, ...] = ()
     #: Add matched guided stop, lookup and missing-evidence cases from training chains.
     guided_readiness: bool = False
+    #: Pair complete and one-search-short passage contexts in training only.
+    passage_readiness: bool = False
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -668,14 +670,16 @@ class CurateConfig:
             or self.select is not None
             or self.worlds is not None
         )
+        readiness = self.guided_readiness or self.passage_readiness
         _check(
-            has_edits or self.expand is not None or bool(self.parts) or self.guided_readiness,
+            has_edits or self.expand is not None or bool(self.parts) or readiness,
             "curate: set patches, render_run, teacher_run, synth_run, select, worlds, expand "
-            "parts or guided_readiness",
+            "parts, guided_readiness or passage_readiness",
         )
         _check(
-            not self.guided_readiness or not (has_edits or self.expand or self.parts),
-            "curate.guided_readiness runs on its own to preserve the base splits",
+            not (self.guided_readiness and self.passage_readiness)
+            and not (readiness and (has_edits or self.expand or self.parts)),
+            "curate.guided_readiness and passage_readiness each run on their own",
         )
         _check(
             not (has_edits and (self.expand is not None or self.parts)),
@@ -897,6 +901,10 @@ class TrainConfig:
     feedback_per_group: int = 0
     #: Maximum additional relative loss weight. Zero measures without adapting.
     feedback_strength: float = 1.0
+    #: Keep step zero unless a trained adapter reduces generated validation errors.
+    feedback_keep_initial: bool = False
+    #: Pin generated checks across training seeds, sampling query and stop separately.
+    feedback_validation_seed: int | None = None
     #: Compare generated graph answers and refusals against the initial model.
     guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
@@ -953,6 +961,11 @@ class TrainConfig:
             )
         _check(0 <= self.feedback_per_group <= 32, "train.feedback_per_group must be in [0, 32]")
         _check(0 <= self.feedback_strength <= 1, "train.feedback_strength must be in [0, 1]")
+        _check(
+            not (self.feedback_keep_initial or self.feedback_validation_seed is not None)
+            or self.feedback_per_group > 0,
+            "train.feedback_keep_initial and feedback_validation_seed require feedback_per_group",
+        )
         if self.feedback_per_group:
             _check(
                 self.evaluate_before
@@ -1306,6 +1319,8 @@ class EngineConfig:
     cheetah_port: int | None = None
     #: cheetah database the graph is written to (reset when the graph changes).
     cheetah_database: str = "ragdoll"
+    #: Index chunk terms beyond the graph's property budget and preserve repeats.
+    cheetah_complete_chunks: bool = False
 
     def __post_init__(self) -> None:
         _check(
@@ -1412,9 +1427,12 @@ class PlanningConfig:
     guided: bool = False
     #: End guided inference when one explicit factual path is already visible.
     stop_on_path: bool = False
+    #: Preserve traversed links and recover literal names mistaken for entity ids.
+    recover_guided: bool = False
 
     def __post_init__(self) -> None:
         _check(not self.stop_on_path or self.guided, "planning.stop_on_path requires guided")
+        _check(not self.recover_guided or self.guided, "planning.recover_guided requires guided")
         _check(
             0 <= self.max_rounds <= MAX_PLANNING_ROUNDS,
             f"planning.max_rounds must be in [0, {MAX_PLANNING_ROUNDS}]",

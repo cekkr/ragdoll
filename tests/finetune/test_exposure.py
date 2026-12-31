@@ -174,3 +174,14 @@ def test_source_quota_replay(world, fake_train_run):
     assert set(result.taught) == {
         f for r in records for f in r.trace.graph.facts if f.id in taught_ids(r)
     }
+
+
+def test_step_zero_keeps_only_the_warm_start_history(world, fake_train_run):
+    sft_dir, version = world
+    parent = fake_train_run("parent", sft_dir, version)
+    run = fake_train_run(
+        "child", sft_dir, version, best_step=0, init_adapter=str(parent / train.ADAPTER_DIR)
+    )
+    history = exposure.history(run)
+    assert history.step == 0
+    assert [(s.first, s.last, s.shift) for s in history.spans] == [(1, 10, -10)]

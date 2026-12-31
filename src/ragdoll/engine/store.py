@@ -33,7 +33,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Self
 
-from ragdoll.engine.text import node_texts, terms, tokens
+from ragdoll.engine.text import node_texts, spelling_key, terms, tokens
 from ragdoll.engine.words import Comparison, Concepts, WordConcepts
 from ragdoll.graph_query import (
     DIRECTIONS,
@@ -283,6 +283,7 @@ class MemoryGraphStore(GraphStore):
         self._out: dict[str, list[Edge]] = {}
         self._in: dict[str, list[Edge]] = {}
         self._postings: dict[str, dict[str, int]] = {}
+        self._spellings: dict[str, list[str]] = {}
         self._lengths: dict[str, int] = {}
         self._average = 0.0
         self._words = WordConcepts({})
@@ -305,6 +306,12 @@ class MemoryGraphStore(GraphStore):
             for term, count in counts.items():
                 postings[term][node_id] = count
         self._postings = dict(postings)
+        self._spellings = {}
+        for term in sorted(postings):
+            if not term.isascii() and (key := spelling_key(term)) != term:
+                variants = self._spellings.setdefault(key, [])
+                if len(variants) < 16:  # cheetah textMaxSpellings
+                    variants.append(term)
         self._average = sum(self._lengths.values()) / max(1, len(self._lengths))
         self._words = WordConcepts({})
         self._info = kg_info(kg)
@@ -350,7 +357,7 @@ class MemoryGraphStore(GraphStore):
         learned = self._words.substitutes(query, self._postings.__contains__)
         scores: dict[str, float] = defaultdict(float)
         for term in query:
-            best = self._bm25(term)
+            best = self._lexical(term)
             for word, strength in learned.get(term, {}).items():
                 for node_id, score in self._phrase(word).items():
                     best[node_id] = max(best.get(node_id, 0.0), strength * score)
@@ -359,6 +366,22 @@ class MemoryGraphStore(GraphStore):
                     scores[node_id] += score
         ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
         return [Hit(node_id, round(score, 6)) for node_id, score in ranked[:limit]]
+
+    def _lexical(self, term: str) -> dict[str, float]:
+        """One hit per node across spellings, using cheetah's lexical strength."""
+        key = spelling_key(term)
+        if key == term and key not in self._spellings:
+            return self._bm25(term)
+        variants = dict.fromkeys((term, key, *self._spellings.get(key, ())))
+        matches = {}
+        for word in variants:
+            for node, count in self._postings.get(word, {}).items():
+                matches.setdefault(node, (count, 1.0 if word == term else 0.95))
+        return {
+            node: strength
+            * bm25(count, len(matches), len(self._lengths), self._lengths[node] / self._average)
+            for node, (count, strength) in matches.items()
+        }
 
     def _bm25(self, term: str) -> dict[str, float]:
         postings = self._postings.get(term, {})

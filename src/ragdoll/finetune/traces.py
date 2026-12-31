@@ -179,6 +179,7 @@ def replay_record(
             max_rounds=len(replies),
             guided=trace.planning_format != LEGACY_PLANNING_FORMAT,
             stop_on_path=False,  # Replay every supervised decision, even an immediate stop.
+            recover_guided=False,  # Invalid lookups and lost citations must fail replay.
         ),
     )
     _bundle, skipped, _tokens = retriever.pack(list(record.context.items))

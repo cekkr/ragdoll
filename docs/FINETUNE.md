@@ -2618,7 +2618,8 @@ The recipe checks step zero and every 25 steps for up to 200 steps. Compare the
 arms at common steps and record elapsed time including generation. To compare
 a full 200 steps in both arms, set `--set train.early_stopping_patience=0` on both.
 Run the arms separately. No second inference server or GGUF export is needed for
-these checks. No full-size feedback run has been measured yet.
+these checks. The [readiness continuation](#passage-readiness-and-checkpoint-selection)
+used fixed weights. The adaptive arm remains unmeasured at full size.
 
 - **Training signal.** Set `[train] feedback_per_group` to 1–32 (default 0, off).
   Each source and objective gets up to that many prompts per check. Guided synth
@@ -2629,11 +2630,19 @@ these checks. No full-size feedback run has been measured yet.
   0 to 1. With two replies a group's multiplier cannot exceed 1.5. The optimizer
   normalizes within each batch. The order and any source quotas are unchanged.
 - **Validation.** The same sampling rule takes a fixed draw from the validation
-  subset every time. Validation errors select the adapter among trained steps,
+  subset every time by default. With `feedback_validation_seed`, checks draw
+  from the entire validation export independently of the training shuffle.
+  Query and answer plans get separate draws in each group. The validation
+  loss still uses `validation_examples`. With fixed data, seed and group size,
+  the prompts stay the same across runs. Validation errors select the adapter among trained steps,
   breaking ties by lower uniform validation loss. Patience counts checks without
   a reduction in errors since the best check, including step zero. The example uses three.
   `train.json` reports `validation_errors_reduced_by` as starting errors minus
-  selected errors. A negative value signals regression. Compare the starting
+  selected errors. A negative value signals regression. With
+  `feedback_keep_initial=true`, the initial adapter wins every tie against
+  trained steps on errors, even if loss falls. When it wins, `best_step` is
+  zero and `adapter/` contains the starting weights. `adapter-last/` and
+  numbered saves still contain the trained weights. Compare the starting
   adapter with the selected step before spending time
   on export. Validation never contributes to weights or synthesis. The test
   split and Peter Pan stay outside the loop.
@@ -3045,6 +3054,102 @@ outcomes showed one gain and four losses at step 80 (two-sided sign test
 `p = 0.375`). Step 80 kept the five-hop designer link and refused two
 answerable WordNet questions after its plans named unlisted entities. These scores describe
 the fixed validation panel.
+
+### Passage readiness and checkpoint selection
+
+The 2026-12-31 continuation from readiness step 80 reached its 80-step
+limit at a peak learning rate of 2e-5. Generated validation errors stayed
+at 2/40 at steps 0, 40 and 80 while validation loss fell from 0.03141 to
+0.03049. The old selection rule chose step 80. On the fixed panel that
+adapter scored 91/100, up two from its starting weights and down one from
+checkpoint 1,350. Seven misses came from MuSiQue. Three lacked a required
+passage and two supplied an accepted alternative to the exact key. The
+grounded score still requires the original key.
+
+**Inference check.** Using that same continuation adapter, replaying the
+100 saved plans on private cheetah with and without `recover_guided`
+changed the planning inputs or final context on two questions. Fresh
+greedy Metal inference on both plus the five-hop designer control kept
+all five designer citations, preserved a river-mouth link through a later
+discard and recovered a Spanish synonym by search. With 97 unchanged
+predictions reused, the panel scored 93/100 (two gains, zero losses,
+paired sign test p = 0.50). The visible path shortcut stayed off. This
+diagnostic measures recovery on one validation panel.
+
+Repeating the same check on the earlier adapters gave the following
+paired results. Each rerun started from the original question and first
+context. Only guided traces can change under this option.
+
+| Weights | Recovery off | Recovery on | Regenerated | Reused |
+| --- | ---: | ---: | ---: | ---: |
+| Checkpoint 1,350 | 92 | 94 | 2 | 98 |
+| Starting step 80 | 89 | 92 | 3 | 97 |
+| Continuation step 80 | 91 | 93 | 3 | 97 |
+
+With recovery on, all three cited the five-hop designer link. Checkpoint
+1,350 still leads by one question. The starting step also recovered a
+second Spanish lookup with an omitted accent. The generated predictions
+used the existing local server. Replaying all six sets of saved actions
+against the Unicode cheetah build `7dcb9fc` reproduced every query result
+and final context. None of these comparisons tests the training pairs below.
+
+**Extended chunk index.** With recovery still enabled, the continuation
+adapter regenerated all 17 MuSiQue answers using the Unicode server and
+`cheetah_complete_chunks=true`. Complete evidence rose from 14 to 16
+questions. Grounded answers rose from 10 to 12 with two gains and no
+losses (paired sign test p = 0.50). Reusing the 83 results from graphs
+without chunks gives 95/100. Only this adapter ran with the extra
+index. Use the table above to compare weights under matched settings.
+Four of the five remaining misses had all required passages in context.
+
+**Training experiment.** Build from the original bridge snapshot
+`c95735a6fddd81b6`. The new dataset `b67c4905ef1a1853` adds 1,931 pairs
+of training traces with unchanged validation and test files. Each pair
+differs by one passage at a seeded position. With the final support present,
+stop. With a distractor in its place, run the parent's last search and
+then stop. The search words must already occur in the question or earlier
+support. The withheld passage must contain the answer key. Neither the key
+nor listed aliases may appear in the partial context, question or search.
+These lexical checks cannot prove semantic sufficiency. Each trace must
+still pass planner replay during SFT export.
+
+With Unicode matching, five parent training traces found a passage one
+search earlier. The render command below reports those five failures
+and exits 1 on this snapshot. Inspect `replay.json` and `repairs.jsonl`
+before continuing. All five edits removed a redundant search, kept the
+final answer decision and preserved every citation. The repaired
+dataset `1e545803c8450c4f` has 17,645 training records. Its validation
+and test files are byte-identical to the bridge snapshot. A different
+base snapshot can require different repairs.
+
+The final export kept 83,270 training steps without replay or length
+omissions. Deduplication retained both first decisions for all 1,931
+pairs. Unicode matching changed six validation prompts and none of the
+7,035 validation targets. The training recipe now checks 74 fixed
+generated replies per validation instead of 40. These checks cover
+individual decisions and remain separate from the 100 full questions.
+
+```bash
+python -m ragdoll.dataset.curate configs/passage-dataset.toml
+python -m ragdoll.finetune.traces configs/passage-render.toml
+# After reviewing the five repairs on this snapshot
+python -m ragdoll.dataset.curate configs/passage-repaired.toml
+python -m ragdoll.finetune.sft configs/full-sft.toml --set name=passage-sft \
+  --set sft.dataset_run=passage-repaired --set sft.fit_retrieved_answers=true \
+  --set sft.deduplicate_train=true
+python -m ragdoll.finetune.train configs/passage-train.toml --check
+python -m ragdoll.finetune.train configs/passage-train.toml
+```
+
+The recipe starts from the continuation's selected adapter. To use an
+explicit directory, append `--set train.init_run= --set "train.init_adapter=$ADAPTER"`
+to both training commands. It averages loss per example to give short
+plans the same total weight as long answers. It checks every 20 steps
+and keeps step zero unless validation errors decrease. Compare all
+numbered saves with the initial adapter using the original
+`configs/readiness-100.toml` and `--grounded --include-initial`.
+Measure recovery separately with `--set planning.recover_guided=true`.
+The fixed panel continues to point to the original bridge snapshot.
 
 ### Random validation draws
 
