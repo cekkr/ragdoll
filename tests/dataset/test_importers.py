@@ -211,6 +211,37 @@ def test_counterfactual_without_effect_is_skipped():
     assert record is not None
 
 
+def test_counterfactual_with_two_names_for_the_answer_is_skipped():
+    from ragdoll.dataset.importers import _musique_record
+
+    def convert(last, counterfactual=True):
+        data = {
+            "id": "2hop__3_4",
+            "question": "Which country is the home of the Velka Mill in?",
+            "answer": "Dunmere Union",
+            "answer_aliases": ["DUN"],
+            "paragraphs": [
+                {"idx": 0, "title": "Mill", "paragraph_text": "The Velka Mill is in Carvo."},
+                {"idx": 1, "title": "Carvo", "paragraph_text": last},
+            ],
+            "question_decomposition": [
+                {"id": 3, "question": "mill town", "answer": "Carvo", "paragraph_support_idx": 0},
+                {
+                    "id": 4,
+                    "question": "country of #1",
+                    "answer": "Dunmere Union",
+                    "paragraph_support_idx": 1,
+                },
+            ],
+        }
+        return _musique_record(data, "CC-BY-SA-4.0", counterfactual, "g")
+
+    both = "Carvo is a town on DUN Route 7, Dunmere Union."
+    assert convert(both) == (None, "skipped_split_names")
+    assert convert(both, counterfactual=False)[1] == "converted"
+    assert convert("Carvo is a town in the Dunmere Union.")[1] == "converted"
+
+
 def test_surnames_are_renamed_only_for_people():
     from ragdoll.dataset.importers import _counterfactual_names, _person_answers
 

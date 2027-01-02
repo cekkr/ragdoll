@@ -83,8 +83,9 @@ GENERATOR = "ragdoll.dataset.importers"
 #: Bump when converted questions, answers, graphs or traces change (9: adds opc-sft;
 #: 10: MuSiQue records list the source's other accepted answers in
 #: ``provenance.params.answer_aliases``; questions, answers and traces unchanged).
-#: 11 adds sense-aligned WordNet traces.
-GENERATOR_VERSION = "11"
+#: 11 adds sense-aligned WordNet traces; 12 skips MuSiQue counterfactuals whose supporting
+#: passages give the answer two unrelated invented names.
+GENERATOR_VERSION = "12"
 
 
 class ImportFailed(ValueError):
@@ -320,11 +321,16 @@ def _musique_record(
         if not substitutions:
             return None, "skipped_no_names"
         sub = _substituter(substitutions)
-        before = texts
+        before, answer_before = texts, answer
         texts = {k: sub(v) for k, v in texts.items()}
         question, answer = sub(question), sub(answer)
         step_questions = [sub(q) for q in step_questions]
         step_answers = [sub(a) for a in step_answers]
+        if answerable and _split_names(
+            {renamed for a in (answer_before, *aliases) if (renamed := sub(a)) != a},
+            " ".join(texts[int(s)] for s in supports),
+        ):
+            return None, "skipped_split_names"
         # An alias no substitution touches is the real name: it must not count as right.
         aliases = [renamed for a in aliases if (renamed := sub(a)) != a]
         if texts == before:
@@ -562,6 +568,20 @@ def _counterfactual_names(
         ):
             out.setdefault(words[-1], fake.split()[-1])
     return out
+
+
+def _split_names(accepted: Iterable[str], support: str) -> bool:
+    """Whether the supporting text gives one answer two unrelated invented names.
+
+    Aliases are renamed one by one, so "U.S." and "United States" become two places.
+    A model that reads the passage then gives a name the record counts as wrong.
+    """
+    words = [
+        set(re.findall(r"\w+", name))
+        for name in accepted
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", support)
+    ]
+    return any(not a & b for i, a in enumerate(words) for b in words[i + 1 :])
 
 
 def _substituter(substitutions: Mapping[str, str]) -> Callable[[str], str]:
