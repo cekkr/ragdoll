@@ -1,0 +1,10 @@
+# Apply the repairs of musique-long-render: the validation set that
+# examples/validation/musique-long.json pins.
+# Run: .venv/bin/python -m ragdoll.dataset.curate configs/musique-long-curate.toml
+name = "musique-long"
+kind = "dataset"
+
+[curate]
+base_run = "musique-long-dataset"
+render_run = "musique-long-render"
+allowed_licences = ["CC-BY-SA-4.0"]

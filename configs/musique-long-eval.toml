@@ -1,0 +1,26 @@
+# Three- and four-passage MuSiQue questions: with every passage given (reading and linking)
+# and with the model's own searches. Compare two models on it with ragdoll.finetune.compare.
+# Run: .venv/bin/python -m ragdoll.finetune.evaluate configs/musique-long-eval.toml
+name = "musique-long-eval"
+kind = "eval"
+seed = 23
+
+[inference]
+n_ctx = 8192
+max_tokens = 256
+fast_guided = true
+
+[eval]
+dataset_run = "musique-long"
+split = "validation"
+modes = ["with_context", "planned"]
+validation_panel = "../examples/validation/musique-long.json"
+match_trace_format = true
+legacy_max_rounds = 5
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

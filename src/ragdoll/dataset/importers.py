@@ -132,6 +132,8 @@ def import_records(config: ImportConfig) -> tuple[list[Record], dict[str, Any]]:
         "generator": GENERATOR,
         "generator_version": GENERATOR_VERSION,
     }
+    if config.records is not None:
+        stats["records_list"] = str(config.records)
     return records, stats
 
 
@@ -220,13 +222,38 @@ _HASH_RE = re.compile(r"#(\d+)")
 def _musique(config: ImportConfig, licence: str) -> Iterator[tuple[Record | None, str]]:
     groups = _musique_groups(config.path)
     chosen = pick(groups, config.limit)
+    suffix = ".cf" if config.counterfactual else ""
+    listed = listed_questions(config.records) if config.records is not None else {}
+    if config.records is not None:
+        chosen = {example for example in groups if f"mq.{example}{suffix}" in listed}
     for number, data in _lines(config.path, None):
         if chosen is not None and str(data.get("id")) not in chosen:
             continue
         try:
-            yield _musique_record(data, licence, config.counterfactual, groups[str(data["id"])])
+            record, outcome = _musique_record(
+                data, licence, config.counterfactual, groups[str(data["id"])]
+            )
         except (KeyError, TypeError, ValueError) as exc:
             raise ImportFailed(f"{config.path}:{number}: malformed MuSiQue example: {exc}") from exc
+        if config.records is not None:
+            key = f"mq.{data['id']}{suffix}"
+            if record is None:
+                raise ImportFailed(f"{config.records}: {key} is not convertible: {outcome}")
+            if record.question != listed[key]:
+                raise ImportFailed(f"{config.records}: the question of {key} has changed")
+        yield record, outcome
+
+
+def listed_questions(path: Path) -> dict[str, str]:
+    """Record id -> question of a reviewed list (``[[dataset.imports]] records``)."""
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))["questions"]
+        listed = {str(entry["id"]): str(entry["question"]) for entry in entries}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ImportFailed(f"{path}: cannot read the list of records: {exc!r}") from exc
+    if not listed or len(listed) != len(entries):
+        raise ImportFailed(f"{path}: the list of records is empty or repeats an id")
+    return listed
 
 
 def _musique_groups(path: Path) -> dict[str, str]:

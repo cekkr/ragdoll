@@ -444,6 +444,17 @@ def test_dataset_sources_curate_and_render(tmp_path):
         ),
         (
             {
+                "dataset": {
+                    "allowed_licences": ["MIT"],
+                    "imports": [
+                        {"format": "musique", "path": "p", "records": "l.json", "limit": 3}
+                    ],
+                }
+            },
+            "imports.records",
+        ),
+        (
+            {
                 "dataset": {"allowed_licences": ["MIT"], "kg_path": "k"},
                 "curate": {"base_run": "w", "patches": ["p"], "allowed_licences": ["MIT"]},
             },

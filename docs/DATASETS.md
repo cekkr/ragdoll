@@ -118,6 +118,111 @@ With MuSiQue (download first, see [`DATASETS_NEXT.md`](DATASETS_NEXT.md); KQA Pr
    Questions real users asked are a second source: `python -m ragdoll.dataset.requests runs/engine/<UTC>-<name>` lists the requests of a chat or HTTP session that went wrong (failed, refused, cited ids outside the context or nothing, cut off, planning errors), each question once. A reviewer writes the correct record for one as an `add` patch to train or validation, never test. `--drafts drafts.jsonl --kg <engine kg.json> --author human:<name>` writes a draft patch per request with the context the engine assembled and a `review` object saying what went wrong; `curate` refuses the file while any line still has `review`, so each draft must be corrected (answer, citations, `answer_keys`, task type) and its `review` deleted first. The list and the drafts copy user questions: do not commit them.
 4. **Curate** applies reviewed patch files to a dataset and writes a **new** dataset version. The manifest names the parent `dataset_version` and the patch files (with SHA-256), and every touched record carries the patch in `provenance.lineage`. Validation runs again.
 
+## Questions aimed at MuSiQue reasoning mistakes
+
+**What was measured (2027-01-02).** The checkpoint that the latest runs start from
+answered 240 MuSiQue training questions it had never been trained on, with every needed
+passage in the context, so a wrong answer is a reading mistake and not a failed search.
+
+| Passages the answer takes | Right |
+| --- | ---: |
+| 2 | 167 of 177 (94%) |
+| 3 or 4 | 49 of 63 (78%) |
+
+- The real mistakes were stopping at a middle link of the chain, and taking a wrong value:
+  another person or date of the right passage, or one from a competing passage.
+- Passages that hold many dates were not clearly harder (18 of 20 right with four or more
+  other years).
+- **About half of the 24 wrong answers are faults of the reference** (by hand): a
+  different wording, a question with several right answers, or a wrong label. So the model's
+  mistakes must not pick training questions by themselves: that would teach the faults.
+
+**What `[curate.reasoning]` adds** (`curate.reasoning_patches`, training only):
+
+- `chain` questions take at least `min_links` (3) passages.
+- `contrast` questions end in the same passage as another question with a different answer,
+  for example the land, water and total area of one city.
+- Each question gives three records: its own search trace, all its passages among four
+  competing ones (`passage_ready`: stop and answer), and the same without the last passage
+  (`passage_query`: search, do not answer with the middle link).
+- **Left out:** questions, groups and cited passages of the base's validation and test
+  splits, questions the base already has, answers that are not a short name or number
+  written in the last passage, and hops with several right answers (what a county borders).
+- At most `per_answer` (4) questions end in the same single-hop question. Without that limit,
+  21 questions shared one passage and answer.
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/musique-retry-dataset.toml    # importers version 12 or later
+.venv/bin/python -m ragdoll.finetune.traces configs/musique-retry-render.toml   # exit 1: some traces fail
+.venv/bin/python -m ragdoll.dataset.curate configs/musique-retry-curate.toml --set name=musique-reasoning-pool
+.venv/bin/python -m ragdoll.dataset.curate configs/musique-clean.toml           # drops 181 faulty counterfactuals
+.venv/bin/python -m ragdoll.dataset.curate configs/musique-reasoning.toml
+.venv/bin/python -m ragdoll.finetune.traces configs/musique-reasoning-render.toml
+```
+
+Result: dataset `a114114e8bb044dd` with 928 added questions (800 chains, 128 contrasts, 360
+with invented names) as 2,784 records. Validation is clean, every training trace
+replays, and the validation and test files are byte-identical to the base
+`1e545803c8450c4f`. None of the added questions is in the readiness panel.
+
+**Are they harder?** Somewhat. The same checkpoint answered 100 of them (`passage_ready`
+view, hash order):
+
+| Kind | Right |
+| --- | ---: |
+| chains of 3 passages | 42 of 53 (79%) |
+| chains of 4 passages | 17 of 17 |
+| contrasts | 27 of 30 (90%) |
+
+Four of the 14 wrong answers differ from the reference only in wording ("Supreme Court"
+for "The Supreme Court"). So about one question in ten shows a real mistake, and the rest
+repeat what the model can do. Expect a small effect from training on them.
+
+**Limits.** No model has been trained on this dataset. MuSiQue is 45% of its training records
+(37% before), so a run needs its source quota checked. The validation split still has 20
+faulty counterfactuals, kept so that scores stay comparable with earlier runs.
+
+## Validation set of long MuSiQue questions
+
+206 questions over three and four passages, read by hand before any model saw them
+([make-up, selection and licence](../examples/validation/README.md#long-musique-questions)).
+Needs both MuSiQue files under `thirds/datasets/musique/`.
+
+```bash
+.venv/bin/python -m ragdoll.dataset.build configs/musique-long-dataset.toml
+.venv/bin/python -m ragdoll.finetune.traces configs/musique-long-render.toml    # exit 1: 14 searches miss, all repaired
+.venv/bin/python -m ragdoll.dataset.curate configs/musique-long-curate.toml     # dataset 75f1e67d166db839
+.venv/bin/python -m ragdoll.finetune.evaluate configs/musique-long-eval.toml
+```
+
+The evaluation asks every question twice: with all needed passages given (`with_context`:
+reading and linking) and with the model's own searches (`planned`).
+
+**Baseline (2027-01-02), all needed passages given.** Checkpoint: step 80 of the readiness
+continuation, where the 1,500-step passage run started (run
+`20270102T103749Z-musique-long-start-context`).
+
+| Questions | Right by key | Right, other accepted wordings included |
+| --- | ---: | ---: |
+| all 206 | 168 (82%, 95% interval 76–86%) | 177 (86%, 81–90%) |
+| 3 passages (177) | 144 (81%) | 150 (85%) |
+| 4 passages (29) | 24 (83%) | 27 (93%) |
+| invented names (94) | 84 (89%) | 87 (93%) |
+| real names (112) | 84 (75%) | 90 (80%) |
+
+- It never refused, and every citation pointed to a passage it was shown.
+- **About 15 of the 29 remaining misses are not reading mistakes** (by hand): "Karachi" for
+  the airport there, "2010" for "the 2010 election", "24 °C" for "75 °F", "610 Bay Street"
+  for the bus terminal. The questions stay in: removing them after seeing one model's
+  answers would favour that model. They count the same for every model.
+- So about 14 questions (7%) show real mistakes, such as stopping at the wrong country or
+  taking a competing date. That is the room for improvement here.
+- Compare two models on the same questions with `ragdoll.finetune.compare`, which reports
+  questions gained and lost. Gaining 12 and losing 3 would be a clear difference (p 0.04).
+  A net gain of 2 or 3 would not.
+- The model's own searches (`planned`) were not measured here: about 40 seconds a question
+  on the development Mac.
+
 ## Patch files (format 1)
 
 JSON Lines, one patch per line. Every patch has `patch` (id, unique across files), `op`, `author` (`agent:<model id>` or `human:<name>`) and `reason`.

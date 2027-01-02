@@ -1,0 +1,17 @@
+# Replay the latest musique-long-dataset and repair searches that miss their passage.
+# Run: .venv/bin/python -m ragdoll.finetune.traces configs/musique-long-render.toml
+name = "musique-long-render"
+kind = "finetune"
+
+[render]
+dataset_run = "musique-long-dataset"
+splits = ["validation"]
+retry_searches = true
+
+[retrieval]
+token_budget = 4096
+
+[planning]
+query_limit = 5
+max_entities = 32
+max_rounds = 5

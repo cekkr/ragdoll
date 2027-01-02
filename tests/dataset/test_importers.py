@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from ragdoll.config import ImportConfig, PlanningConfig, RetrievalConfig
+from ragdoll.config import DatasetConfig, ImportConfig, PlanningConfig, RetrievalConfig
 from ragdoll.context import NOT_IN_CONTEXT
+from ragdoll.dataset.build import collect
 from ragdoll.dataset.importers import IMPORTERS, ImportFailed, import_records, wikipedia_url
 from ragdoll.dataset.validate import validate_records
 from ragdoll.finetune.traces import repair_rounds, replay_record
@@ -289,3 +290,44 @@ def test_a_step_that_refers_to_no_earlier_answer_is_skipped(tmp_path):
     path.write_text(json.dumps(first) + "\n")
     records, stats = import_records(ImportConfig(format="musique", path=path))
     assert records == [] and stats["outcomes"] == {"skipped_bad_reference": 1}
+
+
+def test_a_reviewed_list_imports_exactly_its_records(tmp_path):
+    everything, _ = musique()
+    first = everything[0]
+    path = tmp_path / "list.json"
+
+    def write(*entries):
+        path.write_text(json.dumps({"questions": [{"id": i, "question": q} for i, q in entries]}))
+
+    write((first.id, first.question), ("mq.other", "Another file?"))
+    records, stats = musique(records=path)
+    assert records == [first]  # the same record, its group included
+    assert stats["records_list"] == str(path)
+    assert musique(records=path, counterfactual=True)[0] == []  # the list has the plain id
+
+    settings = {"allowed_licences": ("CC-BY-SA-4.0",)}
+    spec = ImportConfig(format="musique", path=SAMPLE, records=path, splits=("validation",))
+    with pytest.raises(ImportFailed, match="mq.other"):
+        collect(DatasetConfig(imports=(spec,), **settings), seed=1)
+    write((first.id, first.question))
+    (built,), _, _ = collect(DatasetConfig(imports=(spec,), **settings), seed=1)
+    assert built.id == first.id and built.split == "validation"
+
+    write((first.id, "Another question?"))
+    with pytest.raises(ImportFailed, match="has changed"):
+        musique(records=path)
+    write((first.id, first.question), (first.id, first.question))
+    with pytest.raises(ImportFailed, match="repeats an id"):
+        musique(records=path)
+
+
+def test_the_long_question_list_is_held_out_and_reviewed():
+    root = Path(__file__).resolve().parents[2] / "examples" / "validation"
+    data = json.loads((root / "musique-long.json").read_text(encoding="utf-8"))
+    entries = data["questions"]
+    examples = {e["id"].removesuffix(".cf") for e in entries}
+    assert len(examples) == len(entries) == 206  # never a question and its renamed twin
+    assert {e["passages"] for e in entries} == {3, 4}
+    panel = json.loads((root / "readiness-100.json").read_text(encoding="utf-8"))["questions"]
+    assert not examples & {e["id"].removesuffix(".cf") for e in panel}

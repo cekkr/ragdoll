@@ -233,6 +233,11 @@ class ImportConfig:
     #: Convert at most this many source examples, chosen by a hash of their ids
     #: (stable, independent of file order: source files are often sorted by type).
     limit: int | None = None
+    #: Convert exactly the examples of this reviewed list (``musique`` only): JSON with
+    #: ``questions``, each with the record ``id`` and ``question``, e.g. a validation panel.
+    #: Groups are still computed over the whole file. Ids of other files are left to their
+    #: own import; the build fails if no import makes a listed record.
+    records: Path | None = None
     #: Replace answer entities by invented names everywhere in the example, so
     #: the model cannot answer from what it memorized (lineage op ``counterfactual``).
     counterfactual: bool = False
@@ -268,6 +273,10 @@ class ImportConfig:
             f"dataset.imports.splits must be distinct values of {SPLITS}",
         )
         _check(self.limit is None or self.limit > 0, "dataset.imports.limit must be > 0")
+        _check(
+            self.records is None or (self.format == "musique" and self.limit is None),
+            "dataset.imports.records is for musique and excludes limit",
+        )
         _check(
             self.licence is None or self.licence.strip() != "",
             "dataset.imports.licence must not be empty",
@@ -623,6 +632,38 @@ class ExpandConfig:
 
 
 @dataclass(frozen=True)
+class ReasoningConfig:
+    """Unseen MuSiQue questions of the kinds the model gets wrong (``[curate.reasoning]``)."""
+
+    pool_dir: Path | None = None
+    pool_run: str | None = None
+    pool_version: str = ""
+    #: Most questions whose answer takes at least ``min_links`` passages.
+    chains: int = 800
+    min_links: int = 3
+    #: Most questions that share their last passage with a question of another answer.
+    contrasts: int = 200
+    #: Most questions that end in the same single-hop question, and so in the same answer.
+    per_answer: int = 4
+    #: Competing passages shown next to the evidence.
+    distractors: int = 4
+
+    def __post_init__(self) -> None:
+        _check(
+            (self.pool_dir is None) != (self.pool_run is None) and self.pool_run != "",
+            "curate.reasoning: set exactly one of pool_dir and pool_run",
+        )
+        _check(bool(self.pool_version), "curate.reasoning.pool_version must not be empty")
+        _check(
+            self.chains >= 0 and self.contrasts >= 0 and self.chains + self.contrasts > 0,
+            "curate.reasoning: chains and contrasts must be >= 0 and not both 0",
+        )
+        _check(2 <= self.min_links <= 4, "curate.reasoning.min_links must be in [2, 4]")
+        _check(self.per_answer >= 1, "curate.reasoning.per_answer must be >= 1")
+        _check(1 <= self.distractors <= 8, "curate.reasoning.distractors must be in [1, 8]")
+
+
+@dataclass(frozen=True)
 class CurateConfig:
     """Apply reviewed patch files to a dataset, producing a new one (ragdoll.dataset.curate)."""
 
@@ -659,6 +700,8 @@ class CurateConfig:
     passage_distractors: int = 0
     #: Include a lookup for the first support despite a visible answer.
     passage_bridge: bool = False
+    #: Add unseen MuSiQue questions aimed at measured reasoning mistakes, training only.
+    reasoning: ReasoningConfig | None = None
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -685,9 +728,17 @@ class CurateConfig:
         )
         readiness = self.guided_readiness or self.passage_readiness
         _check(
-            has_edits or self.expand is not None or bool(self.parts) or readiness,
+            has_edits
+            or self.expand is not None
+            or bool(self.parts)
+            or readiness
+            or self.reasoning is not None,
             "curate: set patches, render_run, teacher_run, synth_run, select, worlds, expand "
-            "parts, guided_readiness or passage_readiness",
+            "parts, guided_readiness, passage_readiness or reasoning",
+        )
+        _check(
+            self.reasoning is None or not (has_edits or self.expand or self.parts or readiness),
+            "curate.reasoning runs on its own",
         )
         _check(
             not (self.guided_readiness and self.passage_readiness)

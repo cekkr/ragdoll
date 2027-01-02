@@ -1,0 +1,40 @@
+# 206 reviewed MuSiQue questions over three and four passages, for validation only
+# (examples/validation/README.md). Converts exactly the listed examples. Seed 11 as in
+# musique-retry-dataset.toml, where the groups of the train-file questions are validation.
+# Needs the MuSiQue files under thirds/datasets/musique/ (docs/DATASETS_NEXT.md).
+# Run: .venv/bin/python -m ragdoll.dataset.build configs/musique-long-dataset.toml
+name = "musique-long-dataset"
+kind = "dataset"
+seed = 11
+
+[dataset]
+allowed_licences = ["CC-BY-SA-4.0"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_train.jsonl"
+records = "../examples/validation/musique-long.json"
+splits = ["validation"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_train.jsonl"
+records = "../examples/validation/musique-long.json"
+counterfactual = true
+splits = ["validation"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_dev.jsonl"
+records = "../examples/validation/musique-long.json"
+splits = ["validation"]
+
+[[dataset.imports]]
+format = "musique"
+path = "../thirds/datasets/musique/musique_ans_v1.0_dev.jsonl"
+records = "../examples/validation/musique-long.json"
+counterfactual = true
+splits = ["validation"]
+
+[planning]
+max_rounds = 5

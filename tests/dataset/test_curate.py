@@ -472,3 +472,132 @@ def test_passage_distractors_are_shared_and_replay():
             replay = replay_record(row, RetrievalConfig(token_budget=4096), PlanningConfig())
             assert replay.ok, replay.problems
     assert pairs and bridges
+
+
+def _chain(number, links, answer, *, ending=None, question=None, split="train", shared=None):
+    """A fictional MuSiQue example whose answer takes ``links`` passages."""
+    from ragdoll.dataset.importers import _musique_record
+
+    names = [f"Place{chr(97 + k)}{number}x" for k in range(links)]
+    texts = [f"{names[k]} sits above {names[k + 1]}." for k in range(links - 1)]
+    texts.append(shared or f"{names[-1]} has the mayor {answer}.")
+    hops = [f"below {names[0]}"]
+    hops += [f"below #{k}" for k in range(1, links - 1)]
+    hops.append(f"mayor of #{links - 1}")
+    ids = [number * 10 + k for k in range(links - 1)] + [ending or number * 10 + 9]
+    extra = [f"Harbour {k} has a mayor and a pier." for k in range(6)]
+    data = {
+        "id": f"{links}hop__" + "_".join(map(str, ids)),
+        "question": question or f"Who is mayor of the town {links - 1} steps below {names[0]}?",
+        "answer": answer,
+        "answer_aliases": [],
+        "paragraphs": [
+            {"idx": k, "title": f"Note {number} {k}", "paragraph_text": text}
+            for k, text in enumerate([*texts, *extra])
+        ],
+        "question_decomposition": [
+            {
+                "id": ids[k],
+                "question": hops[k],
+                "answer": (names[1:] + [answer])[k],
+                "paragraph_support_idx": k,
+            }
+            for k in range(links)
+        ],
+    }
+    record, status = _musique_record(data, "CC-BY-SA-4.0", False, f"g{number}")
+    assert status == "converted", status
+    return dataclasses.replace(record, split=split)
+
+
+def test_reasoning_questions_are_unseen_sound_and_replay(monkeypatch, tmp_path):
+    from ragdoll.config import (
+        ConfigError,
+        CurateConfig,
+        PlanningConfig,
+        ReasoningConfig,
+        RetrievalConfig,
+    )
+    from ragdoll.dataset.manifest import build_manifest
+    from ragdoll.finetune.traces import replay_record
+
+    both = "Placeb7x had the mayor Orla Venn and Placeb8x has the mayor Tam Ruell."
+    held = "Placeb9x has the mayor Ines Dorn."
+    pool_rows = [
+        _chain(1, 3, "Mara Vale"),
+        _chain(2, 2, "Osric Lend"),  # short, and no other question ends in its passage
+        _chain(3, 3, "about forty people"),  # not a name or number
+        _chain(4, 3, "Ivo Brandt", question="Who rules the neighbor of Placea4x?"),
+        _chain(5, 3, "Pia Holt"),  # its question is in the base
+        _chain(6, 3, "Nils Aker"),  # its group is held out
+        _chain(7, 2, "Orla Venn", shared=both),
+        _chain(8, 2, "Tam Ruell", shared=both),
+        _chain(9, 2, "Ines Dorn", shared=held),  # its passage is held out
+        *(_chain(k, 3, "Lena Moss", ending=777) for k in range(20, 24)),
+    ]
+    base_rows = [
+        pool_rows[4],
+        dataclasses.replace(_chain(30, 2, "Rolf Winter", split="validation"), group="g6"),
+        _chain(31, 2, "Ines Dorn", shared=held, split="validation"),
+    ]
+    from ragdoll.records import write_records
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    for split in ("train", "validation", "test"):
+        write_records(split_path(pool, split), pool_rows if split == "train" else [])
+    manifest = build_manifest(
+        pool,
+        name="pool",
+        records=pool_rows,
+        kg=None,
+        kg_path=None,
+        generator="test",
+        generator_version="1",
+        seed=1,
+        validation={"ok": True, "errors": 0, "warnings": 0, "issues_by_code": {}},
+        sources=[],
+    )
+    (pool / "manifest.json").write_text(json.dumps(manifest))
+    settings = ReasoningConfig(
+        pool_dir=pool, pool_version=manifest["dataset_version"], per_answer=2, distractors=2
+    )
+    patches, summary = curate.reasoning_patches(base_rows, settings, 47)
+    assert summary["questions"] == {"contrast": 2, "chain": 3}
+    assert summary["outcomes"]["held_out"] == 2 and summary["outcomes"]["unsound"] == 2
+    assert patches == curate.reasoning_patches(base_rows, settings, 47)[0]
+
+    merged, statuses = apply_patches(base_rows, patches)
+    assert {s["status"] for s in statuses} == {"applied"}
+    added = {r.id: r for r in merged if "mistake" in r.provenance.params}
+    parents = {r.id for r in added.values() if "parent" not in r.provenance.params}
+    endings = [key.rsplit("_", 1)[-1] for key in parents]
+    assert endings.count("777") == 2 and len(added) == 3 * len(parents)
+    kinds = {added[key].answer_keys[0]: added[key].provenance.params["mistake"] for key in parents}
+    assert kinds == {
+        "Mara Vale": "chain",
+        "Lena Moss": "chain",
+        "Orla Venn": "contrast",
+        "Tam Ruell": "contrast",
+    }
+    for row in added.values():
+        assert row.split == "train"
+        replay = replay_record(row, RetrievalConfig(token_budget=4096), PlanningConfig())
+        assert replay.ok, (row.id, replay.problems)
+    # The two contrast questions read the same passage and give different answers.
+    ready = [
+        added[k + ".passage_ready"] for k in parents if kinds[added[k].answer_keys[0]] != "chain"
+    ]
+    assert len({r.trace.graph.node(r.citations[-1]).text for r in ready}) == 1
+
+    with pytest.raises(curate.PatchError, match="version"):
+        curate.reasoning_patches(base_rows, dataclasses.replace(settings, pool_version="other"), 47)
+    with pytest.raises(ConfigError, match="own"):
+        CurateConfig(
+            base_dir=pool,
+            allowed_licences=("CC-BY-SA-4.0",),
+            reasoning=settings,
+            passage_readiness=True,
+        )
+    with pytest.raises(ConfigError, match="both 0"):
+        ReasoningConfig(pool_dir=pool, pool_version="v", chains=0, contrasts=0)

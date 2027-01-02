@@ -1,0 +1,2067 @@
+{
+  "dataset_version": "75f1e67d166db839",
+  "questions": [
+    {
+      "group": "musique-2hop__129721_40482",
+      "id": "mq.3hop1__131820_59747_43101",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__131820_59747_43101",
+      "passages": 3,
+      "question": "The Real Housewives series from the largest city of the state where WEKL transmits started when?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__103890_10659_23296",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__103890_10659_23296",
+      "passages": 3,
+      "question": "After the Nazis, who invaded the country where, along with the nation that Ágnes Konkoly is from, many expelled French Jews relocated to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__93963_170667_18967",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__93963_170667_18967",
+      "passages": 3,
+      "question": "what is the former name of the country where the airport that Lion Air is part is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__241805_298775_622895",
+      "id": "mq.3hop1__241805_298775_622895.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__241805_298775_622895",
+      "passages": 3,
+      "question": "What is the capital of the county having the birth place of P. J. Chesson?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__135392_87694_124169",
+      "id": "mq.3hop1__813285_774554_64412",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__813285_774554_64412",
+      "passages": 3,
+      "question": "When did the place of death of the author of Quadragesimo Anno become its own country?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__766938_84467_78184.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__766938_84467_78184",
+      "passages": 3,
+      "question": "Who was the first governor of the state where James Cuno was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__454441_55349_651302",
+      "id": "mq.3hop1__654651_55349_651302",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__654651_55349_651302",
+      "passages": 3,
+      "question": "What is the place of birth of who does the voice of stan on the series that Insecurity is part of?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop1__92991_73181_68042.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__92991_73181_68042",
+      "passages": 3,
+      "question": "When did the majority party in the body which determines rules of the US House and US Senate gain control of the House?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__152880_131926_13165.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__152880_131926_13165",
+      "passages": 3,
+      "question": "What treaty ceded territory to the US extending west to the body of water by the city Astronautalis is from?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__101984_42691_217606",
+      "id": "mq.3hop1__38112_42691_217606.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__38112_42691_217606",
+      "passages": 3,
+      "question": "What is the body of water adjacent to the island fought over by Denmark and the country where cases in favor of the Jehovah's Witnesses have been heard outside of the U.S.?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__458916_665330_47686.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__458916_665330_47686",
+      "passages": 3,
+      "question": "Where do greyhound buses leave from in the city where the performer of Spirit If... was formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__31995_8583",
+      "id": "mq.3hop1__102461_24918_24991",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__102461_24918_24991",
+      "passages": 3,
+      "question": "What went down after the Soviet President visiting the the birth country of Andrey Dashkov while the protests were taking place departed from the Kremlin?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__11282_57233_56883",
+      "id": "mq.3hop2__57233_105140_56883.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__57233_105140_56883",
+      "passages": 3,
+      "question": "During the war in which The Things They Carried is set, when was conscription introduced by the country where the film Grievous Bodily Harm was later released?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__389069_132457_51423.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__389069_132457_51423",
+      "passages": 3,
+      "question": "What is the name of the castle in the city where the performer of Sleep is the Enemy was formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__127716_157828_239539",
+      "id": "mq.4hop1__749065_698949_157828_162309.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__749065_698949_157828_162309",
+      "passages": 4,
+      "question": "When did the country whose co-official language was used in the show named for the place Slavko Surdonja died first attend the Olympics games as an independent team?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__152880_131926_89261.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__152880_131926_89261",
+      "passages": 3,
+      "question": "Where does the body of water by the city that Astronautalis is from empty into the gulf of Mexico?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__145411_443779_52195",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__145411_443779_52195",
+      "passages": 3,
+      "question": "Who is the president of the newly declared independent country that is part of the Commission of Truth and Friendship with the country where Sumardi was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__142044_538202_84283",
+      "id": "mq.3hop1__459153_544076_84283",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__459153_544076_84283",
+      "passages": 3,
+      "question": "Who is the owner of the record label that Seventeen's performer belongs to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__401538_132457_51423",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__401538_132457_51423",
+      "passages": 3,
+      "question": "What is the name of the castle in the city where the performer of We Sweat Blood formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__228_90265",
+      "id": "mq.3hop1__228_237521_291682",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__228_237521_291682",
+      "passages": 3,
+      "question": "Who is the wife of the man who produced the documentary of the pop star who influenced Beyonce?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__142044_538202_84283",
+      "id": "mq.3hop1__518381_709625_84283.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__518381_709625_84283",
+      "passages": 3,
+      "question": "Who owns the record label of the Lovin' All Night performer?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__702699_792411_51423",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__702699_792411_51423",
+      "passages": 3,
+      "question": "What is the name of the castle in the birth city of the performer on the album Maria?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__11698_67482",
+      "id": "mq.3hop1__146167_43572_372338",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__146167_43572_372338",
+      "passages": 3,
+      "question": "Where are the headquarters of the organization that owns the Roosevelt Hotel in the city where Otto Binder died?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__144079_84467_78184.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__144079_84467_78184",
+      "passages": 3,
+      "question": "Who was the first governor in the state that contains the city where Don Ebert was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__9285_5188_6375",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__9285_5188_6375",
+      "passages": 3,
+      "question": "Who was the first person to control a spacecraft, from the country the top-ranking Warsaw Pact operatives came from, despite it being headquartered in the country called the nobilities commonwealth?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__145924_131905_41948",
+      "id": "mq.3hop1__160324_131905_41948",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__160324_131905_41948",
+      "passages": 3,
+      "question": "What body of water was dry land during the last ice age, besides the Irish Channel and the sea near the former Atlantic Hotel?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__160230_470287_128875_72134",
+      "id": "mq.4hop3__524186_219173_128875_72134",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__524186_219173_128875_72134",
+      "passages": 4,
+      "question": "When did the town WLUJ is licensed in become the capital of the state where The Poor Boob's screenwriter was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__130867_54221",
+      "id": "mq.3hop1__68802_89752_75165",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__68802_89752_75165",
+      "passages": 3,
+      "question": "How many people live in the largest state of the region where The Family Stone takes place?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__142044_538202_84283",
+      "id": "mq.3hop1__63037_567566_84283.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__63037_567566_84283",
+      "passages": 3,
+      "question": "Who is the owner of the record label that singer of the theme song from the movie Arthur belongs to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__101984_42691_217606",
+      "id": "mq.3hop1__28238_42691_217606.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__28238_42691_217606",
+      "passages": 3,
+      "question": "Next to which body of water is the island located which is fought over by Denmark and the country where tensions can be found in the federalist provinces?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__145194_160545_34751",
+      "id": "mq.3hop1__539312_744503_34754.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__539312_744503_34754",
+      "passages": 3,
+      "question": "What does the U.S. believe caused the country where the birthplace of Yaovabha Bongsanid is located, to help Japan?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__763149_633553_12055",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__763149_633553_12055",
+      "passages": 3,
+      "question": "What was the highest temperature recorded in the city where the performer of So High was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__786067_228453_86925",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__786067_228453_86925",
+      "passages": 3,
+      "question": "What is the symbol of the Saints from the city where the headquarters of the manufacturer of McAfee's Benchmark called?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__144439_443779_52195.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__144439_443779_52195",
+      "passages": 3,
+      "question": "who is the president of newly declared independent country of the country of the birthplace of Mulham Arufin–Timor Leste Commission of Truth and Friendship?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop1__36497_78276_68042",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__36497_78276_68042",
+      "passages": 3,
+      "question": "When did the majority party of the branch of government that the President calls to support appointments to the USAF gain control in the House?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.4hop3__373866_5189_276146_86687.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__373866_5189_276146_86687",
+      "passages": 4,
+      "question": "A country was in effective control of both political and military functions of the organization the People's Socialist Republic of Albania belonged to. When did this country agree to a unified Germany inside the organization that ran an annual event called Exercise Reforger?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__454441_55349_651302",
+      "id": "mq.3hop1__454441_55349_651302",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__454441_55349_651302",
+      "passages": 3,
+      "question": "What is the birthplace of the man who does the voice of Stan on the series that includes the episode The Hobbit?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__398232_326948_78782.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__398232_326948_78782",
+      "passages": 3,
+      "question": "Who was the British general in the battle named after the birth city of the person who recorded Mother-in-Law?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop2__28727_92991_76291",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__28727_92991_76291",
+      "passages": 3,
+      "question": "When did the party Alaska generally supports take control of the determiner of rules of the US House and US Senate?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop2__87184_38738_76291",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__87184_38738_76291",
+      "passages": 3,
+      "question": "When did the party that controls the House of Representatives take control of the branch that gives regulators discretion to prohibit proprietary trades?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__438364_443779_52195",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__438364_443779_52195",
+      "passages": 3,
+      "question": "Who is the president of the newly declared independent country that is part of the Commission of Truth and Friendship with the country where Kotamadya is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__140194_16797_51068",
+      "id": "mq.3hop2__140194_16797_51068",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__140194_16797_51068",
+      "passages": 3,
+      "question": "What actress plays the first reigning monarch from Britain to set foot in Spain on the network that aired The Dinosaurs?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__136299_84467_65406.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__136299_84467_65406",
+      "passages": 3,
+      "question": "Where does the Merrimack River start in the state in which the city where A City Decides takes place is located on the map?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__11282_57233_56883",
+      "id": "mq.3hop2__57233_106716_56883.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__57233_106716_56883",
+      "passages": 3,
+      "question": "When was conscription introduced in the country where Pepsi Live was hosted, during the war where The Things They Carried is set?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__389955_132457_47686.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__389955_132457_47686",
+      "passages": 3,
+      "question": "Where do Greyhound buses leave from in the city where the band that recorded the album I'm Alive and on Fire formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__151918_5303",
+      "id": "mq.3hop1__622584_229859_5303",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__622584_229859_5303",
+      "passages": 3,
+      "question": "Who became CEO of the record label for the performer of If the Shoe Fits?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__142044_538202_84283",
+      "id": "mq.3hop1__830700_538202_84283",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__830700_538202_84283",
+      "passages": 3,
+      "question": "Who owns the record label of the Shake What God Gave Ya performer?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__104979_23308_28343",
+      "id": "mq.3hop2__104979_23308_28343.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__104979_23308_28343",
+      "passages": 3,
+      "question": "When did the troops of the country blamed for the stagnation and failure of the Tripartite discussion leave the country known for Afghan bread?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__11698_67482",
+      "id": "mq.3hop1__731526_43572_372338.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__731526_43572_372338",
+      "passages": 3,
+      "question": "Where is the headquarters of the airline that owns the Roosevelt Hotel in the city where Emil Gorovets died?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__151918_5303",
+      "id": "mq.3hop1__423967_229859_5303.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__423967_229859_5303",
+      "passages": 3,
+      "question": "Who became the CEO of the label of the band behind \"Two Lane Highway\"?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.4hop1__58323_375563_161848_67585.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__58323_375563_161848_67585",
+      "passages": 4,
+      "question": "How many stars are on the flag of the nation that first participated in the 1952 Olympics, located near the citizen country of the author of the 2005 novel Thief?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.4hop1__525129_315334_131926_89261",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__525129_315334_131926_89261",
+      "passages": 4,
+      "question": "Where into the Gulf of Mexico does the body of water by the city where the Lots More Blues, Rags and Hollers performer was formed empty?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__31398_2130_2232",
+      "id": "mq.3hop2__31398_2130_2232.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__31398_2130_2232",
+      "passages": 3,
+      "question": "What franchise of the pro soccer organization headquartered in New York, is based in the city that produced the album considered the true portrait of the No Wave movement?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__101984_42691_217606",
+      "id": "mq.3hop1__105384_42691_217606.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__105384_42691_217606",
+      "passages": 3,
+      "question": "What body of water is near the island that was fought over by Denmark and the country that produced So Gay TV?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__151918_5303",
+      "id": "mq.3hop1__143777_229859_5303.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__143777_229859_5303",
+      "passages": 3,
+      "question": "Who became CEO of the record label that produced Something in the Night?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__11698_67482",
+      "id": "mq.3hop1__1728_43572_372338.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__1728_43572_372338",
+      "passages": 3,
+      "question": "The owner of the Roosevelt Hotel in the city of the 1765 Stamp Act Congress meeting is headquartered where?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__765565_326948_78782",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__765565_326948_78782",
+      "passages": 3,
+      "question": "Who was the British general in the birthplace of the performer of Here Come the Girls?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__130867_54221",
+      "id": "mq.3hop1__159803_89752_75165",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__159803_89752_75165",
+      "passages": 3,
+      "question": "What's the population of the largest state in the region of the U.S. where trading practices were once threatened by the Navigation Acts?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__313260_633553_12055.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__313260_633553_12055",
+      "passages": 3,
+      "question": "What was the highest temperature recorded in the birth place of Boss Life's performer?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__136299_159891_65406.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__136299_159891_65406",
+      "passages": 3,
+      "question": "Where does the Merrimack River start in the state where the Washington University in the city where A City Decides takes place is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__337919_841757_11974",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__337919_841757_11974",
+      "passages": 3,
+      "question": "What is the largest annual event held in the birthplace of the performer of The Birds and the Bees?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.4hop1__161810_583746_457883_650651.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__161810_583746_457883_650651",
+      "passages": 4,
+      "question": "Country A has an embassy from the country that contains the bay where the city of General Santos is located. What network created country A's version of The Biggest Loser?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.4hop1__107309_457883_650651_7262.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__107309_457883_650651_7262",
+      "passages": 4,
+      "question": "The Embassy of the country where palitaw comes from is found in Bandar Seri Begawan in Country A. Who was a prominent figure at the radio division of the creator of The Biggest Loser at Country A?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__823336_228453_86925",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__823336_228453_86925",
+      "passages": 3,
+      "question": "What is the symbol of the Saints from the headquarters location of Ten High's manufacturer called?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__143947_226789_844905",
+      "id": "mq.3hop1__415702_226789_844905",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__415702_226789_844905",
+      "passages": 3,
+      "question": "What country is Großbottwar located in?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.3hop1__174833_650651_7262.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__174833_650651_7262",
+      "passages": 3,
+      "question": "Who was a prominent figure at the radio division of the network that created the version of The Biggest Loser: The Final Chance, set in the country containing Luamapas?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__127716_157828_239539",
+      "id": "mq.4hop1__146971_698949_157828_162309",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__146971_698949_157828_162309",
+      "passages": 4,
+      "question": "When did the country that has the same co-official language as that of the movie about the city where Petar Trifunović died send an independent team to the Olympics?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__131783_131926_13165.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__131783_131926_13165",
+      "passages": 3,
+      "question": "What treaty ceded territory to the US extending west to the body of water by the location of the Minikahda Club?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.3hop1__321720_650651_7262.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__321720_650651_7262",
+      "passages": 3,
+      "question": "Who was a prominent figure at the radio division of the network that created the version of The Biggest Loser set in the country where Seria is?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__11698_67482",
+      "id": "mq.3hop1__25181_43572_372338",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__25181_43572_372338",
+      "passages": 3,
+      "question": "Where is the headquarters of the company who owned the Roosevelt Hotel in the city the 12 in LP was released?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__145924_131905_41948",
+      "id": "mq.3hop1__145924_131905_41948.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__145924_131905_41948",
+      "passages": 3,
+      "question": "Besides the Irish Channel and the body of water by the city Caspar Voght died in, what else lowered in the last cold phase?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__65912_841757_11974",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__65912_841757_11974",
+      "passages": 3,
+      "question": "What is the largest annual event held in the city where the performer of The Birds and Bees was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.4hop1__105773_457883_650651_7262",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__105773_457883_650651_7262",
+      "passages": 4,
+      "question": "Country A has an embassy from the country that produces the show Krystala. Who was a prominent figure in the radio division of the network that created a version of the Biggest Loser for country A?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__101984_42691_217606",
+      "id": "mq.3hop1__748762_42691_217606.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__748762_42691_217606",
+      "passages": 3,
+      "question": "In which body of water is the island that is disputed between Denmark and the country where the Ralph Thornton Community Centre is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__145924_131905_41948",
+      "id": "mq.3hop1__146155_131905_41948.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__146155_131905_41948",
+      "passages": 3,
+      "question": "Besides the body of water by the city where Nicolaus Schuback died and the Irish Channel, what else was lowered in the last cold phase?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__305282_282081_10972.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__305282_282081_10972",
+      "passages": 3,
+      "question": "When did the city where Ill's performer was born elect its first black mayor?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.4hop1__94201_642284_131926_13165",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__94201_642284_131926_13165",
+      "passages": 4,
+      "question": "What treaty ceded territory to the US extending west to the body of water by the city where the designer of Southeast Library died?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__587540_514761_594810",
+      "id": "mq.3hop1__798544_514761_594810.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__798544_514761_594810",
+      "passages": 3,
+      "question": "What record label does the spouse of the performer of Somethin' Bad belong to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__31995_8583",
+      "id": "mq.3hop1__104762_24918_24991",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__104762_24918_24991",
+      "passages": 3,
+      "question": "What went down after the Soviet president visiting the country of citizenship of Yasyn Khamid while the protests were taking place departed from the Kremlin?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__9285_5188_86687.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__9285_5188_86687",
+      "passages": 3,
+      "question": "When did the country the top-ranking Warsaw Pact operatives came from, despite it being headquartered in the country known as the nobilities commonwealth, agree to a unified Germany inside NATO?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__766938_159891_65406.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__766938_159891_65406",
+      "passages": 3,
+      "question": "In the state where the place of birth of James Cuno and Washington University are located, where does the merrimack river start?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__104979_23308_28343",
+      "id": "mq.3hop2__43892_23308_28343.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__43892_23308_28343",
+      "passages": 3,
+      "question": "When did the troops of the country blamed for the stagnation and failure of the Tripartite discussion leave the country that receives the most U.S. foreign aid?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__38426_91850_685675",
+      "id": "mq.3hop1__79462_91850_685675",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__79462_91850_685675",
+      "passages": 3,
+      "question": "What team is the person who hit the first home run at the new stadium where the american league Wildcard game will be played a member of?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__11282_57233_56883",
+      "id": "mq.3hop2__11282_57233_56883",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__11282_57233_56883",
+      "passages": 3,
+      "question": "The native country of emu birds started conscription. This occurred during the war depicted in The Things They Carried. What year did the draft start?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__307152_400692_51423",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__307152_400692_51423",
+      "passages": 3,
+      "question": "What is the name of the castle in the city where the performer of Fall was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.3hop1__106239_650651_7262",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__106239_650651_7262",
+      "passages": 3,
+      "question": "Who was a prominent figure at the radio division of the broadcast company that created the version of The Biggest Loser set in the country where Kelupis originated?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__131783_131926_89261.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__131783_131926_89261",
+      "passages": 3,
+      "question": "Where does the body of water by the city where The Minikahda Club empty into the Gulf of Mexico?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__9285_5188_23307.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__9285_5188_23307",
+      "passages": 3,
+      "question": "What month did the Tripartite discussions begin between Britain, France, and the country where, despite being headquartered in the nation called the nobilities commonwealth, the top-ranking Warsaw Pact operatives originated?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__38426_91850_685675",
+      "id": "mq.3hop1__38426_91850_685675",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__38426_91850_685675",
+      "passages": 3,
+      "question": "What team does the person who hit the first home run at the new stadium in South Bronx play for?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__635099_131926_89261.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__635099_131926_89261",
+      "passages": 3,
+      "question": "Where does the body of water by the city where Write This Down was formed empty into the Gulf of Mexico?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__127716_157828_239539",
+      "id": "mq.3hop1__127821_157828_162309",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__127821_157828_162309",
+      "passages": 3,
+      "question": "When did the country using Olivera Marković's native language as one of its official languages first have its own Olympic team?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__136299_84467_78184.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__136299_84467_78184",
+      "passages": 3,
+      "question": "Who was the first governor of the state where the setting of A City Decides is located in?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__62228_841757_11974",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__62228_841757_11974",
+      "passages": 3,
+      "question": "What is the largest annual event held in the birthplace of the performer who sang Let Me Tell You About the Birds and the Bees?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__707569_228453_10972",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__707569_228453_10972",
+      "passages": 3,
+      "question": "When did the headquarters city of the Fireball Cinnamon Whiskey manufacturer elect its first black mayor?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.4hop1__58323_375563_161848_53331.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__58323_375563_161848_53331",
+      "passages": 4,
+      "question": "When was the death penalty abolished in the country near the country where the writer of The Book Thief is a citizen of?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__710473_354093_254885_76356",
+      "id": "mq.4hop3__827497_354093_254885_76356.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__827497_354093_254885_76356",
+      "passages": 4,
+      "question": "The Pee Dee River leads to a bay which leads to an ocean. Who led an attempt to link that ocean with the Pacific via a canal through the continental region containing the El Valle volcano?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__766938_84467_90527",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__766938_84467_90527",
+      "passages": 3,
+      "question": "What is the average summer temperature in the state James Cuno's birthplace is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__390673_228453_86925",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__390673_228453_86925",
+      "passages": 3,
+      "question": "What is the manufacturer of the Kentucky Tavern headquarters location saints symbol called?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__324979_836463_161616_77103",
+      "id": "mq.4hop3__773800_152874_161616_77103.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__773800_152874_161616_77103",
+      "passages": 4,
+      "question": "When did the city the 2010 Sony Ericsson Open – Men's Singles winner is from become the capitol of the state Knowles is from?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__33288_157788",
+      "id": "mq.3hop1__145427_106426_77199.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__145427_106426_77199",
+      "passages": 3,
+      "question": "When did the USA declare war on the country that produced The Longest Night in the city where You Wenhui was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__373866_5189_63702.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__373866_5189_63702",
+      "passages": 3,
+      "question": "When did the U.S. and the country in effective control of political and military functions of the group the People's Socialist Republic of Albania was a member of become allies?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__17192_77606",
+      "id": "mq.3hop1__17192_78396_157843.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__17192_78396_157843",
+      "passages": 3,
+      "question": "When was Lower Burma annexed by the country that owned the region that secured southern Lebanon in 1978, before it became a nation?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__103871_20335_9331",
+      "id": "mq.3hop2__14777_8533_9331",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__14777_8533_9331",
+      "passages": 3,
+      "question": "What dissolved privileges in Poland held by the empire that used Pan-Slavism as a tool, the leader of the North German Confederation during the Franco-Prussian War, and the Habsburg Monarchy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop2__38242_92991_76291",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__38242_92991_76291",
+      "passages": 3,
+      "question": "When did the party with majorities in Congress prior to the 1954 elections gain control of the body which determines rules of the US House and US Senate?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__768500_730460_78782",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__768500_730460_78782",
+      "passages": 3,
+      "question": "Who was the British general in the Battle of the city where Toussaint's performer was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__228_90265",
+      "id": "mq.3hop1__57186_237521_291682",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__57186_237521_291682",
+      "passages": 3,
+      "question": "Who's married to the man who produced a documentary about the singer of She's Out of My Life?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__102868_79404",
+      "id": "mq.3hop1__470630_427575_43178.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__470630_427575_43178",
+      "passages": 3,
+      "question": "Who was the first Prime Minister of the birthplace of the director of Rule No. 1?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__103871_20335_9331",
+      "id": "mq.3hop2__9951_20335_9331",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__9951_20335_9331",
+      "passages": 3,
+      "question": "What dissolved the privileges in Poland of the empire that the British sided with against the Ottomans, the Kingdom that acquired some Thuringian territory in 1815, and the Habsburg Monarchy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__123190_519940_18967",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__123190_519940_18967",
+      "passages": 3,
+      "question": "What is the former name of the country where Atika Suri studied?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__369718_585703_369147",
+      "id": "mq.3hop1__94760_585703_369147",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__94760_585703_369147",
+      "passages": 3,
+      "question": "Redstone, in the birthplace of the star of Men with Brooms, is located in what country?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.3hop2__106842_30645_84681.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__106842_30645_84681",
+      "passages": 3,
+      "question": "When did the people who first settled the Delaware Valley come to the country which produced the show @Seven?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__86965_488922_4093",
+      "id": "mq.3hop1__86965_488922_4093",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__86965_488922_4093",
+      "passages": 3,
+      "question": "What is the term for the prime minister in the country where legislators are elected for six year terms?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__103871_20335_9331",
+      "id": "mq.3hop2__103871_20335_9331",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__103871_20335_9331",
+      "passages": 3,
+      "question": "What dissolved the privileges in Poland of the empire where Tamar Abakelia was from, the Kingdom that acquired some Thuringian territory in 1815, and the Habsburg Monarchy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__640171_228453_86925",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__640171_228453_86925",
+      "passages": 3,
+      "question": "What is the symbol of the Saints from the city that is the location of Blanton's manufacturer's headquarters called?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128389_11974",
+      "id": "mq.3hop1__93198_841757_11974.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__93198_841757_11974",
+      "passages": 3,
+      "question": "What is the largest yearly event held in the birthplace of the singer of 'let me tell you about the birds and the bees'?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.4hop1__58323_375563_161848_84681.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__58323_375563_161848_84681",
+      "passages": 4,
+      "question": "When did the Dutch arrive in the country near the country where the author of The Book Thief is a citizen of?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__82378_158266",
+      "id": "mq.3hop1__119402_102039_158266",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__119402_102039_158266",
+      "passages": 3,
+      "question": "What is the leading ballet company in the country where the discoverer of C/2014 Q2 (Lovejoy) is a citizen?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__106845_5188_86687",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__106845_5188_86687",
+      "passages": 3,
+      "question": "When did the country the top-ranking Warsaw Pact operatives came from, despite it being headquartered in the country where A Generation is set, agree to a unified Germany inside NATO?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.4hop1__58323_375563_161848_83118.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__58323_375563_161848_83118",
+      "passages": 4,
+      "question": "When does daylight savings end in the country near the country where the author of The Book Thief is from?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__158848_66089_86107",
+      "id": "mq.3hop1__158848_66089_86107",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__158848_66089_86107",
+      "passages": 3,
+      "question": "Which city of the sea linked to another sea that Theodoric was trying to gain access to by attacking Narbo Martius was the main port of Axum?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop2__72083_92991_76291",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__72083_92991_76291",
+      "passages": 3,
+      "question": "When did the party that gained control of Congress in the midterm elections in 1946 take control of the government branch that determines the rules of the US House?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__143947_226789_844905",
+      "id": "mq.3hop1__378466_226789_844905.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__378466_226789_844905",
+      "passages": 3,
+      "question": "In which country was Wilhelm Emil Fein born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__726561_132457_47686",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__726561_132457_47686",
+      "passages": 3,
+      "question": "Where do greyhound buses leave from in the city the performer of Born a Lion formed in?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__6989_37759_74563",
+      "id": "mq.3hop2__6989_37759_74563",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__6989_37759_74563",
+      "passages": 3,
+      "question": "When did the religious order that founded Harvard College, arrive in the region of the U.S. served by the Rainbow Times?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__602329_792411_51423.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__602329_792411_51423",
+      "passages": 3,
+      "question": "What is the name of the castle in the birth city of the performer who recorded A Day in the Life?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__210639_147339_47686",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__210639_147339_47686",
+      "passages": 3,
+      "question": "Where do Greyhound buses leave from in the city where the creator of Scene in the Northwest: Portrait of John Henry Lefroy lived when he died?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__369718_585703_369147",
+      "id": "mq.3hop1__729595_585703_369147.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__729595_585703_369147",
+      "passages": 3,
+      "question": "What country is Redstone, in the province a cast member of Men with Brooms was born, located in?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__103890_10659_67187.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__103890_10659_67187",
+      "passages": 3,
+      "question": "Who was the first elected president of the country where, along with the nation where Ágnes Konkoly is from, many expelled French Jews relocated to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__274148_792411_51423",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__274148_792411_51423",
+      "passages": 3,
+      "question": "What is the name of the castle in the birthplace of the performer of Bound by the Beauty?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__241805_298775_622895",
+      "id": "mq.3hop1__343268_298775_622895",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__343268_298775_622895",
+      "passages": 3,
+      "question": "What is the county seat of the county where Certified Acceptance Corporation is headquartered?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.4hop1__373866_5186_10659_23296",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__373866_5186_10659_23296",
+      "passages": 4,
+      "question": "The People's Socialist Republic of Albania was a member of an organization which was dissolved in Country A. Who invaded the country where many expelled French Jews relocated, other than Country A?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop2__92991_72083_76291",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__92991_72083_76291",
+      "passages": 3,
+      "question": "When did the party who gained control of congress in the midterm elections in 1946 take control of the determiner of rules of the US House and US Senate?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__369718_585703_369147",
+      "id": "mq.3hop1__815056_432416_369147.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__815056_432416_369147",
+      "passages": 3,
+      "question": "In which country is Redstone in the founding city of band who performed Redefine?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.4hop3__373866_5189_31809_86687.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__373866_5189_31809_86687",
+      "passages": 4,
+      "question": "A country was in effective control of both political and military functions of the organization the People's Socialist Republic of Albania belonged. When did this country agree to a unified Germany inside the organization that killed Gaddafi's grandsons?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__769546_338803_65035",
+      "id": "mq.3hop1__769546_338803_65035.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__769546_338803_65035",
+      "passages": 3,
+      "question": "when was the last person executed in the state where Beaver Dam is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__765565_326948_10972",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__765565_326948_10972",
+      "passages": 3,
+      "question": "When did the birthplace of the Here Come the Girls performer elect its first black mayor?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__142044_538202_84283",
+      "id": "mq.3hop1__285585_538202_84283",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__285585_538202_84283",
+      "passages": 3,
+      "question": "Who is the owner of the record label of the performer of Groovy Little Summer Song?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop2__92991_28727_76291.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__92991_28727_76291",
+      "passages": 3,
+      "question": "When did the political party Alaska generally supports take control of the determiner of rules of the US House and US Senate?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__151918_5303",
+      "id": "mq.3hop1__88885_229859_5303.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__88885_229859_5303",
+      "passages": 3,
+      "question": "Who's the CEO for the record label that released the song \"let me love you tonight\"?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__144079_84467_65406",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__144079_84467_65406",
+      "passages": 3,
+      "question": "Where does the Merrimack River start in the state where Don Ebert was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__25177_19506_23299",
+      "id": "mq.3hop2__25177_19506_23299.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__25177_19506_23299",
+      "passages": 3,
+      "question": "After the period which limited the supply of shellac; Białystok, Przemyśl were returned to what country along with the region they had been given in the Treaty of Schönbrunn?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__143947_226789_844905",
+      "id": "mq.3hop1__292806_226789_844905",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__292806_226789_844905",
+      "passages": 3,
+      "question": "What country was Nikolaus Friedrich von Thouret born in?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__103871_20335_9331",
+      "id": "mq.3hop2__28476_14777_9331",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__28476_14777_9331",
+      "passages": 3,
+      "question": "What dissolved the privileges in Poland of the empire that controlled Estonia during The Great Awakening, the Kingdom that acquired some Thuringian territory in 1815, and the Habsburg Monarchy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__109297_369731",
+      "id": "mq.3hop1__50181_748648_4697",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__50181_748648_4697",
+      "passages": 3,
+      "question": "What was the final thing shown on the channel that employed the person who coined the term 'theatre of the absurd' before it shut down for the war?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__147171_27537",
+      "id": "mq.3hop1__30240_740597_41132.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__30240_740597_41132",
+      "passages": 3,
+      "question": "How many times did plague occur in the birthplace of the person who used the spice route that the Ottoman Empire controlled?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__635099_131926_13165",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__635099_131926_13165",
+      "passages": 3,
+      "question": "What treaty ceded territory to the US extending west to the body of water by the city where Write This Down was formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__79039_131926_89261",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__79039_131926_89261",
+      "passages": 3,
+      "question": "Where does the body of water by the home of the Juicy Lucy empty into the gulf of Mexico?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__305282_282081_73772",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__305282_282081_73772",
+      "passages": 3,
+      "question": "When was the start of the battle of the birthplace of the performer of III?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106239_650651_7262",
+      "id": "mq.3hop1__377943_650651_7262.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__377943_650651_7262",
+      "passages": 3,
+      "question": "Who was a prominent figure at the radio division of the broadcasting company that created the version of The Biggest Loser: The Final Chance, set in the country containing Labu?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__130867_54221",
+      "id": "mq.3hop1__68802_89752_49923",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__68802_89752_49923",
+      "passages": 3,
+      "question": "How many counties are there in the largest state in the region where the film The Family Stone was set?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106042_64399_52278",
+      "id": "mq.3hop1__106042_64399_62676",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__106042_64399_62676",
+      "passages": 3,
+      "question": "When did the city that spread Christianity to Rome, Egypt, Judea, and the country where Vasilopita originates, become the capital city of the Hebrews?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__144079_159891_65406.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__144079_159891_65406",
+      "passages": 3,
+      "question": "Where does the Merrimack River start in the state Washington University in the city Don Ebert was born is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__136299_84467_90527",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__136299_84467_90527",
+      "passages": 3,
+      "question": "What is the average summer temperature in the state with the city where A City Decides takes place?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__103890_10659_83548.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__103890_10659_83548",
+      "passages": 3,
+      "question": "Who led the movement against communism, in the country where, along with the nation that Ágnes Konkoly is from, many expelled French Jews relocated to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__41865_55331_34700",
+      "id": "mq.3hop1__41865_55331_34700.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__41865_55331_34700",
+      "passages": 3,
+      "question": "Who sent naval ships to the body of water that joins the Atlantic and the sea where the Rhine ends?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.4hop1__58323_375563_161848_44231.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__58323_375563_161848_44231",
+      "passages": 4,
+      "question": "During WW2, who was the leader of the country near the country of citizenship of the writer of The Book Thief?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__136299_159891_78184.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__136299_159891_78184",
+      "passages": 3,
+      "question": "Who was the first governor of the state Washington University in the city A City Decides takes place located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__710473_354093_254885_76356",
+      "id": "mq.4hop3__710473_354093_254885_76356",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__710473_354093_254885_76356",
+      "passages": 4,
+      "question": "Who pushed for a canal crossing across the continent El Valle is located linking the Pacific Ocean and the ocean Sampit River leads to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__587540_514761_594810",
+      "id": "mq.3hop1__587540_514761_594810",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__587540_514761_594810",
+      "passages": 3,
+      "question": "What record label does the spouse of Mama's Broken Heart's performer belong to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__130867_54221",
+      "id": "mq.4hop1__625463_229349_66759_54221.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__625463_229349_66759_54221",
+      "passages": 4,
+      "question": "Storm of the Century filmed in state A based on the book by the author who wrote a story featuring the author of The Hope. When do alcohol sales start in state A?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__130867_54221",
+      "id": "mq.4hop1__178366_229349_66759_75165.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__178366_229349_66759_75165",
+      "passages": 4,
+      "question": "There is a state A where Storm of the Century was filmed based on the book by the author who wrote a short story featuring the author of This Is My God. What is the population of state A?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__324979_836463_161616_77103",
+      "id": "mq.4hop3__601548_836463_161616_77103",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__601548_836463_161616_77103",
+      "passages": 4,
+      "question": "When did the birthplace of the Live and Beyond performer become the capitol of the state Knowles was from?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__101984_42691_217606",
+      "id": "mq.3hop1__33102_42691_217606",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__33102_42691_217606",
+      "passages": 3,
+      "question": "What body of water is located near the island the country Lilienfield filed his patent in and Denmark are fighting over?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__324979_836463_161616_77103",
+      "id": "mq.4hop3__531933_836463_161616_77103",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__531933_836463_161616_77103",
+      "passages": 4,
+      "question": "When did the city where Souvenir's performer was born become the capitol of the state Knowles was from?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__129171_330515",
+      "id": "mq.3hop1__295061_384252_49700.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__295061_384252_49700",
+      "passages": 3,
+      "question": "What is the population of the state where James A. Chapman was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__765565_326948_86925.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__765565_326948_86925",
+      "passages": 3,
+      "question": "What is the symbols of the Saints from the place where Here Come the Girl's performer was born called?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__129721_40482",
+      "id": "mq.3hop1__131820_59747_60748",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__131820_59747_60748",
+      "passages": 3,
+      "question": "The largest city in the state where WEKL broadcasts had an historic battle that was fought when?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__106842_30645_84681",
+      "id": "mq.4hop1__58323_375563_161848_20546",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__58323_375563_161848_20546",
+      "passages": 4,
+      "question": "Who discovered the country near the country of citizenship of the author of The Book Thief for the Dutch?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__129721_40482",
+      "id": "mq.3hop2__131820_132454_61019.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__131820_132454_61019",
+      "passages": 3,
+      "question": "What was the capital of the state where WEKL operates, before the city where Blackberry Smoke was formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__151918_5303",
+      "id": "mq.3hop1__228008_354329_5303.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__228008_354329_5303",
+      "passages": 3,
+      "question": "Who became CEO of a member of Jefferson Starship's record label?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__103871_20335_9331",
+      "id": "mq.3hop2__20335_8533_9331",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__20335_8533_9331",
+      "passages": 3,
+      "question": "What dissolved the privileges of the empire using Pan-Slavism as a political tool, the kingdom acquiring some Thuringian territory or Habsburg Monarchy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__587540_514761_594810",
+      "id": "mq.3hop1__747772_514761_594810",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__747772_514761_594810",
+      "passages": 3,
+      "question": "What record label does the spouse of Heart Like Mine's performer belong to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__163024_443779_52195",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__163024_443779_52195",
+      "passages": 3,
+      "question": "Who is the president of the newly declared independent country that has a Commission of Truth and Friendship with the country where Ambelau is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__151918_5303",
+      "id": "mq.3hop1__852716_229859_5303",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__852716_229859_5303",
+      "passages": 3,
+      "question": "Who became CEO of the record label Amie's performer belongs to?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__144079_159891_78184",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__144079_159891_78184",
+      "passages": 3,
+      "question": "Who was the first governor of the state that contains Washington University in the city where Don Ebert was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__145924_131905_41948",
+      "id": "mq.3hop1__147162_131905_41948.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__147162_131905_41948",
+      "passages": 3,
+      "question": "Besides the body of water by the city where Erwin Speckler died, and the Irish Channel, what else was lowered in the last cold phase?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__766938_84467_65406.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__766938_84467_65406",
+      "passages": 3,
+      "question": "Where does the Merrimack River start in the state where James Cuno was born?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__369718_585703_369147",
+      "id": "mq.3hop1__369718_585703_369147.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__369718_585703_369147",
+      "passages": 3,
+      "question": "Which country contains Redstone in the birth city of the composer of Men with Brooms?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__31995_8583",
+      "id": "mq.3hop1__8148_24918_24939.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__8148_24918_24939",
+      "passages": 3,
+      "question": "On November 22, who met with the Russian leader that visited the country where the Surzhyk dialect is spoken, when the protests were taking place?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop1__38738_78276_68042",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__38738_78276_68042",
+      "passages": 3,
+      "question": "When did the political party that holds the majority in the political body that passed a bill giving regulators discretion to prohibit proprietary trades, gain control of the House?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__11698_67482",
+      "id": "mq.3hop1__558162_43572_372338",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__558162_43572_372338",
+      "passages": 3,
+      "question": "Where are the headquarters of the airline that owns the Roosevelt Hotel, in the city where Sunbow Entertainment is headquartered?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-4hop3__324979_836463_161616_77103",
+      "id": "mq.4hop3__324979_836463_161616_77103",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop3__324979_836463_161616_77103",
+      "passages": 4,
+      "question": "When did the birthplace of Ah Via Musicom's performer become the capital of the state Knowles is from?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__103871_20335_9331",
+      "id": "mq.3hop2__145209_20335_9331",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__145209_20335_9331",
+      "passages": 3,
+      "question": "What dissolved the privileges of the birth empire of Alexey Brodovitch, the kingdom acquiring some Thuringian territory or Habsburg Monarchy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop1__38738_73181_68042.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__38738_73181_68042",
+      "passages": 3,
+      "question": "When did the party that is the current majority in the political assembly that passed a bill giving regulators discretion to prohibit proprietary trades, gain control of the House?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__83970_685536_47686",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__83970_685536_47686",
+      "passages": 3,
+      "question": "Where do greyhound buses leave from in where the headquarters is located of who owns the hard rock hotel in las vegas?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__31995_8583",
+      "id": "mq.3hop1__103751_24918_24991",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__103751_24918_24991",
+      "passages": 3,
+      "question": "What went down after the Soviet President visiting the country of origin of Ethella Chupryk while the protests were taking place departed from the Kremlin?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__128945_47686",
+      "id": "mq.3hop1__389069_132457_47686",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__389069_132457_47686",
+      "passages": 3,
+      "question": "Where do greyhound buses depart from, in the city where the performer of Sleep Is the Enemy was formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__101984_42691_217606",
+      "id": "mq.3hop1__101984_42691_217606",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__101984_42691_217606",
+      "passages": 3,
+      "question": "What is the name of the body of water next to the island that Denmark and the country of residence for Moses Appaqaq fight over?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop2__11282_57233_56883",
+      "id": "mq.3hop2__57233_11282_56883",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__57233_11282_56883",
+      "passages": 3,
+      "question": "When was conscription introduced in country having Emus during the war setting The Things They Carried?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__17192_77606",
+      "id": "mq.3hop1__17192_78396_54865.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__17192_78396_54865",
+      "passages": 3,
+      "question": "When were the American colonies lost by the country that owned the region that secured southern Lebanon in 1978, before it achieved country status?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__766938_159891_78184",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__766938_159891_78184",
+      "passages": 3,
+      "question": "Who was the first governor of the state where Washington University in James Cuno's birth place is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__12039_11957",
+      "id": "mq.3hop2__43283_12039_93690",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop2__43283_12039_93690",
+      "passages": 3,
+      "question": "When did the baseball team from the city where most university graduates stay after acquiring a degree, go the league that wins the All Stars more frequently?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__305282_282081_10972",
+      "id": "mq.3hop1__398232_326948_10972",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__398232_326948_10972",
+      "passages": 3,
+      "question": "When did the place of birth of the performer of Mother-in-Law elect its first black Mayor?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.3hop1__106094_443779_52195",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__106094_443779_52195",
+      "passages": 3,
+      "question": "Who is the president of the newly declared independent country part of the Commission of Truth and Friendship with the country that made Arisan!??",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.4hop1__525129_315334_131926_13165.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__525129_315334_131926_13165",
+      "passages": 4,
+      "question": "What treaty ceded territory to the US extending west to body of water by the city where the Lots More Blues, Rags and Hollers performer was formed?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.4hop1__94201_642284_131926_89261.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__94201_642284_131926_89261",
+      "passages": 4,
+      "question": "Where does the body of water by the city where the Southeast Library designer died empty into the Gulf of Mexico?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__129721_40482",
+      "id": "mq.3hop1__131820_59747_90139.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__131820_59747_90139",
+      "passages": 3,
+      "question": "Which star of the Real Housewives show, set in the largest city by population in the state where WEKL is located, is married to an NFL player?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__127716_157828_239539",
+      "id": "mq.4hop1__118068_582428_157828_162309.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__118068_582428_157828_162309",
+      "passages": 4,
+      "question": "When did the country, whose co-official language was used by the director of Group Portrait with a Lady, first attend the Olympics as an independent team?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__142044_538202_84283",
+      "id": "mq.3hop1__66872_709625_84283.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__66872_709625_84283",
+      "passages": 3,
+      "question": "Who owns the record label of the Till I Can Gain Control Again songwriter?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__118182_124425",
+      "id": "mq.3hop1__387149_159891_90527",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__387149_159891_90527",
+      "passages": 3,
+      "question": "What is the average summer temperature in the state where the Washington University in the birthplace of Daryl Doran is located?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__103440_443779_52195",
+      "id": "mq.4hop1__93963_170667_443779_52195",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:4hop1__93963_170667_443779_52195",
+      "passages": 4,
+      "question": "Who is the president of the newly declared independent country, that established the Timor Leste Commission of Truth and Friendship, with the country containing the airport that includes Lion Air?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__160092_80144",
+      "id": "mq.3hop1__9285_5188_63702.cf",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__9285_5188_63702",
+      "passages": 3,
+      "question": "When did the country where the top-ranking Warsaw Pact operatives originated, despite its being headquartered in the nation known as the nobilities commonwealth, become allies with the US?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__106042_64399_52278",
+      "id": "mq.3hop1__106042_64399_52278",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__106042_64399_52278",
+      "passages": 3,
+      "question": "Who controlled the holy land where the brand of Christianity practiced in the country where Vasilopita is lasted up until the 7th century?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__11698_67482",
+      "id": "mq.3hop1__1652_43572_372338",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "train",
+      "origin": "musique:3hop1__1652_43572_372338",
+      "passages": 3,
+      "question": "The Roosevelt Hotel sharing a city with the United Nations is owned by an organization based where?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-3hop1__131783_131926_13165",
+      "id": "mq.3hop1__79039_131926_13165",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__79039_131926_13165",
+      "passages": 3,
+      "question": "What treaty ceded territory to the US extending west to the river next to the city that's the home of the Juicy Lucy?",
+      "source": "musique"
+    },
+    {
+      "group": "musique-2hop__46862_68042",
+      "id": "mq.3hop1__92991_78276_68042",
+      "licence": "CC-BY-SA-4.0",
+      "musique_file": "dev",
+      "origin": "musique:3hop1__92991_78276_68042",
+      "passages": 3,
+      "question": "When did the majority party in the body which determines the rules of the US House and US Senate gain control of the House?",
+      "source": "musique"
+    }
+  ],
+  "validation_sha256": "42a3adf3a85eb73d1ab40bcf328a2b7f87d154730f3ed9eeef1e23deb9c2266c",
+  "version": 1
+}

@@ -1,0 +1,16 @@
+# Replay the added MuSiQue training traces before they are exported.
+name = "musique-reasoning-render"
+kind = "finetune"
+seed = 47
+
+[render]
+dataset_run = "musique-reasoning"
+splits = ["train"]
+
+[retrieval]
+top_k = 16
+token_budget = 4096
+
+[planning]
+guided = true
+max_rounds = 7

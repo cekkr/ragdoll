@@ -1,0 +1,15 @@
+# Add unseen MuSiQue questions aimed at two measured mistakes: stopping at a middle link of a
+# long chain and taking the wrong value from the right passage (docs/DATASETS.md).
+name = "musique-reasoning"
+kind = "dataset"
+seed = 47
+
+[curate]
+base_run = "musique-clean"
+allowed_licences = ["Apache-2.0", "CC-BY-SA-4.0", "WordNet-3.0", "CC-BY-3.0"]
+
+[curate.reasoning]
+pool_run = "musique-reasoning-pool"
+pool_version = "33febc135ae08d56"
+chains = 800
+contrasts = 200

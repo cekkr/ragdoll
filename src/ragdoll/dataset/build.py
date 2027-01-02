@@ -37,7 +37,7 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.dataset import histories, synthetic, worlds
-from ragdoll.dataset.importers import ImportFailed, import_records
+from ragdoll.dataset.importers import ImportFailed, import_records, listed_questions
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest
 from ragdoll.dataset.questions import QuestionError, question_records
 from ragdoll.dataset.synthetic import assign_split, generate_records, kg_source_id
@@ -113,6 +113,11 @@ def collect(
         made, stats = import_records(spec)
         records += [_split(r, settings, seed, spec.splits) for r in made]
         sources.append({"kind": "import", "splits": list(spec.splits), **stats})
+    made_ids = {record.id for record in records}
+    for path in dict.fromkeys(spec.records for spec in settings.imports if spec.records):
+        missing = sorted(listed_questions(path).keys() - made_ids)
+        if missing:
+            raise ImportFailed(f"{path}: no import makes {len(missing)} records: {missing[:5]}")
     if settings.questions is not None:
         made, summary, kg = question_records(
             settings.questions, distractors=settings.distractors, seed=seed

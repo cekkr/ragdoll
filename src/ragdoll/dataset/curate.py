@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import random
 import re
@@ -63,6 +64,7 @@ from ragdoll.config import (
     ConfigError,
     CurateConfig,
     ExpandConfig,
+    ReasoningConfig,
     RunConfig,
     SelectConfig,
     WorldsConfig,
@@ -92,7 +94,7 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, write_json
 
 GENERATOR = "ragdoll.dataset.curate"
-GENERATOR_VERSION = "5"
+GENERATOR_VERSION = "6"
 #: Dataset names that may apply one synth batch (see the module docstring).
 SYNTH_MAX_USES = 2
 VALIDATION_FILE = "validation.json"
@@ -561,6 +563,165 @@ def passage_variants(
         )
 
 
+#: Hops with several right answers: MuSiQue names one, another passage often names a second.
+_MANY_ANSWERS = re.compile(r"\b(?:border|neighbou?r)", re.IGNORECASE)
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def _evidence(record: Record) -> list[str]:
+    """The text of each cited passage."""
+    return [_words(record.trace.graph.node(i).text) for i in record.citations]
+
+
+def _sound(record: Record) -> bool:
+    """Whether the reference answer is the one a careful reader of the passages gives.
+
+    A name or a number, short, written in the last passage as it stands, reached
+    without a hop that has several right answers.
+    """
+    if record.trace is None or len(record.answer_keys) != 1 or len(record.citations) < 2:
+        return False
+    (key,) = record.answer_keys
+    texts = [record.trace.graph.node(i).text for i in record.citations]
+    asked = [q.get("text", "") for r in record.trace.rounds for q in r.queries]
+    return (
+        len(key.split()) <= 6
+        and (key[0].isupper() or key[0].isdigit())
+        and not key.endswith(".")
+        and key in texts[-1]
+        and not any(_MANY_ANSWERS.search(text) for text in (record.question, *asked))
+    )
+
+
+def reasoning_patches(
+    records: Sequence[Record], config: ReasoningConfig, seed: int
+) -> tuple[list[Patch], dict[str, Any]]:
+    """Unseen MuSiQue questions aimed at two reasoning mistakes, as ``add`` patches.
+
+    ``chain``: the answer takes at least ``min_links`` passages (the model stops at a
+    middle link). ``contrast``: another question with a different answer ends in the same
+    passage (the model takes the wrong value from it). At most ``per_answer`` questions
+    end in the same single-hop question, so no answer can be learned by heart. Each question comes as its own
+    search trace and as the two views of :func:`passage_variants`: every passage among
+    competing ones, and the same without the last.
+
+    Nothing held out is touched: no question, group or cited passage of the base's
+    validation and test splits is used. The model's own mistakes do not pick questions,
+    because about half of them are faults of the reference answer.
+    """
+    pool = locate_dataset(config.pool_dir, config.pool_run)
+    manifest = load_manifest(pool)
+    path = split_path(pool, "train")
+    if manifest.get("dataset_version") != config.pool_version:
+        raise PatchError(f"{pool}: expected pool dataset version {config.pool_version}")
+    if not manifest.get("validation", {}).get("ok", False):
+        raise PatchError(f"{pool}: pool failed dataset validation")
+    if not path.is_file() or file_sha256(path) != manifest["files"]["train"]["sha256"]:
+        raise PatchError(f"{path}: missing pool split or SHA-256 mismatch")
+
+    def order(record: Record) -> str:
+        return hashlib.sha256(f"{seed}:reasoning:{record.id}".encode()).hexdigest()
+
+    used = {_words(record.question) for record in records}
+    held_groups = {record.group for record in records if record.split != "train"}
+    held_passages = {
+        text
+        for record in records
+        if record.split != "train" and record.trace and record.trace.pattern == "decomposed"
+        for text in _evidence(record)
+    }
+    views: dict[str, list[Record]] = {}
+    candidates = []
+    outcomes: Counter[str] = Counter()
+    for record in sorted(read_records(path), key=order):
+        if diversity_key(record) is None or _words(record.question) in used:
+            outcomes["seen_or_not_musique"] += 1
+        elif record.group in held_groups or held_passages.intersection(_evidence(record)):
+            outcomes["held_out"] += 1
+        elif not _sound(record):
+            outcomes["unsound"] += 1
+        else:
+            views[record.id] = list(passage_variants(record, seed, config.distractors))
+            if views[record.id]:
+                candidates.append(record)
+            else:
+                outcomes["no_views"] += 1
+    outcomes["candidates"] = len(candidates)
+
+    chosen: list[tuple[str, Record]] = []
+
+    endings: Counter[str] = Counter()
+
+    def take(kind: str, record: Record) -> bool:
+        question = _words(record.question)
+        # MuSiQue ids list the single-hop questions: many chains end in the same one.
+        ending = record.id.removesuffix(".cf").rsplit("_", 1)[-1]
+        # The plain and the invented-name twin share their question.
+        if question in used or endings[ending] >= config.per_answer:
+            return False
+        used.add(question)
+        endings[ending] += 1
+        chosen.append((kind, record))
+        return True
+
+    # The source passage, so that invented names do not split a contrast set.
+    sets: dict[str, dict[str, list[Record]]] = {}
+    for record in candidates:
+        if not record.provenance.params.get("substitutions"):
+            answers = sets.setdefault(_evidence(record)[-1], {})
+            answers.setdefault(_words(record.answer_keys[0]), []).append(record)
+    contrasts = 0
+    for _, answers in sorted(sets.items()):
+        if len(answers) < 2:
+            continue
+        for rank in range(config.per_answer):
+            rows = [group[rank] for group in answers.values() if rank < len(group)]
+            # Only rounds that still set two answers against each other.
+            if len(rows) < 2 or contrasts + len(rows) > config.contrasts:
+                break
+            contrasts += sum(take("contrast", record) for record in rows)
+    chains = 0
+    long = [r for r in candidates if len(r.citations) >= config.min_links]
+    for record in sorted(long, key=lambda r: -len(r.citations)):  # the longest are rarest
+        if chains < config.chains:
+            chains += take("chain", record)
+
+    patches = []
+    for kind, parent in chosen:
+        for record in (parent, *views[parent.id]):
+            params = dict(record.provenance.params, mistake=kind)
+            row = dataclasses.replace(
+                record, provenance=dataclasses.replace(record.provenance, params=params)
+            )
+            patches.append(
+                Patch(
+                    "[curate.reasoning]",
+                    len(patches) + 1,
+                    {
+                        "format": PATCH_FORMAT_VERSION,
+                        "patch": f"reasoning-add.{record.id}",
+                        "op": "add",
+                        "author": GENERATOR,
+                        "reason": f"Train a measured MuSiQue reasoning mistake ({kind}).",
+                        "record": row.to_dict(),
+                    },
+                )
+            )
+    if not patches:
+        raise PatchError(f"{pool}: no unseen MuSiQue question fits [curate.reasoning]")
+    return patches, {
+        "pool_version": config.pool_version,
+        "pool_train_sha256": manifest["files"]["train"]["sha256"],
+        "outcomes": dict(sorted(outcomes.items())),
+        "questions": dict(Counter(kind for kind, _ in chosen)),
+        "links": dict(sorted(Counter(str(len(r.citations)) for _, r in chosen).items())),
+        "invented_names": sum(1 for _, r in chosen if r.provenance.params.get("substitutions")),
+    }
+
+
 def curate(config: RunConfig) -> tuple[Path, bool]:
     """Apply ``[curate]`` patches; returns (new dataset dir, all applied and valid)."""
     if config.curate is None:
@@ -626,6 +787,9 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
     expansion = None
     if settings.expand is not None:
         patches, expansion = expand_patches(records, settings.expand, config.seed)
+    reasoning = None
+    if settings.reasoning is not None:
+        patches, reasoning = reasoning_patches(records, settings.reasoning, config.seed)
     parts = []
     grown = records
     for part in settings.parts:  # each part sees the records the earlier ones added
@@ -664,6 +828,7 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             **({"select": selection} if selection is not None else {}),
             **({"expand": expansion} if expansion is not None else {}),
             **({"parts": parts} if parts else {}),
+            **({"reasoning": reasoning} if reasoning is not None else {}),
         },
     ]
     if synth is not None:
