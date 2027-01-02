@@ -181,7 +181,7 @@ def load_sft(
                 if answer is not None and (
                     split != "train"
                     or row.get("kind") != "answer"
-                    or row.get("source") != "musique"
+                    or str(row.get("source")).partition(":")[0] != "musique"
                     or type(answer) is not int
                     or not 0 <= answer < len(row["completion_ids"]) - 1
                 ):

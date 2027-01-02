@@ -4,6 +4,8 @@ import json
 from collections import Counter
 from dataclasses import replace
 
+import pytest
+
 from ragdoll import paths
 from ragdoll.config import RetrievalConfig, SftConfig, run_config_from_dict
 from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, build_messages, cite
@@ -462,7 +464,7 @@ def test_fit_retrieved_answers_keeps_citations_and_replay(monkeypatch, tmp_path)
 
 
 def test_passage_answer_emphasizes_extraction_only_in_train(monkeypatch, tmp_path):
-    from ragdoll.finetune.train import load_sft
+    from ragdoll.finetune.train import TrainError, load_sft
 
     monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
     base = build_dataset(tmp_path)
@@ -480,6 +482,19 @@ def test_passage_answer_emphasizes_extraction_only_in_train(monkeypatch, tmp_pat
             sft.passage_answer_index(replace(r, split="validation"), ids, CharTokenizer()) is None
         )
     assert all(e.passage_answer_index is None for e in splits.get("validation", []))
+
+    # Aimed questions keep their own source name and the emphasis. Other sources are refused.
+    path = run / "sft-train.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    row = next(r for r in rows if "passage_answer_index" in r)
+    row["source"] = "musique:reasoning"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    _, splits = load_sft(run)
+    assert any(e.source == row["source"] and e.passage_answer_index for e in splits["train"])
+    row["source"] = "synth"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with pytest.raises(TrainError, match="invalid passage_answer_index"):
+        load_sft(run)
 
 
 def test_lesson_review_pair_uses_inference_prompt_only_for_train(tmp_path):
