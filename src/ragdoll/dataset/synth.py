@@ -121,11 +121,11 @@ from ragdoll.records import (
 from ragdoll.runs import create_run_dir, latest_run, model_state, write_json
 
 GENERATOR = "ragdoll.dataset.synth"
-GENERATOR_VERSION = "4"
+GENERATOR_VERSION = "5"
 #: Version of the two teacher prompts (question, answer).
 SYNTH_PROMPT_VERSION = f"3+references{reasoning.REFERENCES_VERSION}"
 #: Version of the question and answer checks.
-SYNTH_CHECKS_VERSION = "3"
+SYNTH_CHECKS_VERSION = "4"
 PATCHES_FILE = "patches.jsonl"
 RESULTS_FILE = "results.jsonl"
 REPORT_FILE = "synth.json"
@@ -225,6 +225,23 @@ _PREDICATE_SYNONYMS = {
     "director": ("direct", "lead", "head", "run"),
     "governor": ("govern",),
 }
+#: Relations that hold both ways: "the spouse of X" is right from either end.
+_SYMMETRIC = frozenset(
+    {
+        *("spouse", "sibling", "partner", "unmarried partner", "relative", "different from"),
+        *("shares border with", "diplomatic relation", "twinned administrative body"),
+    }
+)
+#: Active and passive verbs of role predicates: the object does it to the subject.
+_ROLE_VERBS = {
+    "employer": ("employs|employed", "employed"),
+    "director": ("directs|directed", "directed"),
+    "governor": ("governs|governed", "governed"),
+    "maker": ("makes|made|manufactures|manufactured|produces|produced", "made|manufactured"),
+    "designer": ("designs|designed", "designed"),
+}
+#: A predicate with one of these is no noun ("located in the …"): "… of X" does not turn it.
+_PREPOSITIONS = frozenset(["in", "at", "by", "from", "after", "with", "on", "to", "for"])
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 _WORD_RE = re.compile(r"[a-z0-9]+")
 
@@ -820,6 +837,55 @@ def asks_for(question: str, predicate: str) -> bool:
     return not any(len(w) >= 4 for w in _WORD_RE.findall(predicate.lower()))
 
 
+def _directed(predicate: str) -> bool:
+    return predicate not in _SYMMETRIC and not (
+        _PREPOSITIONS & set(predicate.split()) or predicate.endswith(" of")
+    )
+
+
+def asks_reversed(text: str, predicate: str, others: Sequence[str] = ()) -> bool:
+    """Whether ``text`` asks for the ``predicate`` of something whose subject is unknown.
+
+    For a link followed from its object: "the employer of X" and "who employs X" ask for
+    X's employer, but the step looks for the one whose employer is X. ``others`` are the
+    chain's predicates: "the source region of" does not ask for a "region".
+    """
+    if not _directed(predicate):
+        return False
+    for other in others:
+        if predicate in other and predicate != other:
+            text = re.sub(rf"\b{re.escape(other)}\b", "", text, flags=re.IGNORECASE)
+    noun = re.escape(predicate)
+    # "the series that X is a derivative work of" is the right way round.
+    dangling = r"(?!\s*(?:\?|$|(?:have|has|had|is|was|did|does)\b))"
+    patterns = [rf"\b{noun} of\b{dangling}", rf"['’]s? {noun}\b"]
+    if predicate in _ROLE_VERBS:
+        patterns.append(rf"\b(?:who|that|which) (?:{_ROLE_VERBS[predicate][0]})\b(?! by\b)")
+    return any(re.search(p, text, re.IGNORECASE) for p in patterns)
+
+
+def states_reversed(clause: str, predicate: str, subject: str, obj: str) -> bool:
+    """Whether ``clause`` states the fact ``subject | predicate | obj`` the wrong way round."""
+    if not _directed(predicate) or subject == obj:
+        return False
+    # Longer name first: one endpoint can be part of the other's name.
+    marks = {subject: "\x01", obj: "\x02"}
+    for name in sorted(marks, key=len, reverse=True):
+        clause = re.sub(re.escape(name), marks[name], clause, flags=re.IGNORECASE)
+    noun, the = re.escape(predicate), r"(?:the |an? )?"
+    patterns = [
+        rf"\x01 (?:is|was) {the}{noun} of {the}\x02",
+        rf"\b{noun} of {the}\x02 (?:is|was) {the}\x01",
+        rf"\x02['’]s? {noun} (?:is|was) {the}\x01",
+        rf"\x02 (?:has|had) {the}\x01 as (?:its|their|his|her|the) {noun}\b",
+    ]
+    if predicate in _ROLE_VERBS:
+        active, passive = _ROLE_VERBS[predicate]
+        patterns.append(rf"\x01 (?:{active}) {the}\x02")
+        patterns.append(rf"\x02 (?:is|was) (?:{passive}) by {the}\x01")
+    return any(re.search(p, clause, re.IGNORECASE) for p in patterns)
+
+
 def check_question(
     kg: KnowledgeGraph,
     chain: Chain,
@@ -868,6 +934,21 @@ def check_question(
         problems.append(f"names or numbers not in the facts: {extra}")
     if not asks_for(question, chain.answer.predicate):
         problems.append(f"does not ask for the {chain.answer.predicate}")
+    asked = [f.predicate for f in chain.facts]
+    forward = {
+        f.predicate
+        for f, d in zip(chain.facts, (*chain.directions, "subject"), strict=True)
+        if d == "subject"
+    }
+    for n, (fact, direction) in enumerate(zip(chain.facts, chain.directions, strict=False), 1):
+        if direction == "subject":
+            continue
+        # A predicate followed both ways may be named as "the … of" for its forward link.
+        if fact.predicate not in forward and asks_reversed(question, fact.predicate, asked):
+            problems.append(f"turns {fact.predicate!r} around")
+        # Only guided traces train on the sub-questions.
+        if guided and len(steps) >= n and asks_reversed(steps[n - 1], fact.predicate, asked):
+            problems.append(f"step {n} turns {fact.predicate!r} around")
     if guided and not problems:
         protected = [*answers, *(name for name in hidden if not _contains(start, name))]
         for n, (step, fact) in enumerate(zip(steps, chain.facts, strict=True), 1):
@@ -913,6 +994,10 @@ def check_answer(kg: KnowledgeGraph, chain: Chain, question: str, text: str) -> 
             for endpoint in (kg.entity(fact.subject).name, target)
         ):
             problems.append(f"missing endpoint before [{fact.id}]")
+        elif fact.object is not None and states_reversed(
+            clause, fact.predicate, kg.entity(fact.subject).name, target
+        ):
+            problems.append(f"turns {fact.predicate!r} around before [{fact.id}]")
     if order and order != [f.id for f in chain.facts]:
         problems.append("citations not in the chain's order")
     return [p for p in problems if p != "unchanged"]
@@ -1429,7 +1514,8 @@ class Synthesizer:
                 params["real_answer"] = list(variant.real_answer)
             records.append(
                 Record(
-                    id=f"sy.{episode.id}.{variant.name}.{self.numbers[episode.id]:02d}",
+                    # Episode numbers start again in every batch, the seed tells batches apart.
+                    id=f"sy.s{self.seed}.{episode.id}.{variant.name}.{self.numbers[episode.id]:02d}",
                     task_type="query_trace",
                     split=self.split(episode),
                     group=episode.group,

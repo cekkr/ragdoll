@@ -132,7 +132,8 @@ or answer. For fictional worlds, the generator can rebuild a rejected
 question from the link directions and entity types. An explicit teacher
 skip still stands. The answer check requires the subject and value or
 named object in the text preceding each citation, in chain order. These
-are lexical checks. Review the direction and meaning before release.
+are lexical checks. They know common wordings of a link turned around, not
+every one. Review the direction and meaning before release.
 
 At serving time, try `--set retrieval.hops=5 --set retrieval.focus=true`.
 The engine first tries to resolve a named start and a sequence of
@@ -454,7 +455,9 @@ The teacher replies with one JSON object:
    lets the model skip a hop, and the trace would then teach a shortcut.
 3. **Backward hops are said the other way round.** For `Velmar Reach | capital | Brisk Harbour`
    followed from Brisk Harbour, write "the region whose capital is Brisk Harbour", not
-   "the capital of Brisk Harbour" (reference `inverse-hop`).
+   "the capital of Brisk Harbour" (reference `inverse-hop`). `synth.asks_reversed`
+   refuses the second form, and "who employs X" for someone whose employer is X.
+   Relations that hold both ways, such as *spouse*, are free.
 4. **Ask for the attribute of the value fact.** Say it in plain words ("founded" for
    *founding year*, "how long" for *length*). `synth.asks_for` accepts the predicate's
    word stems and the synonyms in `_PREDICATE_SYNONYMS`.
@@ -505,7 +508,9 @@ The teacher writes the answer of the plain variant. References: `forward-two-hop
 - Use only the names and values of the facts, written exactly as the facts write them
   ("312 metre", not "312 m").
 - `synth.check_answer` refuses an answer that has other citations, has citations out
-  of order, lacks the answer key, or has unsupported names or numbers. It uses
+  of order, lacks the answer key, has unsupported names or numbers, or states a fact
+  the wrong way round (`synth.states_reversed`: "Ardun Arne employs the Valcorpel
+  Collective" for `Ardun Arne | employer | Valcorpel Collective`). It uses
   `teacher.check_answer`. After `attempts` refused replies, a template answer is used
   (`answer_writer: template` in provenance).
 
@@ -535,6 +540,10 @@ the model knows it. Entities of the evaluation release's test split are excluded
 (`[synth] exclude_dir`/`exclude_run`), and the synth run's own test split is a held-out
 ignorance probe.
 
+Record ids are `sy.s<seed>.<episode>.<variant>.<n>`. Episode numbers start at zero in
+every batch, so give each batch its own seed. Batches written before generator
+version 5 have no seed in their ids, and two of them can clash.
+
 ## 7. Checks and outcomes
 
 Each chain writes one line to `results.jsonl`, with every teacher reply and the
@@ -548,6 +557,10 @@ problems found in it. Its `outcome` is one of:
 | `skipped_note`, `skipped_missing_link` | the guided note exceeds its limits or its supporting link is unavailable |
 | `teacher_skipped` | the teacher replied `{"skip": true}` |
 | `question_rejected` | no reply passed the question checks of §3 |
+
+On 2027-01-02 the direction checks were run on two batches written without them.
+They flagged 2 of 742 guided chains and 24 of 1,166 older-format chains, including all 23
+questions that a review had found.
 
 Read the rejected replies before changing a check. A check loosened to accept more
 replies also accepts the leaks it was there to catch.

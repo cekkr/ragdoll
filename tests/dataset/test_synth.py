@@ -134,6 +134,90 @@ def test_question_checks():
     assert synth.parse_reply("no json") is None
 
 
+@pytest.mark.parametrize(
+    "text,predicate,others,turned",
+    [
+        ("What is the birth year of the person who employs Rosdra Works?", "employer", (), True),
+        ("What does the employer of the Ostgormo Guild make?", "employer", (), True),
+        ("Where is Ostgormo Guild's employer from?", "employer", (), True),
+        ("What is the birth year of the person whose employer is Rosdra Works?", "employer", (), 0),
+        ("What is the birth year of the person that Rosdra Works employs?", "employer", (), 0),
+        ("What is the area of the region whose capital is Pelxan?", "capital", (), 0),
+        ("Find the source region of Cormar River.", "region", ("source region",), 0),
+        (
+            "When was the series that Frasier is a derivative work of made?",
+            "derivative work",
+            (),
+            1,
+        ),
+        ("How long is the series that Frasier is a derivative work of?", "derivative work", (), 0),
+        ("When was the spouse of Amy Irving born?", "spouse", (), 0),
+        ("What is in the city located in the region of Illinois?", "located in the region", (), 0),
+    ],
+)
+def test_reversed_questions(text, predicate, others, turned):
+    assert synth.asks_reversed(text, predicate, others) is bool(turned)
+
+
+@pytest.mark.parametrize(
+    "clause,turned",
+    [
+        ("Norist Sumar employs Rosdra Works", True),
+        ("Rosdra Works is employed by Norist Sumar", True),
+        ("Norist Sumar is the employer of the Rosdra Works", True),
+        ("The employer of Rosdra Works is Norist Sumar", True),
+        ("Norist Sumar is employed by Rosdra Works", False),
+        ("Rosdra Works employs Norist Sumar", False),
+        ("The employer of Norist Sumar is Rosdra Works", False),
+        ("Norist Sumar has Rosdra Works as their employer", False),
+    ],
+)
+def test_reversed_statements(clause, turned):
+    assert synth.states_reversed(clause, "employer", "Norist Sumar", "Rosdra Works") is turned
+
+
+def test_reversed_statement_reads_nested_names():
+    campus, university = "Indiana University Bloomington", "Indiana University"
+    right = f"The parent organization of {campus} is {university}"
+    assert not synth.states_reversed(right, "parent organization", campus, university)
+    wrong = f"The parent organization of {university} is {campus}"
+    assert synth.states_reversed(wrong, "parent organization", campus, university)
+
+
+def test_checks_refuse_a_turned_link():
+    kg, chain = synth.reference_chain(synth.reasoning.reference("inverse-hop"))
+    ref = synth.reasoning.reference("inverse-hop")
+    value = str(chain.answer.value)
+    assert synth.check_question(kg, chain, ref.reply(), [value])[2] == []
+    start, link = kg.entity(chain.start).name, chain.facts[0]
+    asked = chain.answer.predicate
+    turned = {**ref.reply(), "question": f"What is the {asked} of the {link.predicate} of {start}?"}
+    problem = f"turns {link.predicate!r} around"
+    assert synth.check_question(kg, chain, turned, [value])[2] == [problem]
+    subject = kg.entity(link.subject).name
+    rest = ref.answer.split(f"[{link.id}]", 1)[1]
+    answer = f"{subject} is the {link.predicate} of {start} [{link.id}]{rest}"
+    assert f"{problem} before [{link.id}]" in synth.check_answer(kg, chain, ref.question, answer)
+    # Sub-questions matter where they are trained on, in the notes of guided traces.
+    steps = [f"What is the {link.predicate} of {start}?", *ref.reply()["steps"][1:]]
+    reply = {**ref.reply(), "steps": steps}
+    assert synth.check_question(kg, chain, reply, [value])[2] == []
+    assert f"step 1 {problem}" in synth.check_question(kg, chain, reply, [value], guided=True)[2]
+
+
+def test_batches_with_different_seeds_share_no_record_ids():
+    made = {}
+    for seed in (3, 4):
+        cfg = config(sources=["worlds", "kqapro"], kqapro_kb=str(KB), kqapro_episodes=8)
+        cfg = synth.dataclasses.replace(cfg, seed=seed)
+        records, _ = synth.synthesize(cfg, standin, "stand-in", lambda result: None)
+        made[seed] = {r.id for r in records}
+        assert made[seed] and all(i.startswith(f"sy.s{seed}.") for i in made[seed])
+    episodes = [{i.split(".", 2)[2] for i in ids} for ids in made.values()]
+    # The same episode numbers come back, which used to give the same ids.
+    assert episodes[0] & episodes[1] and not made[3] & made[4]
+
+
 def test_answer_checks():
     world = build_world(90003, WorldsConfig(count=1), seed=3)
     chain = synth.find_chain(world.kg, random.Random(3), 2)
