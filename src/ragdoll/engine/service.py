@@ -93,6 +93,8 @@ class ServedAnswer:
         }
         if result.evidence is not None:
             data["evidence"] = result.evidence
+        if result.lesson_review is not None:
+            data["lesson_review"] = result.lesson_review
         if result.pitfalls is not None:
             data["pitfalls"] = {k: v for k, v in result.pitfalls.items() if trace or k != "drafts"}
         if trace:
@@ -268,6 +270,7 @@ def open_service(
             config.grounding,
             config.pitfalls,
             catalogue,
+            review_lessons=bool(config.engine.lesson_graphs),
         )
         service = EngineService(
             engine,

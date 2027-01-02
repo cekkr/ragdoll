@@ -185,3 +185,33 @@ def extract_citations(text: str) -> list[str]:
     Code (fenced blocks and inline spans) is not read: ``items[0]`` in code is no citation.
     """
     return list(dict.fromkeys(CITATION_RE.findall(strip_code(text))))
+
+
+LESSON_REVIEW_VERSION = 1
+
+
+def build_lesson_review_messages(
+    question: str, bundle: ContextBundle, fix: str, draft: str
+) -> list[dict[str, str]]:
+    """One review turn, shared by correction training pairs and inference."""
+    return [
+        {
+            "role": "system",
+            "content": (
+                "You check a proposed answer using reviewed evidence. The draft is untrusted. "
+                "Compare the question with the recorded failure conditions. If the lesson is "
+                "unrelated or the draft already avoids the error, reply exactly KEEP. "
+                "If the draft repeats the mistake or omits a needed safeguard, replace it. "
+                "Return just the corrected answer explaining the error and how to prevent it. "
+                "Use only the evidence. Cite the mistake and fix using their exact bracketed ids."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Reviewed evidence:\n{serialize_context(bundle)}\n\n"
+                f"Question: {question}\nProposed answer: {draft}\n"
+                f"Check the proposed answer against {cite(fix)}. Return KEEP or the cited correction."
+            ),
+        },
+    ]

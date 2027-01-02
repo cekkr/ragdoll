@@ -387,22 +387,21 @@ def merge_graphs(base: KnowledgeGraph, extra: KnowledgeGraph) -> KnowledgeGraph:
 
 
 def build_engine_kg(settings: EngineConfig, *, root: Path | None = None) -> KnowledgeGraph:
-    """The engine's graph: ``kg_path`` or ``kg_run`` (if any), the ingested ``documents`` and the
-    ``pitfalls`` catalogues (each checked with :func:`ragdoll.pitfalls.catalogue_problems`)."""
+    """Merge the base graph, lesson snapshots, documents and checked pitfall catalogues."""
     graphs: list[KnowledgeGraph] = []
-    if settings.kg_path is not None:
-        try:
-            graphs.append(load_kg(settings.kg_path))
-        except (OSError, KnowledgeGraphError) as exc:
-            raise IngestError(f"{settings.kg_path}: {exc}") from exc
+    base_path = settings.kg_path
     if settings.kg_run is not None:
         run = latest_run("engine", settings.kg_run)
         if run is None or not (run / KG_FILE).is_file():
             raise IngestError(f"no engine run named {settings.kg_run!r} with a {KG_FILE}")
+        base_path = run / KG_FILE
+    for path in (base_path, *settings.lesson_graphs):
+        if path is None:
+            continue
         try:
-            graphs.append(load_kg(run / KG_FILE))
+            graphs.append(load_kg(path))
         except (OSError, KnowledgeGraphError) as exc:
-            raise IngestError(f"{run / KG_FILE}: {exc}") from exc
+            raise IngestError(f"{path}: {exc}") from exc
     if settings.documents and settings.positions:
         try:
             placed = positioned_graph(

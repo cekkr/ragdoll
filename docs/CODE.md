@@ -2,6 +2,100 @@
 
 ragdoll follows the same split for programming as for facts. The weights learn how to look up a task and write code. The graph holds what a task needs and which classic mistakes to avoid: the function's signature, example calls and a catalogue of known mistakes ("pitfalls"). A mistake found in production becomes a pitfall in the catalogue. Every engine started on that catalogue then retrieves the pitfall and can intercept it in its own answers, without retraining.
 
+## Remembering corrections and Python examples
+
+A reviewed lesson can change what the next engine session retrieves without changing model weights. For example, a failed import might teach a recovery rule and also contain a useful Python expression. The correction and expression get independent IDs, so the model can cite either one. The graph is usable immediately. The optional training traces teach the planner how to look up similar lessons.
+
+### Review a failure
+
+Start with a handwritten JSON line, or draft candidates from ordinary request logs. Run these commands from the repository root with the virtual environment active.
+
+```bash
+python -m ragdoll.dataset.requests runs/engine/SESSION --reason pitfall \
+  --kg examples/pitfalls/python-pitfalls.json --lesson-drafts runs/drafts.jsonl \
+  --out runs/worklist.jsonl
+```
+
+Use the catalogue or engine graph that served the request. With a matching pitfall, the draft includes the catalogue mistake and fix, and any fenced Python from the revised answer. Without a catalogue match, review the failed answer and supply the fix. Omit `--reason pitfall` to include other flagged failures. Redacted learning sessions are skipped. The worklist uses the first flagged request per normalized question.
+
+Treat drafts as private. Discard incorrect revisions, remove personal data and secrets, and verify the source, licence, and permission to use the material for training. Never use held-out questions or evaluation failures. Save approved lines in `runs/reviewed.jsonl`. A draft starts with `reviewed=false` and an empty licence, both of which block synthesis. This example is fictional.
+
+```json
+{"id":"batch","split":"train","reviewed":true,"topic":"Zimra batch imports","source":"Fictional example v1","licence":"Apache-2.0","trigger":"A Zimra batch import stopped after a timeout.","wrong_answer":"Restart the entire Zimra batch from the first row.","mistake":"Restarting the entire batch duplicates rows.","fix":"Resume from the amber checkpoint using the last confirmed row.","python":"with open(path) as stream:\n    rows = [line.strip() for line in stream]"}
+```
+
+Keep all seven metadata fields through `trigger`. Include a `mistake` and `fix` pair, a `python` snippet, or both. Use a unique ID of up to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit. Keep prose on one line per field, at most 500 characters. Wrap inline code such as `items[0]` in backticks to distinguish it from a citation.
+
+### Build and load the graph
+
+Save this as `runs/review.toml`. Paths resolve relative to the TOML file.
+
+```toml
+name = "review"
+kind = "teacher"
+
+[synth]
+sources = ["lessons"]
+lesson_path = "reviewed.jsonl"
+
+[planning]
+guided = true
+```
+
+Run `python -m ragdoll.dataset.synth runs/review.toml`. This mode needs no teacher or model weights. It accepts reviewed train rows only. The optional `limit` counts input rows. World generation, chain variants and split fractions do not apply. Each piece produces a trace starting with the trigger, querying the visible entity with `about`, then citing its mistake and fix or rule and example. All pieces share the input's leakage group and source. The run writes the normal dataset and curation patches, plus `kg.json` after validation.
+
+Save the following as `runs/recall.toml`, replacing `RUN` with the printed teacher run directory name.
+
+```toml
+name = "recall"
+kind = "engine"
+
+[engine]
+lesson_graphs = ["teacher/RUN/kg.json"]
+store = "cheetah"
+cheetah_database = "review_demo"
+```
+
+```bash
+python -m ragdoll.engine.answer runs/recall.toml "How should I recover a Zimra batch import after a timeout?"
+python -m ragdoll.engine.answer runs/recall.toml "Show the list comprehension used by Zimra batch imports, with a citation."
+```
+
+The default private server loads a fresh copy from the graph file. For reuse across sessions set `cheetah_port` to an existing server's port. **Reserve a database exclusively for this engine.** A changed graph resets that database and reloads the complete configured graph. Retain the graph files. To add lessons, list multiple disjoint graphs alongside the existing KG, or rebuild the reviewed file and replace the old path. Restart the engine. Duplicate IDs fail ingestion. These lessons participate in normal retrieval. Automatic code interception still requires a validated pitfall catalogue.
+
+Python parsing never executes the snippet. It extracts the first example of up to 800 characters for each recognized construct, including nested comprehensions, generators, iteration, context managers, exception handling, await, pattern matching and lambdas. It also indexes short undecorated top-level functions and classes by name, using the first docstring line when available. Other short snippets stay together. Input is capped at 32,000 characters. Examples can depend on surrounding names. Reviewers remain responsible for correctness. This method recognizes syntax and preserves supplied knowledge. It cannot infer arbitrary algorithm semantics.
+
+### When the model checks its own answer
+
+Setting `engine.lesson_graphs` enables an extra check on ordinary graph answers. The engine considers up to four corrections from visible items and the first 24 ranked hits. It fetches their triggers, mistakes and fixes with one bounded `get` query, respecting planner discards. A unique best trigger must match at least two distinct content words and 40% of its terms, or match the question exactly. Write a short trigger with distinctive words for the failure conditions. This lexical heuristic may miss paraphrases or match an unrelated question.
+
+Before drafting, the engine adds the matched evidence only when it fits alongside all existing context. The same local model then compares the draft with the recorded failure and prevention step. It can keep the draft, refuse, or replace it with a correction citing both the mistake and fix. A malformed revision, a truncated revision or an unknown citation yields the standard refusal. If the review prompt would exceed the available budget the draft stands. A citation check alone cannot establish correctness.
+
+The API and request log include `lesson_review` with the selected fix, prompt version and outcome when a review is attempted. Review adds at most one generation. Pitfall interception and strict grounding still run afterwards. Private evidence decisions bypass this path. No inference call approves new knowledge.
+
+### Exporting fine-tuning examples
+
+Guided synthesis produces three views per piece. In the first, the planner looks up the mistake or rule, follows its newly visible link to the fix or example, and stops. A second view starts with complete support and teaches an immediate stop. A third removes the final fact from the trace graph. Its first two decisions match the positive example until the lookup fails, then it teaches a refusal. Only the complete graph is served. Legacy planning keeps one lookup per piece.
+
+For a reviewed correction, optionally include a short `wrong_answer` containing the actual failed draft. It stays in training provenance and never becomes a serving fact. With `lesson_reviews = true`, SFT renders two more train steps using the inference review prompt. The model learns to correct that draft and to return `KEEP` for the supported answer. The failure description alone does not count as a wrong answer.
+
+Save this as `runs/review-sft.toml`, substitute the same directory name, and run `python -m ragdoll.finetune.sft runs/review-sft.toml`.
+
+```toml
+name = "review-sft"
+kind = "finetune"
+
+[sft]
+dataset_dir = "teacher/RUN"
+splits = ["train"]
+deduplicate_train = true
+lesson_reviews = true
+```
+
+This exports tokens. For training with validation, mix the train patches into a dataset with independent held-out groups and use the [fine-tuning runbook](FINETUNE.md). Keep the lesson source graph out of held-out tasks that would expose the answers.
+
+In a local smoke check on 2027-01-02, the reference GGUF (repository commit `3885219b6810b007914f3a7950a8d1b469d598a5`) retrieved the amber checkpoint instruction and duplicate-row warning with separate citations. The second answer reproduced the list comprehension and cited `lesson-batch.list-comprehension.example`. In a separate check with two supplied drafts, the model corrected a restart instruction and kept the correct recovery step. The example exported nine records and 26 deduplicated training steps including two review decisions. These checks cover one fictional case without a comparative evaluation.
+
 ## Pieces
 
 | Piece | Owner | What it does |

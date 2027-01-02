@@ -479,6 +479,7 @@ SOURCE_PREFIXES = {
     "mq.": "musique",
     "kq.": "kqapro",
     "sy.": "synth",
+    "ls.": "lessons",
     "wn-": "wordnet",
     "oc.": "code",
 }

@@ -27,6 +27,9 @@ Exit criteria: a fresh clone reaches a working environment and a local smoke-tes
 
 ## Phase 1 — Data model and dataset pipeline (`ragdoll.dataset`)
 
+- [x] [Reviewed lesson synthesis](docs/CODE.md#remembering-corrections-and-python-examples) from request failures and Python snippets, with cited graph lookups and Cheetah reuse.
+- [ ] Measure correction recall and repeat errors on fresh paraphrases with and without lesson retrieval. Check unrelated questions for false matches before expanding the syntax categories.
+
 - [x] Guided synthesis at depths 1–5 with checks for missing relations and citation endpoints. [WordNet training traces and retrieval](docs/REASONING.md#wordnet-and-learned-words) for English, Spanish and Italian.
 - [x] [Guided planning](docs/REASONING.md#guided-planning-and-evidence-selection) with per-round retrieval notes, inverse exploration, request-local discards and bounded follow-up after an empty result. Replay and export use each trace's format.
 - [ ] Train a mixed candidate with guided traces. Compare it with the matched control and published model with fallback enabled. Track lost reference citations, context recall, answer correctness, refusals, repeated queries and latency. Include independently worded inverse questions and evidence that conflicts or becomes useful later.
@@ -196,6 +199,7 @@ Status: exit criteria met on the toy data (2026-12-09): `python -m ragdoll.engin
 
 Record decisions here as they are made (date, decision, reason), and reflect them in `AGENTS.md`.
 
+- 2027-01-02 — Keep reviewed lessons in versioned graph snapshots. Request logs supply private drafts only. The engine can reload corrections and Python examples without weight updates. Guided traces teach two lookups, immediate answers and missing evidence. Live review and optional SFT keep/correct pairs share a versioned prompt. Keep failed drafts out of the serving graph.
 - 2026-12-30 — Use a fixed validation draw for checkpoint choice. The optional mixed-format diagnostic uses only each trace's protocol and leaves the round limit fixed. Keep it separate from deployment with a single configured protocol. Use step zero for feedback patience and retain the starting adapter when the paired score ties.
 - 2026-12-30 — Track the readiness panel's questions and source attribution in `examples/validation`. Resolve graphs, expected answers and citations from the pinned local validation snapshot. Keep the panel out of training and prompt tuning.
 - 2026-12-29 — Keep the visible path shortcut opt-in and out of training replay. It can save a planning call or preserve a chain that the model would discard. A unique visible path cannot establish graph-wide uniqueness. Keep query and stop targets in SFT so learned decisions remain measurable.

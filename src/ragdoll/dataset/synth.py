@@ -84,7 +84,7 @@ from ragdoll.config import (
     load_run_config,
 )
 from ragdoll.context import NOT_IN_CONTEXT, ContextBundle, cite
-from ragdoll.dataset import kqapro, reasoning, teacher, worlds
+from ragdoll.dataset import kqapro, lessons, reasoning, teacher, worlds
 from ragdoll.dataset.importers import ImportFailed
 from ragdoll.dataset.manifest import MANIFEST_FILE, build_manifest
 from ragdoll.dataset.synthetic import assign_split
@@ -99,6 +99,7 @@ from ragdoll.knowledge import (
     KnowledgeGraph,
     KnowledgeGraphError,
     Source,
+    save_kg,
 )
 from ragdoll.planning import (
     LEGACY_PLANNING_FORMAT,
@@ -1496,11 +1497,35 @@ def excluded_entities(settings: SynthConfig) -> set[str]:
     return ids
 
 
+def _lesson_batch(
+    config: RunConfig, on_result: Callable[[dict], None]
+) -> tuple[KnowledgeGraph, list[Record], dict[str, Any]]:
+    settings = config.synth
+    assert settings is not None and settings.lesson_path is not None
+    graph, records = lessons.build_lessons(
+        settings.lesson_path, guided=config.planning.guided, limit=settings.limit
+    )
+    for source in graph.sources:
+        on_result({"episode": source.id, "outcome": "ok"})
+    return (
+        graph,
+        records,
+        {
+            "lessons": len(graph.sources),
+            "records": len(records),
+            "by_variant": dict(Counter(r.provenance.params["variant"] for r in records)),
+        },
+    )
+
+
 def synthesize(
     config: RunConfig, chat: ChatFn, teacher_model: str, on_result: Callable[[dict], None]
 ) -> tuple[list[Record], dict[str, Any]]:
     settings = config.synth
     assert settings is not None
+    if settings.lesson_path is not None:
+        _, records, summary = _lesson_batch(config, on_result)
+        return records, summary
     synth = Synthesizer(
         settings,
         config.seed,
@@ -1555,7 +1580,9 @@ def add_patches(records: Sequence[Record], author: str) -> list[dict[str, Any]]:
             "patch": f"synth-add.{record.id}",
             "op": "add",
             "author": author,
-            "reason": (
+            "reason": "Reviewed lesson with graph-checked retrieval."
+            if record.provenance.generator == lessons.GENERATOR
+            else (
                 f"LLM-guided step-by-step trace (synth prompt v{SYNTH_PROMPT_VERSION}, "
                 f"checks v{SYNTH_CHECKS_VERSION}); every round checked against its graph."
             ),
@@ -1571,8 +1598,14 @@ def run(config: RunConfig, *, chat: ChatFn | None = None) -> tuple[Path, bool]:
     if config.synth is None:
         raise ConfigError('synthesis needs kind = "teacher" and a [synth] section')
     model = None
+    lesson_path = config.synth.lesson_path
+    graph = None
+    generator, version = GENERATOR, GENERATOR_VERSION
     teacher_model = "stand-in"
-    if chat is None:
+    if lesson_path is not None:
+        generator, version = lessons.GENERATOR, lessons.VERSION
+        teacher_model = None
+    elif chat is None:
         model = GGUFModel(config.inference, seed=config.seed)
         gguf = config.inference.resolved_gguf_path()
         commit = model_state(gguf).get("repo_commit")
@@ -1590,44 +1623,60 @@ def run(config: RunConfig, *, chat: ChatFn | None = None) -> tuple[Path, bool]:
                 out.flush()
                 print(f"  {result['episode']}: {result['outcome']}", flush=True)
 
-            records, summary = synthesize(config, chat, teacher_model, save)
+            if lesson_path is not None:
+                graph, records, summary = _lesson_batch(config, save)
+            else:
+                assert chat is not None and teacher_model is not None
+                records, summary = synthesize(config, chat, teacher_model, save)
     finally:
         if model is not None:
             model.close()
-    author = f"agent:{teacher_model}"
+    author = f"agent:{teacher_model}" if teacher_model else generator
+    metadata = (
+        {
+            "teacher_model": teacher_model,
+            "prompt_version": SYNTH_PROMPT_VERSION,
+            "checks_version": SYNTH_CHECKS_VERSION,
+        }
+        if teacher_model
+        else {"lesson_version": version}
+    )
+    allowed = {WORLDS_LICENCE, config.synth.kqapro_licence}
+    if graph is not None:
+        allowed = {lic for src in graph.sources for lic in src.licence.split(" AND ")}
     for split in SPLITS:
         write_records(split_path(run_dir, split), (r for r in records if r.split == split))
     report = validate_records(
         records,
-        allowed_licences=sorted({WORLDS_LICENCE, config.synth.kqapro_licence}),
+        allowed_licences=sorted(allowed),
         near_duplicate_threshold=0.9,
     )
     write_json(run_dir / VALIDATION_FILE, report.to_dict())
+    if graph is not None and report.ok:
+        save_kg(graph, run_dir / "kg.json")
     manifest = build_manifest(
         run_dir,
         name=config.name,
         records=records,
-        kg=None,
-        kg_path=None,
-        generator=GENERATOR,
-        generator_version=GENERATOR_VERSION,
+        kg=graph if report.ok else None,
+        kg_path=run_dir / "kg.json" if graph else None,
+        generator=generator,
+        generator_version=version,
         seed=config.seed,
         validation=report.to_dict(),
         sources=[
             {
                 "kind": "synth",
-                "generator": GENERATOR,
-                "generator_version": GENERATOR_VERSION,
-                "prompt_version": SYNTH_PROMPT_VERSION,
-                "checks_version": SYNTH_CHECKS_VERSION,
-                "teacher_model": teacher_model,
+                "generator": generator,
+                "generator_version": version,
+                **metadata,
                 "settings": config_to_dict(config)["synth"],
                 "licences": sorted({r.provenance.licence for r in records}),
             }
         ],
     )
     write_json(run_dir / MANIFEST_FILE, manifest)
-    patches = add_patches(records, author)
+    patches = add_patches(records, author) if graph is None or report.ok else []
     with (run_dir / PATCHES_FILE).open("w", encoding="utf-8") as out:
         for patch in patches:
             out.write(json.dumps(patch, ensure_ascii=False, sort_keys=True) + "\n")
@@ -1636,9 +1685,7 @@ def run(config: RunConfig, *, chat: ChatFn | None = None) -> tuple[Path, bool]:
         {
             **summary,
             "patches": len(patches),
-            "teacher_model": teacher_model,
-            "prompt_version": SYNTH_PROMPT_VERSION,
-            "checks_version": SYNTH_CHECKS_VERSION,
+            **metadata,
             "validation_ok": report.ok,
         },
     )

@@ -462,7 +462,7 @@ class WordingsConfig:
 
 
 #: Knowledge sources :class:`SynthConfig` draws chains from.
-SYNTH_SOURCES = ("worlds", "kqapro")
+SYNTH_SOURCES = ("worlds", "kqapro", "lessons")
 #: Record variants of one synthesized chain (``counterfactual`` only for real entities).
 SYNTH_VARIANTS = ("plain", "counterfactual", "absent")
 
@@ -479,6 +479,8 @@ class SynthConfig:
     #: Sources, in order: ``worlds`` (fresh fictional worlds) and/or ``kqapro``
     #: (neighbourhoods of real Wikidata entities from the KQA Pro knowledge base).
     sources: tuple[str, ...] = ("worlds", "kqapro")
+    #: Reviewed train JSONL for the standalone lessons source.
+    lesson_path: Path | None = None
     #: First world index and number of worlds (indexes no other dataset uses).
     worlds_start: int = 90000
     worlds_count: int = 100
@@ -517,6 +519,16 @@ class SynthConfig:
     limit: int | None = None
 
     def __post_init__(self) -> None:
+        if "lessons" in self.sources or self.lesson_path is not None:
+            _check(
+                self.sources == ("lessons",) and self.lesson_path is not None,
+                'synth.lesson_path requires sources = ["lessons"] and vice versa',
+            )
+            _check(
+                not (self.exclude_dir or self.exclude_run or self.exclude_runs or self.train_hops),
+                "lessons require reviewed train inputs without exclusions or train_hops",
+            )
+            _check(self.max_facts >= 3, "lessons require synth.max_facts >= 3")
         _check(bool(self.sources), "synth.sources must not be empty")
         unknown = sorted(set(self.sources) - set(SYNTH_SOURCES))
         _check(not unknown, f"synth.sources: unknown {unknown}; known: {SYNTH_SOURCES}")
@@ -812,6 +824,8 @@ class SftConfig:
     retrieved_answers: bool = False
     #: Fit augmented train answers by removing low-ranked, uncited retrieval items.
     fit_retrieved_answers: bool = False
+    #: Train paired revise/keep decisions for lessons with an explicit wrong draft.
+    lesson_reviews: bool = False
     #: Keep only the first copy of identical training prompt/target token pairs.
     deduplicate_train: bool = False
     #: Add distinct answers with the complete expected evidence of train traces.
@@ -1383,6 +1397,8 @@ class EngineConfig:
     positions: bool = False
     #: Licence of the documents; required when ``documents`` is set.
     document_licence: str | None = None
+    #: Reviewed lesson snapshots merged with the base graph at startup.
+    lesson_graphs: tuple[Path, ...] = ()
     #: Pitfall catalogues (KG JSON, ``ragdoll.pitfalls``) merged into the engine graph.
     pitfalls: tuple[Path, ...] = ()
     #: Target chunk length in words (paragraphs are never split below it).
@@ -1402,8 +1418,9 @@ class EngineConfig:
             self.kg_path is not None
             or self.kg_run is not None
             or bool(self.documents)
+            or bool(self.lesson_graphs)
             or bool(self.pitfalls),
-            "engine: set kg_path or kg_run, documents and/or pitfalls",
+            "engine: set lesson_graphs, kg_path or kg_run, documents and/or pitfalls",
         )
         _check(
             self.kg_path is None or self.kg_run is None, "engine: set only one of kg_path, kg_run"

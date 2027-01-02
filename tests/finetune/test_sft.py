@@ -474,3 +474,54 @@ def test_passage_answer_emphasizes_extraction_only_in_train(monkeypatch, tmp_pat
             sft.passage_answer_index(replace(r, split="validation"), ids, CharTokenizer()) is None
         )
     assert all(e.passage_answer_index is None for e in splits.get("validation", []))
+
+
+def test_lesson_review_pair_uses_inference_prompt_only_for_train(tmp_path):
+    from ragdoll.config import PlanningConfig
+    from ragdoll.context import build_lesson_review_messages
+    from ragdoll.dataset.lessons import build_lessons
+
+    path = tmp_path / "review.jsonl"
+    wrong = "Restart from the first row."
+    path.write_text(
+        json.dumps(
+            {
+                "id": "batch",
+                "split": "train",
+                "reviewed": True,
+                "source": "Review",
+                "licence": "MIT",
+                "topic": "batch recovery",
+                "trigger": "Batch failed.",
+                "mistake": "Restarting duplicates rows.",
+                "fix": "Resume from the checkpoint.",
+                "wrong_answer": wrong,
+            }
+        )
+    )
+    graph, records = build_lessons(path, guided=True)
+    assert wrong not in json.dumps(graph.to_dict())
+    primary = records[0]
+    rows = []
+    settings = SftConfig(dataset_dir=tmp_path, lesson_reviews=True)
+    sft.export_steps(
+        [*records, replace(primary, split="validation")],
+        CharTokenizer(),
+        RetrievalConfig(),
+        PlanningConfig(),
+        settings,
+        rows.append,
+    )
+    assert {row["source"] for row in rows} == {"lessons:guided"}
+    pair = [row for row in rows if row["objective"] == "lesson_review"]
+    assert len(pair) == 2 and all(r["split"] == "train" for r in pair)
+    for row, draft, target in zip(
+        pair, [wrong, primary.answer], [primary.answer, "KEEP"], strict=True
+    ):
+        messages = build_lesson_review_messages(
+            primary.question, primary.gold_context(), primary.citations[-1], draft
+        )
+        assert decode(row["prompt_ids"]) == CharTokenizer().render_prompt(
+            messages, enable_thinking=False
+        )
+        assert decode(row["completion_ids"]) == target + CharTokenizer.eos_token

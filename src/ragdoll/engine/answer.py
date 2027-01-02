@@ -42,7 +42,9 @@ from typing import Any
 from ragdoll.backends.gguf import Completion
 from ragdoll.config import GroundingConfig, PitfallConfig, PlanningConfig
 from ragdoll.context import ContextBundle, build_messages, extract_citations, serialize_context
+from ragdoll.engine import lesson_review
 from ragdoll.engine.planner import Planner
+from ragdoll.engine.query import QueryBudget
 from ragdoll.engine.retrieval import Retrieval, Retriever
 from ragdoll.evidence import POLICY_VERSION, Decision
 from ragdoll.grounding import GROUNDING_VERSION, enforce
@@ -115,6 +117,7 @@ class EngineAnswer:
     #: answer was replaced by the refusal, its ``original`` text.
     grounding: dict[str, Any] | None = None
     evidence: dict[str, Any] | None = None
+    lesson_review: dict[str, Any] | None = None
     #: With ``[pitfalls] check``: ``version``, ``found`` (hits per draft), ``drafts``,
     #: ``revisions`` and ``remaining`` (hits in the served answer).
     pitfalls: dict[str, Any] | None = None
@@ -135,6 +138,7 @@ class EngineAnswer:
             "timings": dict(self.timings),
             "grounding": self.grounding,
             **({"evidence": self.evidence} if self.evidence is not None else {}),
+            **({"lesson_review": self.lesson_review} if self.lesson_review else {}),
             **({"pitfalls": self.pitfalls} if self.pitfalls is not None else {}),
             "retrieval": self.retrieval.to_dict(),
         }
@@ -151,6 +155,8 @@ class Engine:
         grounding: GroundingConfig | None = None,
         pitfalls: PitfallConfig | None = None,
         catalogue: Sequence[Pitfall] = (),
+        *,
+        review_lessons: bool = False,
     ) -> None:
         self.retriever = retriever
         self.chat = chat
@@ -159,11 +165,14 @@ class Engine:
         self.pitfalls = pitfalls or PitfallConfig()
         #: The pitfalls of the engine graph (``ragdoll.pitfalls.pitfalls``).
         self.catalogue = tuple(catalogue)
+        self.review_lessons = review_lessons
 
-    def retrieve(self, question: str) -> Retrieval:
+    def retrieve(self, question: str, *, budget: QueryBudget | None = None) -> Retrieval:
         if self.planning.max_rounds > 0:
-            return Planner(self.retriever, self.chat, self.planning).retrieve(question)
-        return self.retriever.retrieve(question)
+            return Planner(self.retriever, self.chat, self.planning).retrieve(
+                question, budget=budget
+            )
+        return self.retriever.retrieve(question, budget=budget)
 
     def answer(
         self, question: str, *, decision: Decision | None = None, prompt_budget: int | None = None
@@ -175,10 +184,24 @@ class Engine:
         evidence = None
         grounding = None
         pitfall_report = None
+        lesson_report = None
         if decision is None:
-            retrieval = self.retrieve(question)
+            budget = QueryBudget()
+            retrieval = self.retrieve(question, budget=budget)
+            fix = None
+            if self.review_lessons:
+                retrieval, fix = lesson_review.recall(retrieval, self.retriever, budget)
             retrieved = time.perf_counter()
             completion = self.chat(build_messages(question, retrieval.bundle))
+            if fix:
+                completion, lesson_report = lesson_review.review(
+                    retrieval,
+                    fix,
+                    completion,
+                    self.chat,
+                    self.retriever.count_tokens,
+                    prompt_budget,
+                )
             if self.pitfalls.check:
                 retrieval, completion, pitfall_report = self._intercept(
                     question, retrieval, completion
@@ -241,6 +264,7 @@ class Engine:
             grounding=grounding,
             evidence=evidence,
             pitfalls=pitfall_report,
+            lesson_review=lesson_report,
         )
 
     def _intercept(
@@ -293,6 +317,10 @@ def format_answer(result: EngineAnswer) -> str:
         lines.append(f"planning rounds: {len(result.retrieval.rounds)}")
     if result.invalid_citations:
         lines.append(f"citations not in the context: {', '.join(result.invalid_citations)}")
+    if result.lesson_review:
+        lines.append(
+            f"lesson review: {result.lesson_review['outcome']} ({result.lesson_review['fix']})"
+        )
     if result.pitfalls and result.pitfalls["revisions"]:
         names = sorted({h["name"] for hits in result.pitfalls["found"] for h in hits})
         lines.append(f"revised for known mistakes: {', '.join(names)}")

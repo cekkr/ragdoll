@@ -61,9 +61,11 @@ from ragdoll.config import (
 )
 from ragdoll.context import (
     DO_NOT_KNOW,
+    LESSON_REVIEW_VERSION,
     NOT_IN_CONTEXT,
     PROMPT_FORMAT_VERSION,
     ContextBundle,
+    build_lesson_review_messages,
     build_messages,
     cite,
     extract_citations,
@@ -323,6 +325,37 @@ def step_source(record: Record) -> str:
     return record_source(record.id) + (":guided" if guided else "")
 
 
+def _lesson_reviews(record: Record) -> list[tuple[dict[str, Any], str]]:
+    """Use only the primary training view. A mistake description need not be a bad answer."""
+    wrong = record.provenance.params.get("wrong_answer")
+    if (
+        record.split != "train"
+        or record.provenance.generator != "ragdoll.dataset.lessons"
+        or not isinstance(wrong, str)
+        or not wrong.strip()
+        or not record.answerable
+        or record.trace is None
+        or record.trace.pattern != "chain"
+        or record.provenance.params.get("variant") != "correction"
+    ):
+        return []
+    bundle = record.gold_context()
+    if bundle is None or len(record.citations) != 2 or not record.citations[-1].endswith(".fix"):
+        return []
+    fix = record.citations[-1]
+    return [
+        (
+            {
+                "kind": "answer",
+                "messages": build_lesson_review_messages(record.question, bundle, fix, draft),
+                "target": target,
+            },
+            "lesson_reviews",
+        )
+        for draft, target in ((wrong, record.answer), (record.answer, "KEEP"))
+    ]
+
+
 def export_steps(
     records: Iterable[Record],
     tokenizer: Tokenizer,
@@ -382,6 +415,8 @@ def export_steps(
                 if extra:
                     refused.add(record.question)
                 steps += [(step, "empty_context") for step in extra]
+        if settings.lesson_reviews:
+            steps += _lesson_reviews(record)
         for number, (step, source) in enumerate(steps):
             ids = tokenize_step(step, tokenizer)
             total = len(ids.prompt_ids) + len(ids.completion_ids)
@@ -436,7 +471,9 @@ def export_steps(
                     "split": record.split,
                     "step": number,
                     "kind": step["kind"],
-                    "objective": "gold"
+                    "objective": "lesson_review"
+                    if source == "lesson_reviews"
+                    else "gold"
                     if source == "gold_validation" and record.answerable
                     else objective(record, step["kind"]),
                     "source": step_source(record),
@@ -544,6 +581,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "retrieved_answers": settings.retrieved_answers,
             "fit_retrieved_answers": settings.fit_retrieved_answers,
             "deduplicate_train": settings.deduplicate_train,
+            "lesson_reviews": settings.lesson_reviews,
             "gold_answers": settings.gold_answers,
             "validation_pairs": settings.validation_pairs,
             "empty_context_share": settings.empty_context_share,
@@ -552,6 +590,7 @@ def run(config: RunConfig, *, tokenizer: Tokenizer | None = None) -> tuple[Path,
             "planning": config_to_dict(config)["planning"],
             "formats": {
                 "sft": SFT_VERSION,
+                **({"lesson_review": LESSON_REVIEW_VERSION} if settings.lesson_reviews else {}),
                 "context": manifest["formats"]["context"],
                 "prompt": PROMPT_FORMAT_VERSION,
                 "planning": manifest["formats"].get("planning", LEGACY_PLANNING_FORMAT),

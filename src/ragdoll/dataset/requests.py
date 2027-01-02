@@ -65,8 +65,10 @@ from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
+from ragdoll.code import python_code
 from ragdoll.context import DO_NOT_KNOW, NOT_IN_CONTEXT, ContextBundle
 from ragdoll.knowledge import KnowledgeGraph, load_kg
+from ragdoll.pitfalls import Pitfall, pitfalls
 from ragdoll.records import PATCH_FORMAT_VERSION, RECORD_SCHEMA_VERSION
 
 #: File name the engine service writes (``ragdoll.engine.service.REQUESTS_FILE``).
@@ -207,6 +209,29 @@ def worklist(
     return list(entries.values()), summary
 
 
+def lesson_drafts(item: dict[str, Any], catalogue: dict[str, Pitfall]) -> Iterator[dict[str, Any]]:
+    """Produce deliberately incomplete, private review drafts, never approved lessons."""
+    question = str(item["question"])
+    code = python_code(item.get("answer") or "")
+    for key in item["pitfalls"] or [""]:
+        pitfall = catalogue.get(key)
+        digest = hashlib.sha256(f"{_key(question)}|{key}".encode()).hexdigest()[:16]
+        yield {
+            "id": "rq-" + digest,
+            "source": f"request {item['request_id'] or digest}" + (f" / {key}" if key else ""),
+            "licence": "",
+            "split": "train",
+            "reviewed": False,
+            "topic": pitfall.name if pitfall else key,
+            "trigger": " ".join(question.split()),
+            "mistake": pitfall.values["mistake"]
+            if pitfall
+            else " ".join(str(item.get("answer") or item.get("error") or "").split()),
+            "fix": pitfall.values["fix"] if pitfall else "",
+            **({"python": code} if code and pitfall and item["pitfall_revisions"] else {}),
+        }
+
+
 def draft_patch(item: dict[str, Any], kg: KnowledgeGraph, author: str) -> dict[str, Any] | None:
     """A draft ``add`` patch for one worklist entry (``None``: nothing to draft).
 
@@ -279,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--limit", type=int, help="at most this many entries")
     parser.add_argument("--drafts", type=Path, help="also write draft add patches here")
+    parser.add_argument("--lesson-drafts", type=Path, help="write private JSONL for lesson review")
     parser.add_argument("--kg", type=Path, help="engine graph (KG JSON) for --drafts")
     parser.add_argument("--author", help="patch author for --drafts, e.g. human:NAME")
     args = parser.parse_args(argv)
@@ -286,12 +312,26 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--drafts needs --kg and --author")
     try:
         items, summary = worklist(args.logs, tuple(args.reason or REASONS))
-        kg = load_kg(args.kg) if args.drafts else None
+        kg = load_kg(args.kg) if args.kg and (args.drafts or args.lesson_drafts) else None
+        catalogue = {p.id: p for p in pitfalls(kg)} if kg and args.lesson_drafts else {}
     except (RequestLogError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.limit is not None:
         items = items[: max(args.limit, 0)]
+    if args.lesson_drafts:
+        if args.lesson_drafts in (args.out, args.drafts):
+            parser.error("--lesson-drafts needs a separate output file")
+        try:
+            with args.lesson_drafts.open("x", encoding="utf-8") as out:
+                summary["lesson_drafts"] = 0
+                for item in items:
+                    for draft in lesson_drafts(item, catalogue):
+                        out.write(json.dumps(draft, ensure_ascii=False) + "\n")
+                        summary["lesson_drafts"] += 1
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     if args.drafts and kg is not None:
         drafts = [d for i in items if (d := draft_patch(i, kg, args.author)) is not None]
         args.drafts.write_text(

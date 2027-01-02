@@ -156,3 +156,33 @@ def test_redacted_learning_requests_are_never_candidates(tmp_path):
     log = tmp_path / REQUESTS_FILE
     log.write_text('{"redacted": true, "evidence": true}\n{"redacted":true,"error":"ValueError"}\n')
     assert requests.worklist([log])[0] == []
+
+
+def test_private_lesson_draft_needs_review(tmp_path):
+    from ragdoll import paths
+    from ragdoll.dataset.importers import ImportFailed
+    from ragdoll.dataset.lessons import build_lessons
+
+    log = tmp_path / "requests.jsonl"
+    log.write_text(
+        '{"redacted": true}\n'
+        + json.dumps(
+            {
+                "question": "How do I check if x is None?",
+                "answer": "```python\nif x is None: pass\n```",
+                "request_id": "r7",
+                "pitfalls": {"found": [[{"pitfall": "pit-none-equality"}]], "revisions": 1},
+            }
+        )
+    )
+    out = tmp_path / "draft.jsonl"
+    kg = paths.REPO_ROOT / "examples/pitfalls/python-pitfalls.json"
+    assert requests.main([str(log), "--lesson-drafts", str(out), "--kg", str(kg)]) == 0
+    draft = json.loads(out.read_text())
+    assert not draft["reviewed"] and not draft["licence"]
+    assert "is None" in draft["fix"] and "if x is None" in draft["python"]
+    with pytest.raises(ImportFailed, match="reviewed"):
+        build_lessons(out, guided=True)
+    out.write_text(json.dumps(draft | {"reviewed": True, "licence": "Apache-2.0"}))
+    graph, records = build_lessons(out, guided=True)
+    assert len(records) == 6 and graph.sources[0].title == "request r7 / pit-none-equality"
