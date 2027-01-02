@@ -416,13 +416,15 @@ class CheetahGraphStore(GraphStore):
                 for a in payload.get("associations") or ()
                 if "chunk" in (a.get("labels") or ())
             }
-            for seed in resolved:
+            keys = [_chunk_key(t) for t in seeds]
+            postings = self._call("BATCH chunk terms", self._kv.get_json_batch, self._conn, keys)
+            for seed, extra in zip(resolved, postings, strict=True):
                 seed["matches"] = [
                     row
                     for row in seed.get("matches") or ()
                     if row["id"] not in chunk_ids or row.get("match") != "fuzzy"
                 ]
-                chunks = self._complete_seed(seed)
+                chunks = self._complete_seed(seed, extra)
                 if "chunk" in wanted:
                     candidates.update(chunks)
         scores = _scores(resolved, lengths, average)
@@ -430,10 +432,10 @@ class CheetahGraphStore(GraphStore):
         hits.sort(key=lambda h: (-h.score, h.id))
         return hits[:limit]
 
-    def _complete_seed(self, seed: dict[str, Any]) -> set[str]:
+    @staticmethod
+    def _complete_seed(seed: dict[str, Any], extra: dict[str, dict[str, int]] | None) -> set[str]:
         """Merge by node before counting document frequency, preferring exact spellings."""
         term = seed["term"]
-        extra = self._call("PAIR_GET chunk terms", self._kv.get_json, self._conn, _chunk_key(term))
         if not extra:
             return set()
         matches = {row["id"]: row for row in seed.get("matches") or ()}

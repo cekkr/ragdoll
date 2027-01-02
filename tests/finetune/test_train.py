@@ -674,7 +674,8 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight, average
         before[[1, 2, 3, 4, 5]], torch.tensor([2, 3, 6, 5, 6]), reduction="none"
     )
     batch[0].action_index = 1
-    weights = torch.tensor([weight, decision, 1, weight, 1])
+    batch[1].passage_answer_index = 0
+    weights = torch.tensor([weight, decision, 1, weight + 2, 1])
     if average:
         weights[:3] /= weights[:3].sum()
         weights[3:] /= weights[3:].sum()
@@ -691,6 +692,7 @@ def test_first_token_weight_matches_explicit_completion_gradient(weight, average
         sft_run="tiny",
         first_token_weight=weight,
         plan_action_weight=decision,
+        passage_answer_weight=3,
         max_grad_norm=10,
         average_examples=average,
     )
@@ -744,6 +746,7 @@ def test_padded_passes_give_the_same_loss_and_gradients(tmp_path, average):
     batch = [train.Example(ids(p), ids(c)) for p, c in ((5, 3), (70, 9), (130, 1), (12, 20))]
 
     batch[1].action_index = 3
+    batch[3].passage_answer_index = 4
 
     def measure(pass_tokens):
         model = transformers.Qwen3_5ForConditionalGeneration.from_pretrained(
@@ -756,6 +759,7 @@ def test_padded_passes_give_the_same_loss_and_gradients(tmp_path, average):
             pass_tokens=pass_tokens,
             first_token_weight=3,
             plan_action_weight=6,
+            passage_answer_weight=5,
             average_examples=average,
             max_grad_norm=1e9,
         )
@@ -778,6 +782,7 @@ def test_old_checkpoint_requires_uniform_weight(tmp_path):
     saved = train.config_to_dict(original)
     assert saved["train"].pop("first_token_weight") == 1
     assert saved["train"].pop("plan_action_weight") == 1
+    assert saved["train"].pop("passage_answer_weight") == 1
     assert saved["train"].pop("mixed_batches") is False
     assert saved["train"].pop("cheetah_port") is None
     assert saved["train"].pop("pass_tokens") == 0

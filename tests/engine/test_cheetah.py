@@ -305,7 +305,7 @@ def test_unicode_search_preserves_spelling_and_combining_marks(cheetah_server):
 
 
 @pytest.mark.cheetah
-def test_complete_chunks_matches_training_search_across_sessions(cheetah_server):
+def test_complete_chunks_matches_training_search_across_sessions(cheetah_server, monkeypatch):
     from ragdoll.knowledge import Chunk, KnowledgeGraph, Source
 
     prefix = " ".join(f"prefix{i}" for i in range(90))
@@ -339,3 +339,14 @@ def test_complete_chunks_matches_training_search_across_sessions(cheetah_server)
             assert db.search(query) == memory.search(query)
         assert not db.search(["brook"], kinds=("entity",))
         assert db.search(["river"], limit=1)[0].id == "c0"
+        calls = []
+        send = db._conn.send
+
+        def record(command):
+            calls.append(command.split()[:2])
+            return send(command)
+
+        monkeypatch.setattr(db._conn, "send", record)
+        terms = ["missing", "brook", "river", "café", "cafe"]
+        assert db.search(terms) == memory.search(terms)
+        assert [c for c in calls if c[0] == "BATCH"] == [["BATCH", "PAIR_GET"], ["BATCH", "READ"]]

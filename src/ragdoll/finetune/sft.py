@@ -65,6 +65,7 @@ from ragdoll.context import (
     PROMPT_FORMAT_VERSION,
     ContextBundle,
     build_messages,
+    cite,
     extract_citations,
 )
 from ragdoll.dataset_files import DatasetError, load_dataset, load_manifest, locate_dataset
@@ -134,6 +135,42 @@ def plan_action_index(ids: StepIds, tokenizer: Tokenizer) -> int:
         if left != right:
             return index
     raise ValueError("tokenizer cannot distinguish the two plan actions")
+
+
+def passage_answer_index(record: Record, ids: StepIds, tokenizer: Tokenizer) -> int | None:
+    """Locate the cited extraction before the repeated closing answer in imported traces."""
+    if (
+        record.split != "train"
+        or record.provenance.params.get("format") != "musique"
+        or not record.trace
+        or not record.citations
+        or len(record.answer_keys) != 1
+    ):
+        return None
+    key = record.answer_keys[0]
+    last = record.citations[-1]
+    marker = f" {key} {cite(last)}. The answer is {key}."
+    if (
+        not record.answer.endswith(marker)
+        or key.casefold() not in record.trace.graph.node(last).text.casefold()
+    ):
+        return None
+    # Compare complete tokenizations so a leading space merged into the key stays weighted.
+    prefix = record.answer[: -len(marker)]
+    replacement = "0" if key[0].isdigit() else "X"
+    if key.startswith(replacement):
+        replacement = "1" if replacement == "0" else "Y"
+    alternate = tokenizer.tokenize(
+        f"{prefix} {replacement} {cite(last)}. The answer is {key}." + tokenizer.eos_token
+    )
+    return next(
+        (
+            i
+            for i, (a, b) in enumerate(zip(ids.completion_ids[:-1], alternate, strict=False))
+            if a != b
+        ),
+        None,
+    )
 
 
 def retrieved_answer(
@@ -388,8 +425,12 @@ def export_steps(
                     counts["train:duplicates"] += 1
                     continue
                 seen.add(digest)
+            position = (
+                passage_answer_index(record, ids, tokenizer) if step["kind"] == "answer" else None
+            )
             write(
                 {
+                    **({"passage_answer_index": position} if position is not None else {}),
                     "version": SFT_VERSION,
                     "record": record.id,
                     "split": record.split,

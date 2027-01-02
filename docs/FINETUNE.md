@@ -3151,6 +3151,71 @@ numbered saves with the initial adapter using the original
 Measure recovery separately with `--set planning.recover_guided=true`.
 The fixed panel continues to point to the original bridge snapshot.
 
+### MuSiQue checkpoint diagnosis and follow-up
+
+On 2027-01-02 the ROCm run `20270101T092557Z-passage-1500-train`
+was paused after step 1,049. It started from the December 31 continuation's
+step 80, used a peak learning rate of 5e-5, and saved every 150 steps.
+The grounded comparison `20270102T073528Z-readiness-100` evaluated
+three adapters on the fixed bridge validation panel. Code was `e6365c5`,
+cheetah was `7dcb9fc` and the reference GGUF repository was `3885219b`.
+
+| Step | Grounded / 100 | MuSiQue / 17 | Full MuSiQue evidence / 17 | Fixed step errors / 74 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 92 | 12 | 16 | 4 |
+| 450 | 93 | 12 | 15 | 5 |
+| 900 | 91 | 12 | 16 | 4 |
+
+The training selector retains step zero on error ties. All six saves
+made four errors except step 450, which made five. Only two of 74 checks
+tested MuSiQue queries. Both were third-round searches and failed at
+every check. The separate end-to-end comparison picked 450. Steps 150,
+300, 600 and 750 have no full-panel scores in this comparison. Validation
+loss bottomed at 0.03083 at 450. MuSiQue citation loss rose from 0.2480
+there to 0.2768 at 900. This small panel cannot establish an improvement.
+
+Each adapter issued two or three searches per MuSiQue question and missed
+the same five questions. At 450, two failures lacked evidence and three
+had all supporting passages. A complete passage set still leaves the model
+to choose the right value and cite the chain. Some short answers also differ
+from a longer reference. Keep strict grading fixed across experiments.
+
+**Controlled follow-up.** Repeat the passage commands above in a separate
+runs directory with the original bridge snapshot available. Use these
+overrides for the experimental arm. Keep a control with the same starting
+adapter, seed, 2e-5 peak rate, 80-step limit and validation sampling.
+Compare one change at a time before combining them.
+
+- Add `--set curate.passage_distractors=2 --set curate.passage_bridge=true`
+  to the first curation command. Two competing passages stay in both
+  contexts. Rank answer-free distractors by overlap with question and
+  search words, with seeded tie breaking. The strongest replaces the
+  missing passage. An additional view hides the first link while keeping
+  the final answer visible when the original first search uses only
+  question words. Of 1,931 original pairs, 1,930 had enough distractors.
+  All 3,860 paired views and 579 extra first-link views replayed in memory
+  on the ROCm training snapshot with the default token estimator.
+  All 4,439 patches applied in memory. The resulting 20,153 records passed
+  dataset validation without errors or warnings. Review render repairs and
+  actual token-budget omissions on every export.
+- Re-export SFT in both arms. Add `--set train.passage_answer_weight=4`
+  to the experimental training and check commands. This weights the
+  first token of the cited extraction before the repeated closing answer.
+  Only canonical train answers with the key in the last cited passage
+  qualify. The exporter preserves all completion IDs. A tokenizer cross-check
+  against the earlier SFT export located 10,971 of 11,915 MuSiQue citation
+  rows at the key or its leading space. The other 944 stay uniformly weighted.
+- Add `--set train.feedback_passage_stages=true` to both arms, including
+  checks. With the pinned seed and two examples per group, the original
+  validation export supplies 24 MuSiQue checks across two, three and four
+  supports, up from six. Each group covers initial searches, follow-ups,
+  stops or cited answers. Training feedback groups stay unchanged.
+  Compare the warm start and every saved adapter on the full panel.
+  Report evidence recall and grounded success separately.
+
+These are preparation and objective checks. Full-size training with the new
+options and held-out comparisons remain open.
+
 ### Random validation draws
 
 The 72-hour run was scored on the same 32 traces every time. Only 24 were

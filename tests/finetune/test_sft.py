@@ -453,3 +453,24 @@ def test_fit_retrieved_answers_keeps_citations_and_replay(monkeypatch, tmp_path)
     assert fitted_rows[-1]["completion_ids"] == ids.completion_ids
     impossible, _ = export(True, 256)
     assert impossible["left_out"] and not impossible["fitted"]
+
+
+def test_passage_answer_emphasizes_extraction_only_in_train(monkeypatch, tmp_path):
+    from ragdoll.finetune.train import load_sft
+
+    monkeypatch.setenv(paths.RUNS_DIR_ENV, str(tmp_path / "runs"))
+    base = build_dataset(tmp_path)
+    records = {r.id: r for r in read_records(split_path(base, "train"))}
+    run, _ = sft.run(sft_config(base, max_tokens=20000), tokenizer=CharTokenizer())
+    _, splits = load_sft(run)
+    marked = [e for e in splits["train"] if e.passage_answer_index is not None]
+    assert marked
+    for e in marked:
+        r = records[e.key.rsplit(":", 1)[0]]
+        text = decode(e.completion_ids[e.passage_answer_index :])
+        assert text.startswith(f"{r.answer_keys[0]} {cite(r.citations[-1])}. The answer is ")
+        ids = sft.tokenize_step({"messages": [], "target": r.answer}, CharTokenizer())
+        assert (
+            sft.passage_answer_index(replace(r, split="validation"), ids, CharTokenizer()) is None
+        )
+    assert all(e.passage_answer_index is None for e in splits.get("validation", []))

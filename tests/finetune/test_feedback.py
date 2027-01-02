@@ -151,3 +151,31 @@ def test_pinned_validation_splits_query_and_stop_across_training_seeds(trace, mo
     assert a.samples["validation"] == b.samples["validation"]
     assert a.samples["validation"]["b/plan/answer"] == [val[-1]]
     assert len(a.samples["validation"]["b/plan/query"]) == len(val) - 1
+
+
+def test_passage_stages_cover_initial_and_followup_without_changing_training(trace, monkeypatch):
+    with pytest.raises(ConfigError, match="feedback_validation_seed"):
+        TrainConfig(sft_run="s", feedback_passage_stages=True)
+    record = next(
+        r
+        for r in iter_records(REPO_ROOT / "datasets/agentic-1k-v3/validation.jsonl")
+        if r.id.startswith("mq.") and len(r.trace.rounds) >= 3 and r.citations
+    )
+    monkeypatch.setattr(
+        feedback,
+        "load_dataset",
+        lambda path, split: ({"dataset_version": "v"}, [trace if split == "train" else record]),
+    )
+    report = {"dataset_dir": "test", "dataset_version": "v"}
+    train = [Example([0], [1, 2], f"{trace.id}:0", "plan", "musique")]
+    val = [
+        Example([0], [1, 2], f"{record.id}:{i}", "plan", "musique")
+        for i in range(len(record.trace.rounds))
+    ]
+    loop = feedback.Feedback(report, train, val, 11, validation_seed=23, passage_stages=True)
+    assert loop.samples["train"] == {"musique/plan": train}
+    prefix = f"musique/plan/query/supports-{len(record.citations)}"
+    assert loop.samples["validation"][prefix + "/initial"] == val[:1]
+    assert {e.key for e in loop.samples["validation"][prefix + "/followup"]} == {
+        e.key for e in val[1:-1]
+    }

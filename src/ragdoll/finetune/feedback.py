@@ -97,6 +97,7 @@ class Feedback:
         seed: int,
         *,
         validation_seed: int | None = None,
+        passage_stages: bool = False,
     ):
         if not report.get("dataset_dir") or not report.get("dataset_version"):
             raise ValueError("feedback needs the dataset directory and version from SFT")
@@ -139,6 +140,12 @@ class Feedback:
                     if not 0 <= index < len(record.trace.rounds):
                         raise ValueError(f"unknown planning step for {example.key}")
                     name += f"/{record.trace.rounds[index].action}"
+                if pinned and passage_stages and source == "musique":
+                    # Separate the initial search from later lookups. A repaired
+                    # trace can have several searches for one supporting passage.
+                    name += f"/supports-{len(record.citations)}"
+                    if example.objective == "plan" and record.trace.rounds[index].action == "query":
+                        name += "/initial" if index == 0 else "/followup"
                 groups[name].append(example)
             if not groups:
                 raise ValueError(f"feedback needs labelled graph trace steps in {split}")

@@ -439,3 +439,36 @@ def test_passage_pairs_keep_the_same_visible_clues_and_replay(monkeypatch, tmp_p
         assert not list(
             curate.passage_variants(dataclasses.replace(parent, question=parent.answer), 1)
         )
+
+
+def test_passage_distractors_are_shared_and_replay():
+    from ragdoll.config import ConfigError, CurateConfig, PlanningConfig, RetrievalConfig
+    from ragdoll.finetune.traces import replay_record
+
+    base = paths.REPO_ROOT / "datasets/agentic-1k-v3"
+    with pytest.raises(ConfigError, match="passage_distractors"):
+        CurateConfig(base_dir=base, allowed_licences=("Apache-2.0",), passage_distractors=1)
+    pairs = bridges = 0
+    for parent in read_records(split_path(base, "train")):
+        variants = list(curate.passage_variants(parent, 47, 2, bridge=True))
+        if not variants:
+            continue
+        pairs += 1
+        query, ready, *extra = variants
+        if extra:
+            bridges += 1
+            (link,) = extra
+            assert link.trace.rounds == (parent.trace.rounds[0], parent.trace.rounds[-1])
+            assert set(ready.context.items) - set(link.context.items) == {parent.citations[0]}
+            assert parent.citations[-1] in link.context.items
+        assert variants == list(curate.passage_variants(parent, 47, 2, bridge=True))
+        assert len(ready.context.items) == len(parent.citations) + 2
+        assert set(ready.context.items) - set(query.context.items) == {parent.citations[-1]}
+        assert (
+            sum(a != b for a, b in zip(query.context.items, ready.context.items, strict=True)) == 1
+        )
+        for row in variants:
+            assert row.provenance.params["passage_distractors"] == 2
+            replay = replay_record(row, RetrievalConfig(token_budget=4096), PlanningConfig())
+            assert replay.ok, replay.problems
+    assert pairs and bridges

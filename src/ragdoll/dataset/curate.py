@@ -462,7 +462,9 @@ def expand_patches(
     }
 
 
-def passage_variants(record: Record, seed: int) -> Iterable[Record]:
+def passage_variants(
+    record: Record, seed: int, distractor_count: int = 0, *, bridge: bool = False
+) -> Iterable[Record]:
     """Swap one distractor for the final supporting passage at the same position.
 
     Reuse the parent's verified search. Require its words to be available before
@@ -516,14 +518,40 @@ def passage_variants(record: Record, seed: int) -> Iterable[Record]:
         return
     rng = random.Random(f"{seed}:passage:{record.id}")
     items = list(record.citations)
+    if distractor_count:
+        # Match the question and the visible bridge, never the hidden passage.
+        clues = set(re.findall(r"\w{4,}", record.question.casefold() + " " + query))
+        rng.shuffle(distractors)
+        distractors.sort(key=lambda i: -len(clues.intersection(re.findall(r"\w+", texts[i]))))
+        if len(distractors) <= distractor_count:
+            return
+        items.extend(distractors[1 : distractor_count + 1])
     rng.shuffle(items)
     partial = items.copy()
-    partial[items.index(last)] = rng.choice(distractors)
-    for view, first, rounds in (
+    partial[items.index(last)] = distractors[0] if distractor_count else rng.choice(distractors)
+    views = [
         ("passage_query", partial, (search, stop)),
         ("passage_ready", items, (stop,)),
-    ):
+    ]
+    if bridge:
+        # Keep the answer in sight. Require the missing link's original search
+        # to be expressible from the question alone, without any later passage.
+        initial = trace.rounds[0]
+        link = record.citations[0]
+        if (
+            initial.expect == (link,)
+            and len(initial.queries) == 1
+            and initial.queries[0].get("op") == "search"
+            and set(re.findall(r"\w+", initial.queries[0]["text"].casefold()))
+            <= set(re.findall(r"\w+", record.question.casefold()))
+        ):
+            missing = items.copy()
+            missing[items.index(link)] = partial[items.index(last)]
+            views.append(("passage_bridge", missing, (initial, stop)))
+    for view, first, rounds in views:
         details = dict(params, readiness=view, parent=record.id, readiness_seed=seed)
+        if distractor_count:
+            details["passage_distractors"] = distractor_count
         yield dataclasses.replace(
             record,
             id=f"{record.id}.{view}",
@@ -562,7 +590,12 @@ def curate(config: RunConfig) -> tuple[Path, bool]:
             variants = (
                 readiness_variants(parent, config.seed, config.planning)
                 if settings.guided_readiness
-                else passage_variants(parent, config.seed)
+                else passage_variants(
+                    parent,
+                    config.seed,
+                    settings.passage_distractors,
+                    bridge=settings.passage_bridge,
+                )
             )
             for child in variants:
                 patches.append(

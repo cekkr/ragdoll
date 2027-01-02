@@ -655,6 +655,10 @@ class CurateConfig:
     guided_readiness: bool = False
     #: Pair complete and one-search-short passage contexts in training only.
     passage_readiness: bool = False
+    #: Extra competing passages common to both views.
+    passage_distractors: int = 0
+    #: Include a lookup for the first support despite a visible answer.
+    passage_bridge: bool = False
     near_duplicate_threshold: float = 0.9
 
     def __post_init__(self) -> None:
@@ -669,6 +673,15 @@ class CurateConfig:
             or self.synth_run is not None
             or self.select is not None
             or self.worlds is not None
+        )
+        _check(
+            0 <= self.passage_distractors <= 4
+            and (self.passage_readiness or not self.passage_distractors),
+            "curate.passage_distractors requires passage_readiness and must be in [0, 4]",
+        )
+        _check(
+            not self.passage_bridge or self.passage_readiness,
+            "curate.passage_bridge requires passage_readiness",
         )
         readiness = self.guided_readiness or self.passage_readiness
         _check(
@@ -879,6 +892,8 @@ class TrainConfig:
     first_token_weight: float = 1.0
     #: Weight the first token distinguishing query from answer on planning steps.
     plan_action_weight: float = 1.0
+    #: Weight the first token of the cited MuSiQue extraction.
+    passage_answer_weight: float = 1.0
     #: Spread examples for each SFT objective across the epoch.
     mixed_batches: bool = False
     #: Reserve this many rows of each optimizer step for one SFT source.
@@ -905,6 +920,8 @@ class TrainConfig:
     feedback_keep_initial: bool = False
     #: Pin generated checks across training seeds, sampling query and stop separately.
     feedback_validation_seed: int | None = None
+    #: Stratify pinned MuSiQue checks by support count and initial versus follow-up query.
+    feedback_passage_stages: bool = False
     #: Compare generated graph answers and refusals against the initial model.
     guarded_selection: bool = False
     #: Existing loopback server for the reserved ragdoll_finetune database.
@@ -959,6 +976,10 @@ class TrainConfig:
                 not self.mixed_batches and self.max_steps is not None,
                 "train.batch_source requires max_steps and cannot use mixed_batches",
             )
+        _check(
+            not self.feedback_passage_stages or self.feedback_validation_seed is not None,
+            "train.feedback_passage_stages requires feedback_validation_seed",
+        )
         _check(0 <= self.feedback_per_group <= 32, "train.feedback_per_group must be in [0, 32]")
         _check(0 <= self.feedback_strength <= 1, "train.feedback_strength must be in [0, 1]")
         _check(
@@ -986,6 +1007,9 @@ class TrainConfig:
                 "and full validation without loss-based early stopping",
             )
         _check(1 <= self.first_token_weight <= 32, "train.first_token_weight must be in [1, 32]")
+        _check(
+            1 <= self.passage_answer_weight <= 32, "train.passage_answer_weight must be in [1, 32]"
+        )
         _check(1 <= self.plan_action_weight <= 32, "train.plan_action_weight must be in [1, 32]")
         _check(self.transcript_every >= 0, "train.transcript_every must be >= 0")
         _check(0 <= self.pass_tokens <= 65536, "train.pass_tokens must be in [0, 65536]")

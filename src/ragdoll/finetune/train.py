@@ -132,6 +132,15 @@ class Example:
     #: Training-only multiplier, normalized within each optimizer step.
     loss_scale: float = 1.0
     action_index: int | None = None
+    passage_answer_index: int | None = None
+
+    def emphasis(self, action_weight: float, answer_weight: float) -> tuple[int, float]:
+        """Completion position and extra weight, zero for uniform loss."""
+        if self.action_index is not None:
+            return self.action_index, action_weight - 1
+        if self.passage_answer_index is not None:
+            return self.passage_answer_index, answer_weight - 1
+        return 0, 0.0
 
     @property
     def tokens(self) -> int:
@@ -168,6 +177,15 @@ def load_sft(
                 if row.get("split", split) != split:
                     raise TrainError(f"SFT row in wrong split: {split}")
                 key = f"{row.get('record', '')}:{row.get('step', '')}"
+                answer = row.get("passage_answer_index")
+                if answer is not None and (
+                    split != "train"
+                    or row.get("kind") != "answer"
+                    or row.get("source") != "musique"
+                    or type(answer) is not int
+                    or not 0 <= answer < len(row["completion_ids"]) - 1
+                ):
+                    raise TrainError(f"{key}: invalid passage_answer_index")
                 action = row.get("action_index")
                 if action is not None and (
                     row.get("kind") != "plan"
@@ -190,6 +208,7 @@ def load_sft(
                         row.get("objective", ""),
                         row.get("source") or record_source(key),
                         action_index=action,
+                        passage_answer_index=answer,
                     )
                 )
         splits[split] = examples
@@ -332,6 +351,7 @@ def recovery_rows(
     # Older training runs used uniform completion weights.
     prior["train"].setdefault("first_token_weight", 1.0)
     prior["train"].setdefault("plan_action_weight", 1.0)
+    prior["train"].setdefault("passage_answer_weight", 1.0)
     prior["train"].setdefault("mixed_batches", False)
     prior["train"].setdefault("batch_source", None)
     prior["train"].setdefault("source_examples", 0)
@@ -340,6 +360,7 @@ def recovery_rows(
     prior["train"].setdefault("feedback_strength", 1.0)
     prior["train"].setdefault("feedback_keep_initial", False)
     prior["train"].setdefault("feedback_validation_seed", None)
+    prior["train"].setdefault("feedback_passage_stages", False)
     prior["train"].setdefault("average_examples", False)
     prior["train"].setdefault("pass_tokens", 0)
     prior["train"].setdefault("cheetah_port", None)
@@ -683,6 +704,7 @@ def example_loss(
     *,
     first_token_weight: float = 1.0,
     plan_action_weight: float = 1.0,
+    passage_answer_weight: float = 1.0,
     seen: list[Seen] | None = None,
 ) -> Any:
     """Weighted sum of cross-entropies of the completion tokens of ``example`` (a 0-dim tensor).
@@ -700,15 +722,15 @@ def example_loss(
         logits = model(input_ids=ids).logits[:, -keep:]
     predicted = logits[0, :-1].float()
     target = torch.tensor(example.completion_ids, device=device)
-    action = example.action_index
-    if first_token_weight == 1.0 and (action is None or plan_action_weight == 1.0):
+    index, extra = example.emphasis(plan_action_weight, passage_answer_weight)
+    if first_token_weight == 1.0 and not extra:
         total = weighted = F.cross_entropy(predicted, target, reduction="sum")
     else:
         losses = F.cross_entropy(predicted, target, reduction="none")
         total = losses.sum()
         weighted = total + (first_token_weight - 1) * losses[0]
-        if action is not None and plan_action_weight != 1.0:
-            weighted = weighted + (plan_action_weight - 1) * losses[action]
+        if extra:
+            weighted = weighted + extra * losses[index]
     if seen is not None:
         mean = float(total.detach()) / len(example.completion_ids)
         seen.append(Seen(example, mean, predicted.argmax(-1).tolist()))
@@ -739,6 +761,7 @@ def group_losses(
     *,
     first_token_weight: float = 1.0,
     plan_action_weight: float = 1.0,
+    passage_answer_weight: float = 1.0,
     seen: list[Seen] | None = None,
 ) -> Any:
     """:func:`example_loss` of every example of ``group``, from one forward pass (a 1-dim tensor).
@@ -757,6 +780,7 @@ def group_losses(
             device,
             first_token_weight=first_token_weight,
             plan_action_weight=plan_action_weight,
+            passage_answer_weight=passage_answer_weight,
             seen=seen,
         )
         return loss.unsqueeze(0)
@@ -769,8 +793,9 @@ def group_losses(
         first = len(example.prompt_ids) - 1
         targets[row, first : example.tokens - 1] = torch.tensor(example.completion_ids)
         weights[row, first] = first_token_weight
-        if example.action_index is not None and plan_action_weight != 1.0:
-            weights[row, first + example.action_index] += plan_action_weight - 1
+        index, extra = example.emphasis(plan_action_weight, passage_answer_weight)
+        if extra:
+            weights[row, first + index] += extra
     # Vocabulary scores only for completion tokens: ``logits_to_keep`` would score
     # each kept position in every row, gigabytes for many short examples.
     scored = targets != -100
@@ -831,7 +856,7 @@ def optimizer_step(
     weight = settings.first_token_weight
 
     def mass(example: Example) -> float:
-        extra = settings.plan_action_weight - 1 if example.action_index is not None else 0
+        _, extra = example.emphasis(settings.plan_action_weight, settings.passage_answer_weight)
         return len(example.completion_ids) + weight - 1 + extra
 
     normalizer = sum(e.loss_scale * (1 if settings.average_examples else mass(e)) for e in batch)
@@ -852,6 +877,7 @@ def optimizer_step(
                 device,
                 first_token_weight=weight,
                 plan_action_weight=settings.plan_action_weight,
+                passage_answer_weight=settings.passage_answer_weight,
                 seen=seen,
             )
             loss = (losses / torch.tensor(denominators, device=device)).sum()
@@ -954,6 +980,10 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
     settings = config.train
     sft_dir = locate_sft(settings)
     report, splits = load_sft(sft_dir, require_actions=settings.plan_action_weight != 1.0)
+    if settings.passage_answer_weight != 1 and not any(
+        e.passage_answer_index is not None for e in splits["train"]
+    ):
+        raise TrainError("passage_answer_weight requires cited MuSiQue answers, re-export SFT")
     train = splits["train"]
     validation = validation_subset(splits.get("validation", []), settings.validation_examples)
     if settings.mixed_batches:
@@ -973,6 +1003,7 @@ def run(config: RunConfig, *, check: bool = False) -> tuple[Path, bool]:
             else validation,
             config.seed,
             validation_seed=settings.feedback_validation_seed,
+            passage_stages=settings.feedback_passage_stages,
         )
         if settings.feedback_per_group
         else None

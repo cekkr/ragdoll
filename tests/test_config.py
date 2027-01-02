@@ -599,7 +599,9 @@ def test_override_paths_resolve_against_the_working_directory(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("weight", [0.5, 33, float("nan"), True])
-@pytest.mark.parametrize("field", ["first_token_weight", "plan_action_weight"])
+@pytest.mark.parametrize(
+    "field", ["first_token_weight", "plan_action_weight", "passage_answer_weight"]
+)
 def test_invalid_completion_weight(weight, field):
     with pytest.raises(ConfigError, match=field):
         run_config_from_dict(
