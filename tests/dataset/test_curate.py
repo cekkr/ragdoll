@@ -519,6 +519,7 @@ def test_reasoning_questions_are_unseen_sound_and_replay(monkeypatch, tmp_path):
         RetrievalConfig,
     )
     from ragdoll.dataset.manifest import build_manifest
+    from ragdoll.finetune.sft import step_source
     from ragdoll.finetune.traces import replay_record
 
     both = "Placeb7x had the mayor Orla Venn and Placeb8x has the mayor Tam Ruell."
@@ -570,6 +571,7 @@ def test_reasoning_questions_are_unseen_sound_and_replay(monkeypatch, tmp_path):
     merged, statuses = apply_patches(base_rows, patches)
     assert {s["status"] for s in statuses} == {"applied"}
     added = {r.id: r for r in merged if "mistake" in r.provenance.params}
+    assert added and {step_source(r) for r in added.values()} == {"musique:reasoning"}
     parents = {r.id for r in added.values() if "parent" not in r.provenance.params}
     endings = [key.rsplit("_", 1)[-1] for key in parents]
     assert endings.count("777") == 2 and len(added) == 3 * len(parents)

@@ -355,6 +355,12 @@ def test_mixed_recipe_preserves_test_and_exports_each_objective(monkeypatch, tmp
         assert sft.step_source(trace) == "worlds"
         guided = replace(trace, trace=replace(trace.trace, planning_format=2))
         assert sft.step_source(guided) == "worlds:guided"
+        # Only the questions [curate.reasoning] added get a group of their own.
+        params = {**trace.provenance.params, "mistake": "chain"}
+        marked = replace(trace, provenance=replace(trace.provenance, params=params))
+        assert sft.step_source(marked) == "worlds"
+        assert sft.step_source(replace(marked, id="mq.x")) == "musique:reasoning"
+        assert sft.step_source(replace(trace, id="mq.x")) == "musique"
 
 
 def test_validation_pairs_are_exact_and_code_is_separate():

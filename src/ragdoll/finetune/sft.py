@@ -78,7 +78,7 @@ from ragdoll.finetune.traces import replay_record
 from ragdoll.grounding import item_texts
 from ragdoll.knowledge import Fact, KnowledgeGraph
 from ragdoll.planning import LEGACY_PLANNING_FORMAT
-from ragdoll.records import Record, RecordError, record_source
+from ragdoll.records import REASONING_KINDS, Record, RecordError, record_source
 from ragdoll.runs import create_run_dir, model_state, write_json
 
 #: Layout of an ``sft-<split>.jsonl`` line and of ``sft.json``.
@@ -320,9 +320,16 @@ def objective(record: Record, kind: str) -> str:
 
 
 def step_source(record: Record) -> str:
-    """Source of a step's record; ``:guided`` marks traces in planning format 2."""
+    """Source of a step's record, which ``[train] batch_source`` can reserve rows for.
+
+    ``:guided`` marks traces in planning format 2, ``:reasoning`` the MuSiQue questions that
+    ``[curate.reasoning]`` added.
+    """
     guided = record.trace is not None and record.trace.planning_format > LEGACY_PLANNING_FORMAT
-    return record_source(record.id) + (":guided" if guided else "")
+    source = record_source(record.id)
+    if source == "musique" and record.provenance.params.get("mistake") in REASONING_KINDS:
+        source += ":reasoning"
+    return source + (":guided" if guided else "")
 
 
 def _lesson_reviews(record: Record) -> list[tuple[dict[str, Any], str]]:

@@ -1,0 +1,37 @@
+# Train on the MuSiQue reasoning questions (docs/DATASETS.md). Commands there. Start from a chosen step with
+# --set train.init_run= --set train.init_adapter=/path/to/adapters/step-000450.
+name = "musique-reasoning-train"
+kind = "finetune"
+seed = 59
+
+[train]
+sft_run = "musique-reasoning-sft"
+init_run = "passage-1500-train"
+device = "cuda"
+load_in_4bit = true
+keep_activations = false
+gpu_reserve_gib = 2.0
+learning_rate = 2e-5
+max_steps = 400
+warmup_ratio = 0.05
+grad_accumulation = 16
+# Half of every step: the questions [curate.reasoning] added (sft.step_source).
+batch_source = "musique:reasoning"
+source_examples = 8
+# Give short search/stop decisions as much total weight as long answers.
+average_examples = true
+plan_action_weight = 4.0
+passage_answer_weight = 4.0
+eval_every = 100
+evaluate_before = true
+validation_examples = 800
+feedback_per_group = 2
+feedback_strength = 0.0
+feedback_validation_seed = 23
+feedback_keep_initial = true
+feedback_passage_stages = true
+early_stopping_patience = 0
+keep_adapters = true
+checkpoint_every = 0
+checkpoint_interval_seconds = 600
+transcript_every = 50

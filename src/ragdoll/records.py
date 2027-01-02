@@ -473,6 +473,9 @@ class Record:
             raise RecordError(f"record {data.get('id')!r}: invalid context: {exc}") from exc
 
 
+#: ``provenance.params.mistake`` of the MuSiQue questions ``[curate.reasoning]`` adds.
+REASONING_KINDS = ("chain", "contrast")
+
 #: Where records come from, by the start of their id (``record_source``).
 SOURCE_PREFIXES = {
     "wd.": "worlds",

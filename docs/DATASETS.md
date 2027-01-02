@@ -178,8 +178,24 @@ Four of the 14 wrong answers differ from the reference only in wording ("Supreme
 for "The Supreme Court"). So about one question in ten shows a real mistake, and the rest
 repeat what the model can do. Expect a small effect from training on them.
 
-**Limits.** No model has been trained on this dataset. MuSiQue is 45% of its training records
-(37% before), so a run needs its source quota checked. The validation split still has 20
+**Training on them.** The export marks their steps with the source `musique:reasoning`
+(`sft.step_source`), so a run can reserve part of every step for them. Without that a short
+run hardly meets them: of the 1,280 examples in 80 steps, about 130 would be new ones.
+`musique-reasoning-train.toml` gives them 8 of 16 examples a step for 400 steps: 3,200 of
+11,810.
+
+```bash
+.venv/bin/python -m ragdoll.finetune.sft configs/full-sft.toml --set name=musique-reasoning-sft \
+  --set sft.dataset_run=musique-reasoning --set sft.fit_retrieved_answers=true --set sft.deduplicate_train=true
+.venv/bin/python -m ragdoll.finetune.train configs/musique-reasoning-train.toml --check
+.venv/bin/python -m ragdoll.finetune.train configs/musique-reasoning-train.toml
+```
+
+Compare step 0 and step 400 on the [long MuSiQue questions](#validation-set-of-long-musique-questions)
+and on the readiness panel. About two thirds of every step is MuSiQue this way, so the panel
+also shows whether the model loses anything else.
+
+**Limits.** No finished run has been measured on this dataset yet. The validation split still has 20
 faulty counterfactuals, kept so that scores stay comparable with earlier runs.
 
 ## Validation set of long MuSiQue questions
